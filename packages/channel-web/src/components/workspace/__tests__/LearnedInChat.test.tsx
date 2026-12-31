@@ -4,6 +4,7 @@
  * Forget is checked against the list the person actually sees, not against a
  * stub that cannot change.
  */
+import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import {
@@ -37,9 +38,10 @@ import {
   LEARNED_SAVE_FAILED,
   LEARNED_SEE_ALL,
   LEARNED_TITLE,
+  MEMORY_DIALOG_TITLE,
   MEMORY_FIX_SAVE,
   MEMORY_FIX_UNDONE,
-  MEMORY_FORGET,
+  MEMORY_FORGET_THIS,
   MEMORY_FORGOTTEN,
   MEMORY_RESTORED,
   MEMORY_UPDATED,
@@ -48,11 +50,10 @@ import {
   learnedNewBadge,
   learnedSourceLabel,
   memoryFixLabel,
-  memoryForgetLabel,
-  memoryStatementText,
   memoryUndoFixLabel,
   memoryUndoLabel,
 } from '../memory-copy';
+import { memoryText } from '../memory-text';
 
 /**
  * Text a person can SEE: leaves out the receipt's screen-reader announcer
@@ -126,7 +127,6 @@ function Harness({
         memory={memory}
         agentId="a1"
         access={access}
-        visibility="personal"
         onOpenModelKeys={onOpenModelKeys}
         onJumpToSource={onJump}
         sourceOf={(turnId) => sources.get(turnId)}
@@ -134,6 +134,18 @@ function Harness({
         panel={panel}
       />
       <LearnedAnnouncer announcement={memory.announcement} />
+    </>
+  );
+}
+
+/** The panel in a sheet: its memory outlives it. */
+function Shut() {
+  const [isShown, setIsShown] = useState(true);
+  const memory = useConversationMemory({ agentId: 'a1', conversationId: 'c1', enabled: true, announce: learnedAnnouncement });
+  return (
+    <>
+      <button onClick={() => setIsShown(!isShown)}>Panel</button>
+      {isShown && <LearnedInChat memory={memory} agentId="a1" access="creator" onJumpToSource={vi.fn()} sourceOf={() => undefined} panel />}
     </>
   );
 }
@@ -205,10 +217,10 @@ describe('LearnedInChat — compact disclosure', () => {
     render(<Harness />);
     const toggle = await screen.findByRole('button', { name: /Learned in this chat · 2/ });
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
-    expect(screen.queryByText(memoryStatementText(st('a')))).toBeNull();
+    expect(screen.queryByText(memoryText(st('a')))).toBeNull();
     fireEvent.click(toggle);
     expect(toggle).toHaveAttribute('aria-expanded', 'true');
-    expect(screen.getByRole('button', { name: memoryFixLabel(memoryStatementText(st('a'))) })).toBeTruthy();
+    expect(screen.getByRole('button', { name: memoryFixLabel(memoryText(st('a'))) })).toBeTruthy();
     expect(screen.getByRole('button', { name: LEARNED_SEE_ALL })).toBeTruthy();
     fireEvent.click(toggle);
     expect(screen.queryByRole('button', { name: LEARNED_SEE_ALL })).toBeNull();
@@ -216,7 +228,7 @@ describe('LearnedInChat — compact disclosure', () => {
     await screen.findByRole('button', { name: /Learned in this chat · 3/ });
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
     fireEvent.click(toggle);
-    expect(screen.getByText(memoryStatementText(st('c')))).toBeTruthy();
+    expect(screen.getByText(memoryText(st('c')))).toBeTruthy();
     expect(recall).toHaveBeenCalledTimes(2);
   });
 
@@ -293,7 +305,7 @@ describe('LearnedInChat — compact disclosure', () => {
     await recordBatch([st('a'), st('b')], ['a', 'b']);
     const back = await screen.findByRole('button', { name: /^Learned in this chat · 2/ });
     expect(back).toHaveAttribute('aria-expanded', 'true');
-    expect(screen.getByText(memoryStatementText(st('a')))).toBeInTheDocument();
+    expect(screen.getByText(memoryText(st('a')))).toBeInTheDocument();
   });
 
   it('keeps an active Undo available after collapsing and reopening', async () => {
@@ -303,14 +315,14 @@ describe('LearnedInChat — compact disclosure', () => {
     render(<Harness />);
     const toggle = await screen.findByRole('button', { name: /Learned in this chat · 1/ });
     fireEvent.click(toggle);
-    fireEvent.click(screen.getByRole('button', { name: memoryForgetLabel(memoryStatementText(st('a'))) }));
-    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: MEMORY_FORGET }));
+    fireEvent.click(screen.getByRole('button', { name: memoryFixLabel(memoryText(st('a'))) }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: MEMORY_FORGET_THIS }));
     await screen.findByRole('button', { name: memoryUndoLabel(st('a').value) });
     fireEvent.click(toggle);
     expect(screen.queryByRole('button', { name: memoryUndoLabel(st('a').value) })).toBeNull();
     fireEvent.click(toggle);
     fireEvent.click(screen.getByRole('button', { name: memoryUndoLabel(st('a').value) }));
-    expect(await screen.findByText(memoryStatementText(st('a')))).toBeTruthy();
+    expect(await screen.findByText(memoryText(st('a')))).toBeTruthy();
     expect(unforget).toHaveBeenCalledWith('a1', ['a']);
   });
 });
@@ -325,7 +337,7 @@ describe('LearnedInChat — as the Memory panel', () => {
     render(<Harness panel />);
     const toggle = await screen.findByRole('button', { name: /Learned in this chat · 2/ });
     expect(toggle).toHaveAttribute('aria-expanded', 'true');
-    expect(screen.getByText(memoryStatementText(st('a')))).toBeTruthy();
+    expect(screen.getByText(memoryText(st('a')))).toBeTruthy();
     expect(screen.getByRole('button', { name: LEARNED_SEE_ALL })).toBeTruthy();
   });
 
@@ -402,7 +414,7 @@ describe('LearnedInChat — the six states', () => {
     expect(screen.queryByText(LEARNED_NOTHING_NEW)).toBeNull();
     recall.mockResolvedValueOnce({ statements: [st('a')], degraded: [] });
     fireEvent.click(screen.getByRole('button', { name: LEARNED_READ_FAILED_ACTION }));
-    expect(await screen.findByText(memoryStatementText(st('a')))).toBeTruthy();
+    expect(await screen.findByText(memoryText(st('a')))).toBeTruthy();
   });
 
   it('not enabled: says the workspace has no memory, with no action and no link', () => {
@@ -417,15 +429,15 @@ describe('LearnedInChat — rows', () => {
   it('shows a live batch on top with its time, the first read under "Earlier in this chat"', async () => {
     recall.mockResolvedValueOnce({ statements: [st('old')], degraded: [] });
     renderExpanded(<Harness />);
-    await screen.findByText(memoryStatementText(st('old')));
+    await screen.findByText(memoryText(st('old')));
     // Nothing to be earlier than yet.
     expect(screen.queryByText(LEARNED_EARLIER)).toBeNull();
 
     await recordBatch([st('old'), st('new')], ['new']);
-    await screen.findByText(memoryStatementText(st('new')));
-    const newRow = screen.getByText(memoryStatementText(st('new')));
+    await screen.findByText(memoryText(st('new')));
+    const newRow = screen.getByText(memoryText(st('new')));
     const label = screen.getByText(LEARNED_EARLIER);
-    const oldRow = screen.getByText(memoryStatementText(st('old')));
+    const oldRow = screen.getByText(memoryText(st('old')));
     const FOLLOWING = Node.DOCUMENT_POSITION_FOLLOWING;
     expect(newRow.compareDocumentPosition(label) & FOLLOWING).toBeTruthy();
     expect(label.compareDocumentPosition(oldRow) & FOLLOWING).toBeTruthy();
@@ -442,26 +454,27 @@ describe('LearnedInChat — rows', () => {
     );
     recall.mockResolvedValueOnce({ statements: seven, degraded: [] });
     renderExpanded(<Harness />);
-    await screen.findByText(memoryStatementText(seven[6]!));
+    await screen.findByText(memoryText(seven[6]!));
     expect(screen.getAllByRole('button', { name: /^Fix: / })).toHaveLength(LEARNED_ROW_CAP);
     fireEvent.click(screen.getByRole('button', { name: learnedMore(2) }));
     expect(screen.getAllByRole('button', { name: /^Fix: / })).toHaveLength(7);
     expect(screen.queryByRole('button', { name: learnedMore(2) })).toBeNull();
   });
 
-  it('offers no Fix and no Forget to someone the agent is only shared with, and still lists the memories', async () => {
+  it('offers no Fix to someone the agent is only shared with, nor talks of it, and still lists the memories', async () => {
     recall.mockResolvedValueOnce({ statements: [st('a')], degraded: [] });
     renderExpanded(<Harness access="audience" />);
-    expect(await screen.findByText(memoryStatementText(st('a')))).toBeTruthy();
+    expect(await screen.findByText(memoryText(st('a')))).toBeTruthy();
+    expect(screen.getByText('What this agent picked up in this chat.')).toBeTruthy();
     expect(screen.queryByRole('button', { name: /^(Fix|Forget)/ })).toBeNull();
   });
 
-  it.each(['creator', 'co-owner', 'team'] as const)('offers Fix and Forget to someone who may change it: %s', async (access) => {
+  it.each(['creator', 'co-owner', 'team'] as const)('offers Fix, and nothing else, to someone who may change it: %s', async (access) => {
     recall.mockResolvedValueOnce({ statements: [st('a')], degraded: [] });
     renderExpanded(<Harness access={access} />);
-    const text = memoryStatementText(st('a'));
-    expect(await screen.findByRole('button', { name: memoryFixLabel(text) })).toBeTruthy();
-    expect(screen.getByRole('button', { name: memoryForgetLabel(text) })).toBeTruthy();
+    const row = (await screen.findByText(memoryText(st('a')))).closest('li')!;
+    expect(within(row).getAllByRole('button')).toEqual([screen.getByRole('button', { name: memoryFixLabel(memoryText(st('a'))) })]);
+    expect(screen.getByText('What this agent picked up in this chat. Something off? Fix it.')).toBeTruthy();
   });
 
   it('See all memory opens the Memory tab', async () => {
@@ -517,32 +530,34 @@ describe('LearnedInChat — "N new"', () => {
 });
 
 describe('LearnedInChat — Fix, Forget, Undo', () => {
-  it('Fix uses the shared dialog, keeps the row in its fixed form and says "Updated."', async () => {
+  it('Fix opens the dialog on the memory, keeps the row in its fixed form and says "Updated."', async () => {
     recall.mockResolvedValueOnce({ statements: [st('a', { value: 'Boston' })], degraded: [] });
     correct.mockImplementation(savedAs('a2'));
     renderExpanded(<Harness />);
-    const text = memoryStatementText(st('a', { value: 'Boston' }));
+    const text = memoryText(st('a', { value: 'Boston' }));
     fireEvent.click(await screen.findByRole('button', { name: memoryFixLabel(text) }));
-    const dialog = await screen.findByRole('dialog');
+    const dialog = await screen.findByRole('dialog', { name: MEMORY_DIALOG_TITLE });
+    expect(within(dialog).getByRole('textbox', { name: 'What this agent should remember' })).toHaveValue('Likes: Boston');
+    expect(dialog).toHaveTextContent('From a chat · ');
     fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: 'Denver' } });
     fireEvent.click(within(dialog).getByRole('button', { name: MEMORY_FIX_SAVE }));
 
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(correct).toHaveBeenCalledWith('a1', { ids: ['a'], value: 'Denver' });
-    expect(screen.getByText(memoryStatementText(st('a2', { value: 'Denver' })))).toBeTruthy();
+    expect(screen.getByText(memoryText(st('a2', { value: 'Denver' })))).toBeTruthy();
     expect(screen.getByText(MEMORY_UPDATED)).toBeTruthy();
 
     // The fixed row is not in the feed any more; it stays listed anyway.
     await recordBatch([], []);
     await waitFor(() => expect(recall).toHaveBeenCalledTimes(2));
-    expect(screen.getByText(memoryStatementText(st('a2', { value: 'Denver' })))).toBeTruthy();
+    expect(screen.getByText(memoryText(st('a2', { value: 'Denver' })))).toBeTruthy();
   });
 
   it('keeps the chat it is beside on screen while a memory is being fixed', async () => {
     const boston = st('a', { value: 'Boston' });
     recall.mockResolvedValueOnce({ statements: [boston], degraded: [] });
     renderExpanded(<Harness />);
-    fireEvent.click(await screen.findByRole('button', { name: memoryFixLabel(memoryStatementText(boston)) }));
+    fireEvent.click(await screen.findByRole('button', { name: memoryFixLabel(memoryText(boston)) }));
     const dialog = await screen.findByRole('dialog');
     expect(isChatKept()).toBe(true);
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
@@ -556,13 +571,13 @@ describe('LearnedInChat — Fix, Forget, Undo', () => {
     uncorrect.mockResolvedValue({ undone: true });
     renderExpanded(<Harness />);
     fireEvent.click(
-      await screen.findByRole('button', { name: memoryFixLabel(memoryStatementText(original)) }),
+      await screen.findByRole('button', { name: memoryFixLabel(memoryText(original)) }),
     );
     const dialog = await screen.findByRole('dialog');
     fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: 'Denver' } });
     fireEvent.click(within(dialog).getByRole('button', { name: MEMORY_FIX_SAVE }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-    const fixedText = memoryStatementText(st('a2', { value: 'Denver' }));
+    const fixedText = memoryText(st('a2', { value: 'Denver' }));
     expect(screen.getByText(fixedText)).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: memoryUndoFixLabel('Denver') }));
@@ -571,20 +586,20 @@ describe('LearnedInChat — Fix, Forget, Undo', () => {
         saved: [{ id: 'a2', value: 'Denver', replaced: ['a'] }],
       }),
     );
-    expect(await screen.findByText(memoryStatementText(original))).toBeTruthy();
+    expect(await screen.findByText(memoryText(original))).toBeTruthy();
     expect(screen.queryByText(fixedText)).toBeNull();
     // The receipt follows the row back: it sits on the original, which offers Fix again.
-    const row = screen.getByText(memoryStatementText(original)).closest('li');
+    const row = screen.getByText(memoryText(original)).closest('li');
     expect(row).not.toBeNull();
     expect(within(row!).getByText(MEMORY_FIX_UNDONE, VISIBLE)).toBeTruthy();
     expect(
-      within(row!).getByRole('button', { name: memoryFixLabel(memoryStatementText(original)) }),
+      within(row!).getByRole('button', { name: memoryFixLabel(memoryText(original)) }),
     ).toBeTruthy();
 
     // The original is not a new row in the feed; it stays listed anyway.
     await recordBatch([], []);
     await waitFor(() => expect(recall).toHaveBeenCalledTimes(2));
-    expect(screen.getByText(memoryStatementText(original))).toBeTruthy();
+    expect(screen.getByText(memoryText(original))).toBeTruthy();
   });
 
   it('Forget collapses the row into its receipt, focuses what happened, and Undo brings it back', async () => {
@@ -592,12 +607,12 @@ describe('LearnedInChat — Fix, Forget, Undo', () => {
     forget.mockResolvedValue({ forgotten: true });
     unforget.mockResolvedValue({ restored: ['a'] });
     renderExpanded(<Harness />);
-    const text = memoryStatementText(st('a'));
-    const forgetBtn = await screen.findByRole('button', { name: memoryForgetLabel(text) });
+    const text = memoryText(st('a'));
+    const forgetBtn = await screen.findByRole('button', { name: memoryFixLabel(text) });
     forgetBtn.focus();
     fireEvent.click(forgetBtn);
     const dialog = await screen.findByRole('dialog');
-    const confirm = within(dialog).getByRole('button', { name: MEMORY_FORGET });
+    const confirm = within(dialog).getByRole('button', { name: MEMORY_FORGET_THIS });
     confirm.focus();
     fireEvent.click(confirm);
 
@@ -628,18 +643,18 @@ describe('LearnedInChat — Fix, Forget, Undo', () => {
     const forgetRow = async (id: string) => {
       fireEvent.click(
         await screen.findByRole('button', {
-          name: memoryForgetLabel(memoryStatementText(st(id))),
+          name: memoryFixLabel(memoryText(st(id))),
         }),
       );
       fireEvent.click(
-        within(await screen.findByRole('dialog')).getByRole('button', { name: MEMORY_FORGET }),
+        within(await screen.findByRole('dialog')).getByRole('button', { name: MEMORY_FORGET_THIS }),
       );
       await screen.findByRole('button', { name: memoryUndoLabel(st(id).value) });
     };
     await forgetRow('a');
     await forgetRow('b');
     // "a" was forgotten; losing its receipt must not bring it back as a live row.
-    expect(screen.queryByText(memoryStatementText(st('a')))).toBeNull();
+    expect(screen.queryByText(memoryText(st('a')))).toBeNull();
     expect(screen.getAllByRole('button', { name: /^Fix: / })).toHaveLength(1);
   });
 
@@ -649,15 +664,58 @@ describe('LearnedInChat — Fix, Forget, Undo', () => {
     forget.mockResolvedValue({ forgotten: true });
     renderExpanded(<Harness />);
     fireEvent.click(
-      await screen.findByRole('button', { name: memoryForgetLabel(memoryStatementText(st('a'))) }),
+      await screen.findByRole('button', { name: memoryFixLabel(memoryText(st('a'))) }),
     );
-    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: MEMORY_FORGET }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: MEMORY_FORGET_THIS }));
     await screen.findByText(MEMORY_FORGOTTEN);
     await act(async () => {
       await vi.advanceTimersByTimeAsync(11_000);
     });
     await waitFor(() => expect(screen.queryByText(MEMORY_FORGOTTEN)).toBeNull());
     expect(screen.getAllByRole('button', { name: /^Fix: / })).toHaveLength(1);
+  });
+});
+
+describe('LearnedInChat — a memory forgotten here', () => {
+  it('its receipt stands where the row was, between the ones around it', async () => {
+    recall.mockResolvedValueOnce({ statements: [st('a'), st('b'), st('c')], degraded: [] });
+    forget.mockResolvedValue({ forgotten: true });
+    renderExpanded(<Harness />);
+    press(await screen.findByRole('button', { name: memoryFixLabel(memoryText(st('b'))) }));
+    press(within(await screen.findByRole('dialog')).getByRole('button', { name: MEMORY_FORGET_THIS }));
+    const receipt = await screen.findByText(MEMORY_FORGOTTEN);
+    expect(forget.mock.calls).toEqual([['a1', ['b']]]);
+    expectDocumentOrder([screen.getByText(memoryText(st('a'))), receipt, screen.getByText(memoryText(st('c')))]);
+    expect(screen.queryByText(memoryText(st('b')))).toBeNull();
+  });
+
+  it('when it can’t be forgotten, the row stays and the dialog says so', async () => {
+    recall.mockResolvedValueOnce({ statements: [st('a')], degraded: [] });
+    forget.mockRejectedValueOnce(new Error('down'));
+    renderExpanded(<Harness />);
+    press(await screen.findByRole('button', { name: memoryFixLabel(memoryText(st('a'))) }));
+    const dialog = await screen.findByRole('dialog');
+    press(within(dialog).getByRole('button', { name: MEMORY_FORGET_THIS }));
+    expect(await within(dialog).findByRole('alert')).toBeTruthy();
+    press(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(screen.getByText(memoryText(st('a')))).toBeTruthy();
+    expect(screen.queryByText(MEMORY_FORGOTTEN)).toBeNull();
+  });
+
+  // On a phone the panel is a sheet, and what it draws goes when that is shut.
+  it('it isn’t back when the panel was closed over its receipt', async () => {
+    recall.mockResolvedValueOnce({ statements: [st('a'), st('b')], degraded: [] });
+    forget.mockResolvedValue({ forgotten: true });
+    render(<Shut />);
+    press(await screen.findByRole('button', { name: memoryFixLabel(memoryText(st('a'))) }));
+    press(within(await screen.findByRole('dialog')).getByRole('button', { name: MEMORY_FORGET_THIS }));
+    await screen.findByText(MEMORY_FORGOTTEN);
+    fireEvent.click(screen.getByRole('button', { name: 'Panel' }));
+    expect(screen.queryByText(memoryText(st('b')))).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Panel' }));
+    expect(screen.getByText(memoryText(st('b')))).toBeTruthy();
+    expect(screen.queryByText(memoryText(st('a')))).toBeNull();
   });
 });
 
@@ -727,7 +785,7 @@ describe('LearnedInChat — "from your message"', () => {
       degraded: [],
     });
     renderExpanded(<Harness />);
-    await screen.findByText(memoryStatementText(st('a')));
+    await screen.findByText(memoryText(st('a')));
     expect(screen.queryByText(LEARNED_FROM_YOUR_MESSAGE)).toBeNull();
     expect(screen.queryByText(LEARNED_FROM_MY_REPLY)).toBeNull();
   });
@@ -762,7 +820,7 @@ describe('LearnedInChat — where focus goes when a dialog closes (TASK-644)', (
     recall.mockResolvedValueOnce({ statements: [st('a', { value: 'Boston' })], degraded: [] });
     correct.mockImplementation(savedAs('a2'));
     renderExpanded(<Harness />);
-    const text = memoryStatementText(st('a', { value: 'Boston' }));
+    const text = memoryText(st('a', { value: 'Boston' }));
     press(await screen.findByRole('button', { name: memoryFixLabel(text) }));
     const dialog = await screen.findByRole('dialog');
     fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: 'Denver' } });
@@ -773,7 +831,7 @@ describe('LearnedInChat — where focus goes when a dialog closes (TASK-644)', (
     await waitFor(() => expect(document.activeElement).toBe(outcome));
     const row = outcome.closest('li');
     expect(row).not.toBeNull();
-    expect(within(row!).getByText(memoryStatementText(st('a2', { value: 'Denver' })))).toBeTruthy();
+    expect(within(row!).getByText(memoryText(st('a2', { value: 'Denver' })))).toBeTruthy();
     const undo = screen.getByRole('button', { name: memoryUndoFixLabel('Denver') });
     expect(outcome.compareDocumentPosition(undo) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
@@ -782,7 +840,7 @@ describe('LearnedInChat — where focus goes when a dialog closes (TASK-644)', (
     recall.mockResolvedValueOnce({ statements: [st('a')], degraded: [] });
     renderExpanded(<Harness />);
     const fix = await screen.findByRole('button', {
-      name: memoryFixLabel(memoryStatementText(st('a'))),
+      name: memoryFixLabel(memoryText(st('a'))),
     });
     press(fix);
     press(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Cancel' }));
@@ -794,8 +852,8 @@ describe('LearnedInChat — where focus goes when a dialog closes (TASK-644)', (
     recall.mockResolvedValueOnce({ statements: [st('a'), st('b', { value: 'Boston' }), st('c')], degraded: [] });
     forget.mockResolvedValue({ forgotten: true });
     renderExpanded(<Harness />);
-    press(await screen.findByRole('button', { name: memoryForgetLabel(memoryStatementText(st('b', { value: 'Boston' }))) }));
-    press(within(await screen.findByRole('dialog')).getByRole('button', { name: MEMORY_FORGET }));
+    press(await screen.findByRole('button', { name: memoryFixLabel(memoryText(st('b', { value: 'Boston' }))) }));
+    press(within(await screen.findByRole('dialog')).getByRole('button', { name: MEMORY_FORGET_THIS }));
     await screen.findByText(MEMORY_FORGOTTEN);
     const names = screen.getAllByRole('list').map((l) => l.getAttribute('aria-label'));
     expect(names).toEqual([LEARNED_TITLE, `${LEARNED_TITLE}, continued`]);
@@ -805,32 +863,20 @@ describe('LearnedInChat — where focus goes when a dialog closes (TASK-644)', (
     const value = 'x'.repeat(40) + ' ' + 'a very long value that a person said '.repeat(4).trim();
     recall.mockResolvedValueOnce({ statements: [st('a', { value })], degraded: [] });
     renderExpanded(<Harness />);
-    const line = await screen.findByText(memoryStatementText(st('a', { value })));
-    expect(line.textContent).toBe(memoryStatementText(st('a', { value })));
+    const line = await screen.findByText(memoryText(st('a', { value })));
+    expect(line.textContent).toBe(memoryText(st('a', { value })));
     expect(line.className).not.toContain('truncate');
     expect(line.className).toContain('break-words');
-  });
-
-  it('Forget → Cancel returns focus to the Forget button', async () => {
-    recall.mockResolvedValueOnce({ statements: [st('a')], degraded: [] });
-    renderExpanded(<Harness />);
-    const btn = await screen.findByRole('button', {
-      name: memoryForgetLabel(memoryStatementText(st('a'))),
-    });
-    press(btn);
-    press(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Cancel' }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-    await waitFor(() => expect(document.activeElement).toBe(btn));
   });
 });
 
 describe('LearnedInChat — where focus goes after Undo or when the receipt runs out (TASK-651)', () => {
   const boston = st('a', { value: 'Boston' });
-  const text = memoryStatementText(boston);
+  const text = memoryText(boston);
 
   async function forgetBoston(): Promise<HTMLElement> {
-    press(await screen.findByRole('button', { name: memoryForgetLabel(text) }));
-    press(within(await screen.findByRole('dialog')).getByRole('button', { name: MEMORY_FORGET }));
+    press(await screen.findByRole('button', { name: memoryFixLabel(text) }));
+    press(within(await screen.findByRole('dialog')).getByRole('button', { name: MEMORY_FORGET_THIS }));
     const outcome = await screen.findByText(MEMORY_FORGOTTEN);
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     await waitFor(() => expect(document.activeElement).toBe(outcome));
@@ -925,7 +971,7 @@ describe('LearnedInChat — where focus goes after Undo or when the receipt runs
       await vi.advanceTimersByTimeAsync(11_000);
     });
     await waitFor(() => expect(screen.queryByText(MEMORY_UPDATED)).toBeNull());
-    const fixed = screen.getByText(memoryStatementText(st('a2', { value: 'Denver' })));
+    const fixed = screen.getByText(memoryText(st('a2', { value: 'Denver' })));
     await waitFor(() => expect(document.activeElement).toBe(fixed));
   });
 

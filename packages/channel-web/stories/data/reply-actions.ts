@@ -50,6 +50,8 @@ export const replied = (memories: MemoryUsedStatement[] = [], over: Partial<Repl
     return { saved: [{ id: 'memory-fixed', value, replaced: ids }] };
   },
   'POST /api/workspace/agents/:agentId/memory/uncorrect': { undone: true },
+  'POST /api/workspace/agents/:agentId/memory/forget': { forgotten: true },
+  'POST /api/workspace/agents/:agentId/memory/unforget': ({ body }) => ({ restored: (body as { ids: string[] }).ids }),
 });
 
 const invoiceDay = memory('Harbor Dental', 'invoice_day', 'the 28th of each month');

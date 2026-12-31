@@ -1,0 +1,192 @@
+/**
+ * "Is this right?": the one dialog to correct or forget a memory, wherever somebody presses it.
+ *
+ * What it says, how it reads and where the keyboard goes are here. What a correction or a Forget does, and the Undo that
+ * follows it, is the caller's. Forgetting asks nothing first: it can be undone.
+ *
+ * A memory came out of a conversation, so it is only ever drawn as text.
+ */
+import { useEffect, useLayoutEffect, useRef, useState, type ReactElement, type RefObject } from 'react';
+import { Button, formatTimestamp, FormDialog, Inline, List, ListRow, Notice, Stack, Text, TextArea, Timestamp } from '@project-ax/ui';
+import { HttpError } from '@/lib/http';
+import { useLandOnOutcome } from './MemoryCorrection';
+import {
+  MEMORY_DIALOG_TITLE,
+  MEMORY_FIX_SAVE,
+  MEMORY_FORGET_THIS,
+  MEMORY_FORGET_THIS_FAILED,
+  MEMORY_SAVE_FAILED,
+  MEMORY_SAVE_REFUSED,
+  memoryDialogField,
+  memoryForgetThing,
+  memoryOrigin,
+  memoryOrigins,
+} from './memory-copy';
+import { clip, memoryText } from './memory-text';
+
+export interface MemoryTarget {
+  /** What is there now: the field starts with it. */
+  text: string;
+  /** What it came from. */
+  memories: { id: string; aboutText?: string; about?: string; relation: string; value: string; when: string; savedBy?: 'person' | 'agent' }[];
+  /** What it is about, when all of that can be forgotten at once. */
+  thing?: { id: string; name: string };
+}
+
+/** A button doesn't wrap, and this one has 302 px on a phone. 30 characters took 340. */
+const NAME_ON_BUTTON = 20;
+
+/** Not in use any more, or not this person's to change any more. */
+const isRefusal = (err: unknown): boolean => err instanceof HttpError && [403, 404, 409].includes(err.status);
+
+export function MemoryDialog({
+  agentName,
+  shared = false,
+  target,
+  onClose,
+  onSave,
+  onForget,
+  onForgetThing,
+  outcomeLine,
+}: {
+  agentName: string;
+  /** More than one person can read this memory, so what it came from may be someone else's chat. */
+  shared?: boolean;
+  target: MemoryTarget | null;
+  onClose: () => void;
+  /** Each resolves when it is done and rejects when it isn't. The dialog closes itself then. */
+  onSave: (text: string) => Promise<void>;
+  onForget: () => Promise<void>;
+  onForgetThing?: () => Promise<void>;
+  /** Where the caller says what came of it. The keyboard goes there: what opened this has gone by then. */
+  outcomeLine?: RefObject<HTMLElement | null>;
+}): ReactElement {
+  const isOpen = target !== null;
+  const [wasOpen, setWasOpen] = useState(false);
+  const [words, setWords] = useState('');
+  const [forgetting, setForgetting] = useState<'this' | 'thing' | null>(null);
+  const [forgetFailed, setForgetFailed] = useState(false);
+  // By opening, not by `target`: a caller may build that anew at each draw, and somebody is typing.
+  if (isOpen !== wasOpen) {
+    setWasOpen(isOpen);
+    setWords(target?.text ?? '');
+    setForgetting(null);
+    setForgetFailed(false);
+  }
+
+  const { arm, disarm, landNow } = useLandOnOutcome(outcomeLine);
+  /** Counts the times it closed: an answer to a request from before that is about nothing on screen. */
+  const closed = useRef(0);
+  useLayoutEffect(() => {
+    if (!isOpen) return;
+    disarm();
+    return () => {
+      closed.current += 1;
+    };
+  }, [isOpen, disarm]);
+
+  const notice = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    // The buttons it is under may be the last thing in sight.
+    if (forgetFailed) notice.current?.scrollIntoView({ block: 'nearest' });
+  }, [forgetFailed]);
+
+  async function save() {
+    setForgetFailed(false);
+    await onSave(words.trim());
+    arm();
+  }
+
+  async function forget(what: 'this' | 'thing', run: () => Promise<void>) {
+    const at = closed.current;
+    setForgetting(what);
+    setForgetFailed(false);
+    const isDone = await run().then(
+      () => true,
+      () => false,
+    );
+    if (at !== closed.current) return;
+    if (isDone) {
+      arm();
+      onClose();
+      return;
+    }
+    setForgetting(null);
+    setForgetFailed(true);
+  }
+
+  const typed = words.trim();
+  const thing = target?.thing;
+  return (
+    <FormDialog
+      open={isOpen}
+      onOpenChange={(open) => {
+        if (!open && forgetting === null) onClose();
+      }}
+      size="sm"
+      title={MEMORY_DIALOG_TITLE}
+      submitLabel={MEMORY_FIX_SAVE}
+      submitDisabled={forgetting !== null || typed === '' || typed === target?.text.trim()}
+      onSubmit={save}
+      errorMessage={(err) => (isRefusal(err) ? MEMORY_SAVE_REFUSED : MEMORY_SAVE_FAILED)}
+      onClosed={landNow}
+    >
+      <Stack gap="md">
+        <TextArea label={memoryDialogField(agentName)} rows={3} value={words} onChange={setWords} disabled={forgetting !== null} />
+        {target !== null && <Origins target={target} shared={shared} />}
+        <Inline gap="sm" wrap>
+          <Button intent="secondary" size="sm" busy={forgetting === 'this'} disabled={forgetting === 'thing'} onClick={() => void forget('this', onForget)}>
+            {MEMORY_FORGET_THIS}
+          </Button>
+          {thing !== undefined && onForgetThing !== undefined && (
+            <Button
+              intent="secondary"
+              size="sm"
+              aria-label={memoryForgetThing(thing.name)}
+              busy={forgetting === 'thing'}
+              disabled={forgetting === 'this'}
+              onClick={() => void forget('thing', onForgetThing)}
+            >
+              {memoryForgetThing(clip(thing.name, NAME_ON_BUTTON))}
+            </Button>
+          )}
+        </Inline>
+        {forgetFailed && (
+          <Notice ref={notice} tone="danger">
+            {MEMORY_FORGET_THIS_FAILED}
+          </Notice>
+        )}
+      </Stack>
+    </FormDialog>
+  );
+}
+
+/** What the words in the field came from: one memory that says just that, or the ones that a sentence was made of. */
+function Origins({ target: { text, memories }, shared }: { target: MemoryTarget; shared: boolean }) {
+  const [first] = memories;
+  if (first === undefined) return null;
+  if (memories.length === 1 && memoryText(first) === text) {
+    return (
+      <Text role="meta">
+        {memoryOrigin(first)}
+        {formatTimestamp(first.when) !== null && (
+          <>
+            {' · '}
+            <Timestamp value={first.when} />
+          </>
+        )}
+      </Text>
+    );
+  }
+  const label = memoryOrigins(shared);
+  return (
+    <Stack gap="xs">
+      <Text role="meta">{label}</Text>
+      <List label={label}>
+        {memories.map((row) => (
+          <ListRow key={row.id} title={clip(memoryText(row), 200)} meta={<Timestamp value={row.when} />} />
+        ))}
+      </List>
+    </Stack>
+  );
+}

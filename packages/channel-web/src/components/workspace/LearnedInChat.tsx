@@ -10,19 +10,21 @@
  * A successful empty read stays hidden. Reading, paused and failed states
  * remain visible as compact summaries, with details behind the disclosure.
  *
- * Every word is in `memory-copy.ts`; Fix, Forget and the receipt are the
- * shared ones in `MemoryCorrection.tsx`. The state behind this block is
- * `useConversationMemory`, owned by `AgentView` (see that hook for why).
+ * Every word is in `memory-copy.ts`; the dialog that Fix opens
+ * (`MemoryDialog`) and the receipt (`MemoryCorrection.tsx`) are the shared
+ * ones. The state behind this block is `useConversationMemory`, owned by
+ * `AgentView` (see that hook for why).
  */
 import { Fragment, useCallback, useEffect, useRef, useState, type Ref } from 'react';
 import { Announcer, Button, Disclosure, Inline, List, ListRow, Section, Stack, StatusBadge, Text, Timestamp } from '@project-ax/ui';
 import { canManageAgent } from '@/lib/agent-sharing';
 import { useKeepsChat } from '@/lib/kept-chat';
-import type { FactMemoryStatement } from '@/lib/workspace-api';
+import { workspaceApi, type FactMemoryStatement } from '@/lib/workspace-api';
 import type { AgentAccess } from '@/lib/workspace-types';
-import type { ConversationMemory, LearnedRow } from '@/lib/use-conversation-memory';
+import { saveFix, type ConversationMemory, type LearnedRow } from '@/lib/use-conversation-memory';
 import { previewSource, type TurnSource } from '@/lib/thread-jump';
-import { MemoryFixDialog, MemoryForgetDialog, MemoryReceipt, useMemoryReceipt } from './MemoryCorrection';
+import { MemoryReceipt, useMemoryReceipt } from './MemoryCorrection';
+import { MemoryDialog } from './MemoryDialog';
 import {
   LEARNED_EARLIER,
   LEARNED_EXTRACTING,
@@ -43,7 +45,6 @@ import {
   LEARNED_STATUS_READ_FAILED,
   MEMORY_FIX,
   MEMORY_FIX_UNDONE,
-  MEMORY_FORGET,
   MEMORY_RESTORED,
   learnedHelper,
   learnedMore,
@@ -51,10 +52,8 @@ import {
   learnedSourceLabel,
   learnedSourceText,
   memoryFixLabel,
-  memoryForgetLabel,
-  memoryStatementText,
-  type MemoryVisibility,
 } from './memory-copy';
+import { memoryText } from './memory-text';
 
 /** Rows shown before "+N more from this chat". */
 export const LEARNED_ROW_CAP = 5;
@@ -66,9 +65,8 @@ interface Props {
   memory: ConversationMemory;
   agentId: string;
   agentName?: string;
-  /** What the reader is to the agent: someone it is only shared with reads its memory, without Fix and Forget. */
+  /** What the reader is to the agent: someone it is only shared with reads its memory, without Fix. */
   access: AgentAccess | undefined;
-  visibility: MemoryVisibility;
   /** Present only for an admin: opens Settings on AI model keys. */
   onOpenModelKeys?: (() => void) | undefined;
   /** Scroll the transcript to a message and highlight it. */
@@ -96,7 +94,6 @@ export function LearnedInChat({
   agentId,
   agentName = 'this agent',
   access,
-  visibility,
   onOpenModelKeys,
   onJumpToSource,
   sourceOf,
@@ -107,12 +104,13 @@ export function LearnedInChat({
   const titleRef = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(panel);
   const [expanded, setExpanded] = useState(false);
-  const [fixTarget, setFixTarget] = useState<FactMemoryStatement | null>(null);
-  useKeepsChat(fixTarget !== null);
-  const [forgetTarget, setForgetTarget] = useState<FactMemoryStatement | null>(null);
+  /** The memory in the dialog. */
+  const [target, setTarget] = useState<FactMemoryStatement | null>(null);
+  useKeepsChat(target !== null);
   /** The row a receipt that sits beside it ("Updated.") belongs to. */
   const [receiptRowId, setReceiptRowId] = useState<string | null>(null);
-  const { markSeen, removeRow, pin, recordFix, undoFix, unseen } = memory;
+  const { markSeen, removeRow, forgetRow, undoForget, recordFix, undoFix, unseen } = memory;
+  const canChange = canManageAgent({ access });
   /*
     No re-read after an Undo: Forget's un-forgets the SAME statement
     (TASK-630), so the row on screen — still listed, still pinned — is already
@@ -125,6 +123,7 @@ export function LearnedInChat({
       undoFix(fix);
       setReceiptRowId(fix.row.id);
     },
+    ...(undoForget !== undefined ? { onForgetUndone: undoForget } : {}),
     // Undo, or a receipt running out with focus in it, lands on the row's
     // words — or on this block's heading once a forgotten row has left (TASK-651).
     // The heading is the toggle, a package Disclosure's summary.
@@ -176,9 +175,16 @@ export function LearnedInChat({
     if (prev !== null && prev !== holding) removeRow(prev);
     lastForgotten.current = holding;
   }, [current, removeRow]);
+  // Its receipt also goes when this block does: on a phone, with the sheet it is in.
+  useEffect(
+    () => () => {
+      if (lastForgotten.current !== null) removeRow(lastForgotten.current);
+    },
+    [removeRow],
+  );
 
   /*
-    Where focus goes once a Fix or a Forget saves is the dialogs' job
+    Where focus goes once a Fix or a Forget saves is the dialog's job
     (`outcomeLine`, TASK-644): the button it was on is gone — re-keyed to the
     fixed row's new id, or replaced by the receipt — so it lands on the
     receipt's outcome line, with Undo the next Tab stop. There is only ever one
@@ -235,7 +241,7 @@ export function LearnedInChat({
         note={<Text role="meta" live="polite">{summary ?? ''}</Text>}
       >
         <Stack gap="sm">
-          <Text role="meta">{learnedHelper(agentName)}</Text>
+          <Text role="meta">{learnedHelper(agentName, canChange)}</Text>
           <Body
             memory={memory}
             expanded={expanded}
@@ -294,11 +300,7 @@ export function LearnedInChat({
                         : sourceOf(statement.sourceTurnId)
                     }
                     onJump={onJumpToSource}
-                    change={
-                      canManageAgent({ access })
-                        ? { onFix: () => setFixTarget(statement), onForget: () => setForgetTarget(statement) }
-                        : undefined
-                    }
+                    onFix={canChange ? () => setTarget(statement) : undefined}
                   />
                 ),
               };
@@ -313,33 +315,24 @@ export function LearnedInChat({
           )}
         </Stack>
       </Disclosure>
-      <MemoryFixDialog
-        target={fixTarget}
-        agentId={agentId}
-        visibility={visibility}
-        outcomeLine={receipt.landings.outcomeLine}
-        onClose={() => setFixTarget(null)}
-        onSaved={(fix) => {
-          // Through the shared ledger, so the memories under an answer show it too.
+      <MemoryDialog
+        agentName={agentName}
+        target={target === null ? null : { text: memoryText(target), memories: [target] }}
+        onClose={() => setTarget(null)}
+        // Both go through the shared ledger, so the memories under an answer show it too.
+        onSave={async (text) => {
+          const fix = await saveFix(agentId, target!, text);
           recordFix(fix);
           setReceiptRowId(fix.id);
           receipt.updated(fix);
-          setFixTarget(null);
         }}
-      />
-      <MemoryForgetDialog
-        target={forgetTarget}
-        agentId={agentId}
-        visibility={visibility}
+        onForget={async () => {
+          await workspaceApi.forgetMemory(agentId, [target!.id]);
+          forgetRow(target!);
+          setReceiptRowId(target!.id);
+          receipt.forgotten(target!);
+        }}
         outcomeLine={receipt.landings.outcomeLine}
-        onClose={() => setForgetTarget(null)}
-        onForgotten={(row) => {
-          // Kept listed so its receipt can stand in its place.
-          pin(row.id);
-          setReceiptRowId(row.id);
-          setForgetTarget(null);
-          receipt.forgotten(row);
-        }}
       />
     </Section>
   );
@@ -467,7 +460,7 @@ function LearnedLine({
   source,
   onJump,
   below,
-  change,
+  onFix,
 }: {
   learned: LearnedRow;
   /** The row's words: where focus lands after an Undo (`useMemoryReceipt().rowRef`). */
@@ -480,10 +473,10 @@ function LearnedLine({
   source: TurnSource | undefined;
   onJump: (turnId: string) => void;
   /** Left out for someone who can't change the agent's memory: the server would refuse them. */
-  change: { onFix: () => void; onForget: () => void } | undefined;
+  onFix: (() => void) | undefined;
 }) {
   const { row, arrivedAt } = learned;
-  const text = memoryStatementText(row);
+  const text = memoryText(row);
   // A link only to a turn that is on screen (`source`): one that is not would jump nowhere.
   const turnId = row.sourceTurnId;
   // Hovering or focusing the source link previews (highlights) the message it came from. The package Button takes
@@ -539,28 +532,11 @@ function LearnedLine({
         </>
       }
       trailing={
-        change !== undefined && (
-          <>
-            {/* Styled like GrantLine's Revoke, and never behind a ⋯ menu. */}
-            <Button
-              type="button"
-              intent="quiet"
-              size="sm"
-              aria-label={memoryFixLabel(text)}
-              onClick={change.onFix}
-            >
-              {MEMORY_FIX}
-            </Button>
-            <Button
-              type="button"
-              intent="quiet"
-              size="sm"
-              aria-label={memoryForgetLabel(text)}
-              onClick={change.onForget}
-            >
-              {MEMORY_FORGET}
-            </Button>
-          </>
+        // The row itself can't be pressed: it holds the link to its message.
+        onFix !== undefined && (
+          <Button type="button" intent="quiet" size="sm" aria-label={memoryFixLabel(text)} onClick={onFix}>
+            {MEMORY_FIX}
+          </Button>
         )
       }
       {...(below !== null ? { below } : {})}

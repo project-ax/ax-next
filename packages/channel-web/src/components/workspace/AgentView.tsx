@@ -2324,11 +2324,6 @@ export function AgentView({
       agentId={agentId}
       agentName={agent.name}
       access={agent.access}
-      visibility={
-        detail.memory.factsVisibility === 'team' || detail.memory.factsVisibility === 'personal'
-          ? detail.memory.factsVisibility
-          : undefined
-      }
       onOpenModelKeys={isAdmin ? onOpenModelKeys : undefined}
       sourceOf={(turnId) => sources.get(turnId)}
       onJumpToSource={(turnId) => {

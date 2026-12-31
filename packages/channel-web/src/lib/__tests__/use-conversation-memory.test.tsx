@@ -6,12 +6,12 @@ import {
   type MemoryEventFrame,
   type MemoryEventsEnd,
 } from '../workspace-api';
-import { useConversationMemory, type SavedFix } from '../use-conversation-memory';
+import { saveFix, useConversationMemory, type SavedFix } from '../use-conversation-memory';
 import type { MemoryChanged } from '../workspace-types';
 
 vi.mock('../workspace-api', async () => {
   const actual = await vi.importActual<Record<string, unknown>>('../workspace-api');
-  return { ...actual, workspaceApi: { recallMemory: vi.fn(), memoryEvents: vi.fn() } };
+  return { ...actual, workspaceApi: { recallMemory: vi.fn(), memoryEvents: vi.fn(), correctMemory: vi.fn() } };
 });
 
 const recall = vi.mocked(workspaceApi.recallMemory);
@@ -312,6 +312,52 @@ describe('useConversationMemory — the fix ledger', () => {
     expect(events).toHaveBeenCalledTimes(1);
   });
 
+  it('a Forget of the rail’s own is known everywhere at once, and stays listed for its receipt until that is gone', async () => {
+    const stream = controllableStream();
+    recall.mockResolvedValue(page(st('a'), st('b')));
+    const { result } = mount();
+    await waitFor(() => expect(events).toHaveBeenCalled());
+    const listed = () => result.current.rows.map((r) => r.row.id);
+    act(() => result.current.forgetRow(st('a')));
+    expect(result.current.forgotten?.has('a')).toBe(true);
+    expect(listed()).toEqual(['a', 'b']);
+
+    // Something new is learned meanwhile, and the list that is read has it no more.
+    recall.mockResolvedValue(page(st('b'), st('new')));
+    await stream.push({ kind: 'activity', state: 'recorded', statementIds: ['new'] });
+    await waitFor(() => expect(listed()).toContain('new'));
+    expect(listed()).toContain('a');
+
+    act(() => result.current.removeRow('a'));
+    expect(listed()).not.toContain('a');
+    expect(result.current.forgotten?.has('a')).toBe(true);
+  });
+
+  it('only the last one forgotten in the rail has a receipt there', async () => {
+    controllableStream();
+    recall.mockResolvedValue(page(st('a'), st('b')));
+    const { result } = mount();
+    await waitFor(() => expect(result.current.rows).toHaveLength(2));
+    const listed = () => result.current.rows.map((r) => r.row.id);
+    act(() => result.current.forgetRow(st('a')));
+    act(() => result.current.forgetRow(st('b')));
+    expect(listed()).toEqual(['b']);
+    // Undone, and then forgotten where the receipt is somewhere else.
+    act(() => result.current.undoForget?.(st('b')));
+    expect(listed()).toEqual(['b']);
+    act(() => result.current.recordForget?.(st('b')));
+    expect(listed()).toEqual([]);
+  });
+
+  it('saveFix answers with what the server saved, not with what it was sent', async () => {
+    vi.mocked(workspaceApi.correctMemory).mockResolvedValue({ saved: [{ id: 'a2', value: 'Denver', replaced: ['a'] }] });
+    const row = st('a', { relation: 'lives_in', value: 'Boston' });
+    await expect(saveFix('a1', row, 'Lives in: Denver')).resolves.toEqual({
+      row, id: 'a2', value: 'Denver', saved: [{ id: 'a2', value: 'Denver', replaced: ['a'] }],
+    });
+    expect(workspaceApi.correctMemory).toHaveBeenCalledWith('a1', { ids: ['a'], value: 'Lives in: Denver' });
+  });
+
   it('keeps the ledger through a retry, and starts over for another conversation', async () => {
     controllableStream();
     recall.mockResolvedValue(page(st('a')));
@@ -418,6 +464,16 @@ describe('useConversationMemory — after a reply changed memory, or its Undo di
     expect(ids(result)).toEqual(['z']);
     await act(async () => result.current.followChanges([{ id: 'c2', kind: 'forgot', before: [st('a')], undone: true }]));
     expect(ids(result)).toEqual(['z', 'a']);
+  });
+
+  it('and when that was in the rail, whose receipt has gone', async () => {
+    const { result } = await mounted(st('a'), st('z'));
+    act(() => result.current.forgetRow(st('a')));
+    act(() => result.current.removeRow('a'));
+    recall.mockResolvedValue(page(st('a'), st('z')));
+    await act(async () => result.current.followChanges([{ id: 'c2', kind: 'forgot', before: [st('a')], undone: true }]));
+    expect(ids(result)).toEqual(['z', 'a']);
+    expect(result.current.forgotten?.has('a')).toBe(false);
   });
 
   it('and when it was forgotten in settings before, which hides it', async () => {

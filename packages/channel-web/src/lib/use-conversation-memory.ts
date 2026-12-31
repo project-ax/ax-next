@@ -26,6 +26,9 @@
  * row until a reload. Now there is one ledger (`fixes`), written through
  * `recordFix` / `undoFix` by both surfaces, and the list reads it through
  * `MemoryFixesContext`, which `AgentView` provides.
+ *
+ * So is what was FORGOTTEN, wherever that was: settings, a list under a reply
+ * (`recordForget`) or the rail itself (`forgetRow`).
  */
 import { createContext, useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -63,6 +66,17 @@ export interface SavedFix {
   saved: CorrectedMemory[];
 }
 
+/**
+ * Corrects one memory. The server says what it saved, which isn't always word
+ * for word what it was sent: it leaves out a label before the value.
+ */
+export async function saveFix(agentId: string, row: FactMemoryStatement, value: string): Promise<SavedFix> {
+  const { saved } = await workspaceApi.correctMemory(agentId, { ids: [row.id], value });
+  // For one memory the server saves one, and it never answers with none.
+  const { id, value: said } = saved[0]!;
+  return { row, id, value: said, saved };
+}
+
 /** The row a Fix wrote in the place of the one it closed. */
 export type FixEntry = Pick<SavedFix, 'id' | 'value'>;
 
@@ -70,7 +84,7 @@ export type FixEntry = Pick<SavedFix, 'id' | 'value'>;
 export interface MemoryFixes {
   /** Every row a Fix closed, by that row's id. */
   fixes: ReadonlyMap<string, FixEntry>;
-  /** Settings Forget/Undo shares the same overlay without restarting the feed. */
+  /** What was forgotten on screen, in settings too. The rail leaves it out, without restarting the feed. */
   forgotten?: ReadonlySet<string> | undefined;
   recordForget?: ((row: FactMemoryStatement) => void) | undefined;
   undoForget?: ((row: FactMemoryStatement) => void) | undefined;
@@ -146,6 +160,12 @@ export interface ConversationMemory extends MemoryFixes {
    * those, so the other surfaces see it too.
    */
   replaceRow: (oldId: string, next: FactMemoryStatement) => void;
+  /**
+   * A Forget of the rail's own. The lists under the replies say it at once,
+   * and the row stays listed, for its receipt to stand in its place, until
+   * `removeRow`.
+   */
+  forgetRow: (row: FactMemoryStatement) => void;
   /** Take a row off the list (a Forget whose receipt has run out). */
   removeRow: (id: string) => void;
   /**
@@ -188,6 +208,8 @@ export function useConversationMemory({
   const [unseen, setUnseen] = useState(0);
   const [announcement, setAnnouncement] = useState<{ text: string; seq: number } | null>(null);
   const [attempt, setAttempt] = useState(0);
+  /** The forgotten row that is still listed, for its receipt (`forgetRow`). */
+  const [receiptFor, setReceiptFor] = useState<string | null>(null);
 
   // The list is reconciled against itself on every re-read, so it lives in a
   // ref as well; `setRows` keeps the two in step.
@@ -438,10 +460,17 @@ export function useConversationMemory({
 
   const { recordForget: hide } = ledger;
   const recordForget = useCallback((row: FactMemoryStatement) => {
-    // A settings receipt lives outside this list. Keep its learned row even
-    // when a recorded batch/reconnect stops returning the forgotten memory,
-    // so Undo can reveal the same source/batch without restarting the feed.
+    // Its receipt lives outside this list, in settings or under a reply. Keep
+    // its learned row even when a recorded batch/reconnect stops returning the
+    // forgotten memory, so Undo can reveal the same source/batch without
+    // restarting the feed.
     if (rowsRef.current.some((r) => r.row.id === row.id)) pin(row.id);
+    setReceiptFor((at) => (at === row.id ? null : at));
+    hide?.(row);
+  }, [hide, pin]);
+  const forgetRow = useCallback((row: FactMemoryStatement) => {
+    pin(row.id);
+    setReceiptFor(row.id);
     hide?.(row);
   }, [hide, pin]);
 
@@ -462,7 +491,7 @@ export function useConversationMemory({
     recordFix,
     undoFix,
     status,
-    rows: rows.filter((r) => !ledger.forgotten?.has(r.row.id)),
+    rows: rows.filter((r) => r.row.id === receiptFor || !ledger.forgotten?.has(r.row.id)),
     extraction,
     pass,
     unseen,
@@ -471,6 +500,7 @@ export function useConversationMemory({
     retry,
     pin,
     replaceRow,
+    forgetRow,
     removeRow,
     followChanges,
   };

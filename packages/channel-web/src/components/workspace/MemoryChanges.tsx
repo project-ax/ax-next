@@ -34,9 +34,9 @@ import {
   MEMORY_UNDO,
   MEMORY_UNDO_RETRY,
   memoryChangeUndoLabel,
-  memoryStatementText,
   type AgentLine,
 } from './memory-copy';
+import { memoryText } from './memory-text';
 
 /** The Undo of a change, once it was pressed. */
 interface Undoing {
@@ -272,7 +272,7 @@ function Change({
         </Text>
         {shown.map((row, i) => (
           <Text key={row.id} ref={i === shown.length - 1 ? lastRow : undefined}>
-            {memoryStatementText(row)}
+            {memoryText(row)}
           </Text>
         ))}
       </Stack>

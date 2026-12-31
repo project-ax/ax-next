@@ -28,7 +28,7 @@ import {
 import { Announcer, Button, ConfirmAction, FormDialog, Inline, Notice, Text, TextField } from '@project-ax/ui';
 import { afterDialogCloses } from '@/lib/focus-after-removal';
 import { takeResolutionFocus } from '@/lib/consent-focus';
-import type { SavedFix } from '@/lib/use-conversation-memory';
+import { saveFix, type SavedFix } from '@/lib/use-conversation-memory';
 import { workspaceApi, type FactMemoryStatement } from '@/lib/workspace-api';
 import { UNDO_WINDOW_MS } from '@/lib/workspace-types';
 import {
@@ -49,13 +49,13 @@ import {
   MEMORY_UPDATED,
   memoryFixHelper,
   memoryForgetHelper,
-  memoryStatementText,
   memoryUndoFixLabel,
   memoryUndoLabel,
   memoryUndoSecondsLeft,
   memoryUndoTime,
   type MemoryVisibility,
 } from './memory-copy';
+import { memoryText } from './memory-text';
 
 /**
  * The receipt's two landing places, owned by `useMemoryReceipt` and handed to
@@ -94,7 +94,7 @@ export interface MemoryLandings {
  * `outcomeLine` is the receipt's outcome line; a surface draws at most one
  * receipt at a time.
  */
-function useLandOnOutcome(outcomeLine: RefObject<HTMLElement | null> | undefined) {
+export function useLandOnOutcome(outcomeLine: RefObject<HTMLElement | null> | undefined) {
   const armed = useRef(false);
   const arm = useCallback(() => {
     armed.current = true;
@@ -150,12 +150,10 @@ export function MemoryFixDialog({
 
   async function save() {
     if (target === null) return;
-    const { saved } = await workspaceApi.correctMemory(agentId, { ids: [target.id], value });
-    // For one memory the server saves one, and it never answers with none.
-    const { id, value: said } = saved[0]!;
+    const fix = await saveFix(agentId, target, value);
     // Armed before the close: the landing runs from `onClosed`, once focus has gone back to the (by then detached) opener.
     land.arm();
-    onSaved({ row: target, id, value: said, saved });
+    onSaved(fix);
   }
 
   return (
@@ -222,7 +220,7 @@ export function MemoryForgetDialog({
         if (!open) onClose();
       }}
       title={MEMORY_FORGET_TITLE}
-      description={`${target === null ? '' : `“${memoryStatementText(target)}” — `}${memoryForgetHelper(visibility)}`}
+      description={`${target === null ? '' : `“${memoryText(target)}” — `}${memoryForgetHelper(visibility)}`}
       confirmLabel={MEMORY_FORGET}
       errorMessage={() => MEMORY_FORGET_FAILED}
       onConfirm={forget}
@@ -275,12 +273,12 @@ function firstDrawn(drawn: ReadonlyMap<string, ReadonlySet<HTMLElement>>, ids: r
 }
 
 /** The rows a receipt that runs out while it has focus hands focus to. */
-function rowsAfterExpiry(r: MemoryReceiptState): string[] {
+function rowsAfterExpiry(r: MemoryReceiptState, keepsForgotten: boolean): string[] {
   switch (r.kind) {
-    // A forgotten row leaves the list with its receipt: nothing to land on.
+    // A forgotten row leaves the list with its receipt: nothing to land on. Unless the list keeps it.
     case 'forgotten':
     case 'undo-failed':
-      return [];
+      return keepsForgotten ? [r.row.id] : [];
     // The fixed row, under its new id (rail, Memory tab) or its old one ("Memories used").
     case 'updated':
     case 'fix-undo-failed':
@@ -304,7 +302,8 @@ function isUndoFailed(
  * `onChanged` runs after any write that changed what is in memory (either
  * Undo), so the surface can re-read. `onFixUndone` runs once a Fix's Undo has
  * worked, for a surface that keeps rows on screen itself (the rail block, the
- * list under a reply) and has to put the old row back by hand. `element` is the receipt
+ * list under a reply) and has to put the old row back by hand, and
+ * `onForgetUndone` once a Forget's has. `element` is the receipt
  * drawn for the Memory tab (pinned to the bottom of the scroll area); a
  * surface with other room — the rail, a popover — renders
  * `MemoryReceipt` itself from `receipt`, `now`, `undo`, `undoFix` and
@@ -320,8 +319,11 @@ export function useMemoryReceipt(
   onChanged: () => void,
   options?: {
     onFixUndone?: (fix: SavedFix) => void;
-    /** Runs when a Fix's Undo didn't work, also if the surface has gone by then. Pass a stable function. */
-    onFixUndoFailed?: () => void;
+    onForgetUndone?: (row: FactMemoryStatement) => void;
+    /** Runs when an Undo didn't work, also if the surface has gone by then, with what there is to say. */
+    onUndoFailed?: (said: string) => void;
+    /** The list keeps a forgotten row, and says so on it: focus lands there once the receipt runs out. */
+    keepsForgotten?: boolean;
     /**
      * The surface's list heading (TASK-651): where focus lands when the
      * receipt holds focus and goes away under it — an Undo, or its ten seconds
@@ -336,7 +338,9 @@ export function useMemoryReceipt(
   const [receipt, setReceipt] = useState<MemoryReceiptState | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const onFixUndone = options?.onFixUndone;
-  const onFixUndoFailed = options?.onFixUndoFailed;
+  const onForgetUndone = options?.onForgetUndone;
+  const onUndoFailed = options?.onUndoFailed;
+  const keepsForgotten = options?.keepsForgotten ?? false;
   const headingRef = options?.heading;
 
   /*
@@ -448,11 +452,11 @@ export function useMemoryReceipt(
     }
     if (now - receipt.since >= UNDO_WINDOW_MS) {
       if (holdsFocus()) {
-        landing.current = { rows: rowsAfterExpiry(receipt), retry: false, wait: false };
+        landing.current = { rows: rowsAfterExpiry(receipt, keepsForgotten), retry: false, wait: false };
       }
       setReceipt(null);
     }
-  }, [receipt, now, holdsFocus]);
+  }, [receipt, now, holdsFocus, keepsForgotten]);
 
   // Every receipt starts its clock and `now` together, so its first paint never
   // counts from a stale `now` (it would read "73s" for a frame).
@@ -503,13 +507,15 @@ export function useMemoryReceipt(
         await workspaceApi.unforgetMemory(agentId, [row.id]);
         landAfterUndo(held, row.id, true);
         start((since) => ({ kind: 'restored', rowId: row.id, since }));
+        onForgetUndone?.(row);
         onChanged();
       } catch {
         landAfterUndo(held, row.id, false);
         setReceipt({ kind: 'undo-failed', row, status: 'idle' });
+        onUndoFailed?.(MEMORY_UNDO_FAILED);
       }
     },
-    [agentId, onChanged, start, holdsFocus, landAfterUndo],
+    [agentId, onChanged, onForgetUndone, onUndoFailed, start, holdsFocus, landAfterUndo],
   );
 
   const undoFix = useCallback(
@@ -531,10 +537,10 @@ export function useMemoryReceipt(
       } catch {
         landAfterUndo(held, fix.row.id, false);
         setReceipt({ kind: 'fix-undo-failed', fix, status: 'idle' });
-        onFixUndoFailed?.();
+        onUndoFailed?.(MEMORY_FIX_UNDO_FAILED);
       }
     },
-    [agentId, onChanged, onFixUndone, onFixUndoFailed, start, holdsFocus, landAfterUndo],
+    [agentId, onChanged, onFixUndone, onUndoFailed, start, holdsFocus, landAfterUndo],
   );
 
   const element =

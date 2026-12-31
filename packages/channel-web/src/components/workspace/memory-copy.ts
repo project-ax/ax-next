@@ -12,9 +12,10 @@
  *
  * THE VOCABULARY, which is small on purpose:
  *
- *   - **Fix** and **Forget** are the only row verbs. "Edit" is gone: it names
- *     the mechanism (change the text), where Fix names the reason a person is
- *     here (the memory is wrong).
+ *   - **Fix** is the only row verb, where a row can't be pressed itself. "Edit"
+ *     is gone: it names the mechanism (change the text), where Fix names the
+ *     reason a person is here (the memory is wrong). **Forget** is in the
+ *     dialog it opens. (The Memory tab still has both on its rows.)
  *   - **Undo** is never a row verb. It exists only on a receipt for something
  *     that just happened, and only for `UNDO_WINDOW_MS` — the same ten seconds
  *     an approval gets, so the app has one idea of "just happened". A change
@@ -61,6 +62,33 @@ export function memoryFixHelper(visibility: MemoryVisibility): string {
 
 /** Said once a Fix has been saved. */
 export const MEMORY_UPDATED = 'Updated.';
+
+// ── The one dialog, "Is this right?" ─────────────────────────────────────────
+
+export const MEMORY_DIALOG_TITLE = 'Is this right?';
+export function memoryDialogField(agentName: string): string {
+  return `What ${agentName} should remember`;
+}
+export const MEMORY_SAVE_FAILED = 'We couldn’t save this. Your words are still here.';
+/** It was refused, so trying again can't work. */
+export const MEMORY_SAVE_REFUSED =
+  'This memory has changed in the meantime, so we couldn’t save this. Reload the page to see what’s there now.';
+
+export const MEMORY_FORGET_THIS = 'Forget this';
+/** Everything about one thing. Its name is as long as somebody made it: the button shows some, a screen reader says it all. */
+export function memoryForgetThing(name: string): string {
+  return `Forget all of “${name}”`;
+}
+export const MEMORY_FORGET_THIS_FAILED = 'We couldn’t forget this. Try again.';
+
+/** How a memory got here, before its date. */
+export function memoryOrigin({ savedBy }: Pick<FactMemoryStatement, 'savedBy'>): string {
+  return savedBy === 'person' ? 'Saved by hand' : 'From a chat';
+}
+/** The memories behind what a page says. With an agent that others use too, they can come from somebody else's chat. */
+export function memoryOrigins(shared: boolean): string {
+  return shared ? 'From chats' : 'From your chats';
+}
 
 // ── The Forget dialog ────────────────────────────────────────────────────────
 
@@ -162,11 +190,6 @@ export function memorySubjectText(row: FactMemoryStatement): string {
   if (row.aboutText === 'you') return 'You';
   if (row.aboutText !== undefined) return capitalize(row.aboutText);
   return capitalize(words(row.about));
-}
-
-/** "You — lives in: Boston". Every surface names a memory the same way. */
-export function memoryStatementText(row: FactMemoryStatement): string {
-  return `${memorySubjectText(row)} — ${words(row.relation)}: ${row.value}`;
 }
 
 /** The profile's short form: "lives in". */
@@ -282,8 +305,8 @@ export function memoryChangeUndoLabel({ kind, before, after }: MemoryChanged): s
 
 // ── "What I learned in this chat" — the rail block (TASK-627) ───────────────
 
-export function learnedHelper(agentName: string): string {
-  return `What ${agentName} picked up in this chat. Fix or forget anything that's off.`;
+export function learnedHelper(agentName: string, canChange: boolean): string {
+  return `What ${agentName} picked up in this chat.${canChange ? ' Something off? Fix it.' : ''}`;
 }
 
 export const LEARNED_TITLE = 'Learned in this chat';

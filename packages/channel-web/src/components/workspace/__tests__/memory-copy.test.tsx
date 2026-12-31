@@ -420,6 +420,7 @@ describe('memory-copy — no correction string stays inline', () => {
     'FactsMemory.tsx',
     'AgentInstructions.tsx',
     'MemoryCorrection.tsx',
+    'MemoryDialog.tsx',
     'MemoriesUsed.tsx',
     'MemoryChanges.tsx',
     'ReplyActions.tsx',
