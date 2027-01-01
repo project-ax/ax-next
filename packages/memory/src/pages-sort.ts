@@ -10,8 +10,8 @@ import {
   newestFirst,
   placesIn,
   shown,
+  toMoveFrom,
   toWriteFrom,
-  usedIn,
   workIn,
   written,
   type Home,
@@ -95,7 +95,8 @@ const PLANT_PAGE = { id: '', name: 'Office plant', sentences: [{ text: 'The offi
  * That takes a new change each time. Or the check cost a thing its name. The next
  * pass parts it before anything else, and then it has none to lose. Or a thing
  * whose name is out of date became ready to be moved during the pass. That takes
- * a change too, or a memory has left it, which doesn't come back.
+ * a change too. Or some of it is left: then a memory has left it that wasn't moved
+ * out of it before, and none is moved out of the same thing twice (`toMoveFrom`).
  *
  * The counts are for the log: memories with a new place, and things written.
  */
@@ -165,7 +166,7 @@ async function fileOnPages(pass: Pass, onPage: readonly ExportFact[]): Promise<v
   const things = toBeMoved(pass);
   const toMove = things.map(({ id }) => id);
   // They aren't asked about again whether they may show.
-  const used = withNames(things.flatMap((thing) => usedIn(thing, rows)), rows, pass.who.labels);
+  const used = withNames(things.flatMap((thing) => toMoveFrom(thing, rows)), rows, pass.who.labels);
   const homeless = new Set([...onPage.map(({ id }) => id), ...used]);
   // Only this pass sees it like that. In the document they leave their thing when they have a new home.
   pass.doc = movedOut(pass.doc, toMove, () => true, rows);
@@ -296,7 +297,8 @@ function sameWordsIn(pass: Pass, note: ExportFact): string[] {
 
 /**
  * The notes that replaced one in a thing go to that thing, without a call. Not to one
- * without a name, where nothing shows, and the next pass would sort it again.
+ * without a name, where nothing shows, and the next pass would sort it again. Nor to
+ * one that is still to be moved, unless they are for search only.
  */
 function withReplaced(
   pass: Pass,
@@ -304,8 +306,9 @@ function withReplaced(
   aside?: true,
 ): { homes: Map<string, Home>; others: ExportFact[] } {
   const things = new Map<string, string>();
+  const toMove = aside === undefined ? workIn(pass.doc, pass.rows).toMove : [];
   for (const thing of pass.doc.things) {
-    if (thing.name === '') continue;
+    if (thing.name === '' || toMove.includes(thing.id)) continue;
     for (const old of allIn(thing)) {
       const by = pass.rows.all.get(old)?.closedBy;
       if (by !== undefined) things.set(by, thing.id);
@@ -328,12 +331,11 @@ function withReplaced(
  */
 function thingsOnOffer(pass: Pass): PageThing[] {
   const { rows } = pass;
-  const undone = new Set(pass.doc.undone);
   return pass.doc.things.filter(
     (thing) =>
       shown(thing, rows) !== undefined &&
       (ownIn(thing).some((id) => rows.live.has(id)) || !wasTakenFrom(thing, rows)) &&
-      !isOutdated(thing, rows, undone),
+      !isOutdated(pass.doc, thing, rows),
   );
 }
 

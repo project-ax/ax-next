@@ -134,8 +134,12 @@ describe('a name that says what a person has corrected', () => {
       expect(workIn(parted(), rowsOf([...ALL, X], { replaced: { c: 'x' } }))).toMatchObject({ toPart: [], toMove: ['p'] });
     });
 
-    it('has nothing to remember without a name', () => {
-      expect(partThings(parted(), ['p'], rowsOf(ALL, { forgotten: ['b'] }))).toEqual(docOf(thingOf({ id: 'p', name: '', left: ['b'] })));
+    it('remembers all that has left it when it goes, each once', () => {
+      const next = partThings(parted(), ['p'], rowsOf(ALL, { forgotten: ['b'] }));
+      expect(next).toEqual(docOf(thingOf({ id: 'p', name: '', left: ['b'], moved: ['c', 'a', 'n'] })));
+      expect(partThings(next, ['p'], there)).toEqual(emptyPages('own'));
+      const back = { ...parted().things[0]!, left: ['c', 'b'], aside: ['n'] };
+      expect(partThings(docOf(back), ['p'], rowsOf(ALL, { forgotten: ['b'] })).things).toMatchObject([{ left: ['b'], moved: ['c'] }]);
     });
   });
 
@@ -156,10 +160,20 @@ describe('a name that says what a person has corrected', () => {
     ['the agent told it', { told: ['c'] }, [NEW, row('c', 4, 'assistant | told_user | Pellworth Labs is closed')], [], false],
     ['the new one is for search only', { left: ['a', 'b'], aside: ['n'] }, [{ ...NEW, value: 'Pellworth Labs, on sick leave' }], [], true],
     ['the new one says it, and has no place yet', { left: ['a', 'b'] }, [{ ...NEW, value: 'Pellworth Labs in Leeds' }], [], false],
-    ['the old one was for search only', { left: ['b', 'n'], aside: ['a'] }, [NEW], [], true],
+    ['the old one was for search only, so the name isn’t from there', { left: ['b', 'n'], aside: ['a'] }, [NEW], [], false],
   ] as [string, Partial<PageThing>, ExportFact[], string[], boolean][])('%s', (_why, part, more, left, goes) => {
     const of = atWork(part);
     expect(toMove(docOf({ ...of.things[0]!, left: [...of.things[0]!.left, ...left] }), more)).toEqual(goes ? ['p'] : []);
+  });
+
+  it('goes when the new one says it and is for search only, wherever that is', () => {
+    const now = { ...NEW, value: 'Pellworth Labs, on sick leave' };
+    const other = thingOf({ id: 'o', name: 'Your week', left: ['c'] });
+    const more = [now, row('c', 4, 'you | runs | the fairs in May')];
+    const of = atWork({ left: ['a', 'b'] });
+    expect(toMove({ ...of, things: [...of.things, { ...other, left: ['c', 'n'] }] }, more)).toEqual([]);
+    expect(toMove({ ...of, things: [...of.things, { ...other, aside: ['n'] }] }, more)).toEqual(['p']);
+    expect(toMove({ ...of, loose: ['n'] }, more)).toEqual(['p']);
   });
 
   it('not when a chat has only learned something newer', () => {
@@ -465,7 +479,7 @@ describe('the name of a thing', () => {
       const rows = rowsOf(left, { forgotten: ['a'] });
       expect(show(hidden, rows)).toBeUndefined();
       expect(workIn(hidden, rows)).toEqual({ ...NOTHING, fresh: ['b'], toPart: ['h'] });
-      expect(partThings(hidden, ['h'], rows)).toEqual(named('', { left: ['a'], lost: true }));
+      expect(partThings(hidden, ['h'], rows)).toEqual(named('', { left: ['a'], lost: true, moved: ['b'] }));
       expect(show(hidden, rowsOf(left, { forgotten: ['b'] }))).toBeDefined();
     });
 
@@ -510,7 +524,7 @@ describe('the name of a thing', () => {
     it('nor does a search-only one that is un-forgotten', () => {
       const rows = [row('a', 1, 'priya | leave | Tom covers her leave'), row('p', 2, 'priya | health | on leave, back in March'), row('b', 3, 'priya | notes | in the Leeds folder')];
       const filed = named('Priya leave', { left: ['a', 'b'], aside: ['p'] });
-      expect(without(filed, new Set(['a']), rowsOf(rows.slice(1)))).toEqual(named('', { left: [], aside: ['p'], lost: true }));
+      expect(without(filed, new Set(['a']), rowsOf(rows.slice(1)))).toEqual(named('', { left: [], aside: ['p'], lost: true, moved: ['b'] }));
     });
 
     it('when a correction was taken back after its check: the name can come from it', () => {

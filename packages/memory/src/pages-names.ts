@@ -1,5 +1,5 @@
 import type { ExportFact } from './export-render.js';
-import type { PageRows, PageThing } from './pages-doc.js';
+import type { PageRows, PagesDoc, PageThing } from './pages-doc.js';
 import { isForgotten, isRetracted } from './profile.js';
 
 /**
@@ -135,20 +135,24 @@ function correctedTo(id: string, rows: PageRows, undone: ReadonlySet<string>): E
  * Whether a thing's name still says what was corrected away: "Pellworth Labs"
  * over "You work at Brindle and Moss." One word of it is enough that a corrected
  * memory had, and that nothing the page shows says any more. What stands there
- * instead counts too, also before it has a place.
+ * instead counts too, also before it has a place, unless it is for search only.
+ * What a private memory said and was corrected to changes nothing: no name comes
+ * from one, and a thing that had one of its own go off the page is `lost`.
  *
  * Nothing secret is in such a name, as in one that {@link nameStands} refuses.
  * So the thing stays on its page until a pass has a new place for what is in it:
  * somebody has just corrected a line there.
  */
-export function isOutdated(thing: PageThing, rows: PageRows, undone: ReadonlySet<string>): boolean {
-  const fixes = namedAfter(thing).flatMap((id) => {
+export function isOutdated(doc: PagesDoc, thing: PageThing, rows: PageRows): boolean {
+  const undone = new Set(doc.undone);
+  const fixes = [...ownIn(thing), ...thing.told, ...thing.moved].flatMap((id) => {
     const now = correctedTo(id, rows, undone);
     return now === undefined ? [] : [{ old: rows.all.get(id)!, now }];
   });
   if (fixes.length === 0) return false;
   const shown = [...ownIn(thing), ...thing.told].map((id) => rows.all.get(id));
-  const news = fixes.map(({ now }) => now).filter(({ id }) => !thing.aside.includes(id));
+  const offPage = new Set([...doc.loose, ...doc.things.flatMap(({ aside }) => aside)]);
+  const news = fixes.map(({ now }) => now).filter(({ id }) => !offPage.has(id));
   const said = new Set([...shown, ...news].flatMap((row) => (row !== undefined && rows.live.has(row.id) ? wordsOf(row) : [])));
   const past = new Set(fixes.flatMap(({ old }) => wordsOf(old)));
   return [...tellingWords(thing.name)].some((word) => past.has(word) && !said.has(word));

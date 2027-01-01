@@ -60,7 +60,11 @@ export interface PageThing {
   told: string[];
   /** Search only, but forgotten with the thing. */
   aside: string[];
-  /** These are in another thing now ({@link movedOut}), and the name of this one can still come from them. */
+  /**
+   * These have left. While the thing has a name ({@link movedOut}), that can still
+   * come from them, and one that has come back stays ({@link toMoveFrom}). When it
+   * has none ({@link partThings}), they tell which things what is `aside` may belong to.
+   */
   moved: string[];
 }
 
@@ -282,6 +286,15 @@ export function usedIn(thing: PageThing, rows: PageRows): string[] {
   return [...ownIn(thing), ...thing.told].filter((id) => rows.live.has(id));
 }
 
+/**
+ * What a pass looks for a new home for, when the name of the thing is out of date:
+ * all that it can show, but for what has left it once already and is back. That
+ * would go round for good, pass after pass, whatever sends it back.
+ */
+export function toMoveFrom(thing: PageThing, rows: PageRows): string[] {
+  return usedIn(thing, rows).filter((id) => !thing.moved.includes(id));
+}
+
 /** Every id that has a place. */
 export function placesIn(doc: PagesDoc): string[] {
   return [...doc.things.flatMap(allIn), ...doc.loose];
@@ -353,7 +366,7 @@ export function workIn(
   const toPart = doc.things.filter((thing) => !nameStands(thing, rows));
   const others = doc.things.filter((thing) => !toPart.includes(thing));
   const placed = new Set([...placesIn({ ...doc, things: others }), ...toPart.flatMap(({ aside }) => aside)]);
-  const [undone, waiting] = [new Set(doc.undone), new Set(doc.typed.filter(isLive))];
+  const waiting = new Set(doc.typed.filter(isLive));
   const canMove = (thing: PageThing): boolean =>
     ownIn(thing).some(isLive) && allIn(thing).every((id) => rows.all.has(id) && !waiting.has(id));
   /** New ones, and those of a sentence that was written before one of its memories came back, or went. */
@@ -366,7 +379,7 @@ export function workIn(
     aside: newestFirst(doc.things.flatMap(({ name, aside }) => (name === '' ? aside.filter(isLive) : [])), rows),
     typed: doc.typed.filter(isLive),
     toPart: toPart.map((thing) => thing.id),
-    toMove: others.filter((thing) => canMove(thing) && isOutdated(thing, rows, undone)).map((thing) => thing.id),
+    toMove: others.filter((thing) => canMove(thing) && isOutdated(doc, thing, rows)).map((thing) => thing.id),
     toWrite: others
       .filter((thing) => {
         const can = new Set(toWriteFrom(doc, thing, rows));
@@ -426,17 +439,20 @@ function leaving(thing: PageThing, gone: ReadonlySet<string>): PageThing {
  * rest: that list never has it, and after its own Undo the next pass files it. A
  * "Forget all of" entry goes with the name it has, or it would keep a word that
  * was erased.
+ *
+ * What is for search only may belong to any thing that gets some of the rest. So
+ * the ids of the rest stay (`moved`), for a "Forget all of" one of those.
  */
 export function partThings(doc: PagesDoc, things: readonly string[], rows: PageRows): PagesDoc {
   const isKept = (id: string): boolean => {
     const row = rows.all.get(id);
     return row !== undefined && isForgotten(row);
   };
-  const parted = doc.things.map((thing) =>
-    things.includes(thing.id)
-      ? { ...leaving(thing, new Set([...ownIn(thing), ...thing.told].filter((id) => !isKept(id)))), name: '', moved: [] }
-      : thing,
-  );
+  const parted = doc.things.map((thing) => {
+    if (!things.includes(thing.id)) return thing;
+    const gone = new Set([...ownIn(thing), ...thing.told].filter((id) => !isKept(id)));
+    return { ...leaving(thing, gone), name: '', moved: [...new Set([...thing.moved, ...gone])] };
+  });
   const names = new Set(doc.things.filter(({ id }) => things.includes(id)).map(({ name }) => name));
   return typedWithPlace({
     ...doc,
@@ -463,7 +479,7 @@ export function movedOut(doc: PagesDoc, things: readonly string[], hasHome: (id:
     if (inUse.every(hasHome)) empty.push(thing.id);
     const gone = new Set(inUse.filter(hasHome));
     const rest = leaving(thing, gone);
-    return { ...rest, moved: [...rest.moved, ...gone] };
+    return { ...rest, moved: [...new Set([...rest.moved, ...gone])] };
   });
   return partThings({ ...doc, things: next }, empty, rows);
 }
@@ -479,6 +495,10 @@ export function foldName(name: string): string {
  * name some thing already has, a hidden one too, is that thing. A topic that these
  * pages don't have is none: a shared agent has no "About you". Nor is a name of
  * quotes only, which would be that of every thing that lost its own.
+ *
+ * A thing whose name is out of date can get the same one again. Then it is a new
+ * one: the model read only what is in use, and not what it had been called. So
+ * what was replaced leaves, as when a thing is parted, and `moved` is forgotten.
  */
 export function fileNew(doc: PagesDoc, homes: ReadonlyMap<string, Home>, rows: PageRows): PagesDoc {
   const waiting = new Set(doc.things.flatMap(({ name, aside }) => (name === '' ? aside : [])));
@@ -492,6 +512,7 @@ export function fileNew(doc: PagesDoc, homes: ReadonlyMap<string, Home>, rows: P
     aside: [...thing.aside],
   }));
   const loose = [...doc.loose];
+  const outdated = new Set(doc.things.filter((thing) => isOutdated(doc, thing, rows)).map(({ id }) => id));
   /** Names that may come from a memory that isn't let in. */
   const refused = new Set(
     [...homes].flatMap(([id, home]) => (!isIn(id, home) && home !== 'search' && 'name' in home ? [foldName(home.name)] : [])),
@@ -501,9 +522,15 @@ export function fileNew(doc: PagesDoc, homes: ReadonlyMap<string, Home>, rows: P
   const thingFor = (home: Exclude<Home, 'search'>): PageThing | undefined => {
     if ('thing' in home) return things.find(({ id }) => id === home.thing);
     const { name, topic } = home;
-    const known = things.find((thing) => foldName(thing.name) === foldName(name));
-    if (known !== undefined) return known;
     const lost = refused.has(foldName(name));
+    const known = things.find((thing) => foldName(thing.name) === foldName(name));
+    // Not while something typed there waits for its check: its Undo needs what it replaced.
+    if (known !== undefined && outdated.has(known.id) && !allIn(known).some((id) => doc.typed.includes(id))) {
+      const replaced = [...ownIn(known), ...known.told].filter((id) => isReplaced(id, doc, rows));
+      Object.assign(known, leaving(known, new Set(replaced)), { moved: [], lost });
+      outdated.delete(known.id);
+    }
+    if (known !== undefined) return known;
     const made = {
       id: randomUUID(),
       name: withCapital(name),
@@ -526,6 +553,8 @@ export function fileNew(doc: PagesDoc, homes: ReadonlyMap<string, Home>, rows: P
     const thing = isLoose ? undefined : thingFor(home);
     if (!isLoose && thing === undefined) continue;
     if (waiting.has(id)) for (const old of things) old.aside = old.aside.filter((one) => one !== id);
+    // It left when the name was out of date, and that is over.
+    if (thing !== undefined && !outdated.has(thing.id)) thing.moved = thing.moved.filter((one) => one !== id);
     const row = rows.all.get(id);
     if (thing === undefined) loose.push(id);
     else if (isOffPage(home)) thing.aside.push(id);
@@ -533,6 +562,12 @@ export function fileNew(doc: PagesDoc, homes: ReadonlyMap<string, Home>, rows: P
     else thing.unseen.push(id);
   }
   return { ...doc, things: things.filter((thing) => thing.name !== '' || allIn(thing).length > 0), loose };
+}
+
+/** By one that wasn't taken back since these rows were read. */
+function isReplaced(id: string, doc: PagesDoc, rows: PageRows): boolean {
+  const by = rows.all.get(id)?.closedBy;
+  return by !== undefined && !doc.undone.includes(by);
 }
 
 /**
@@ -552,18 +587,13 @@ export function written(
   rows: PageRows,
 ): PagesDoc {
   const about = new Set(seen);
-  const undone = new Set(doc.undone);
-  const isReplaced = (id: string): boolean => {
-    const by = rows.all.get(id)?.closedBy;
-    return by !== undefined && !undone.has(by);
-  };
   const notSeen = (id: string): boolean => !about.has(id);
 
   return inThing(doc, thing, (old) => {
     const own = new Set(ownIn(old));
     /** Those of `seen` that are still in the thing, and have no new place yet. */
     const open = new Set(seen.filter((id) => own.has(id)));
-    const isOlder = ({ ids }: Sentence): boolean => !ids.some((id) => about.has(id) || isReplaced(id));
+    const isOlder = ({ ids }: Sentence): boolean => !ids.some((id) => about.has(id) || isReplaced(id, doc, rows));
     const sentences = old.sentences.filter(isOlder);
     // What was replaced loses its sentence, or hidden ones would pile up. It never leaves
     // the thing: the name can come from it, and after an Undo it is written again.
@@ -638,13 +668,16 @@ export function takenBack(doc: PagesDoc, saved: readonly string[]): PagesDoc {
   });
 }
 
-/** `ids` were checked. Those in `offPage` are for search only. */
+/**
+ * `ids` were checked. Those in `offPage` are for search only. One that had been
+ * checked before can have given a thing its name, also one that it has left since.
+ */
 export function checkedTyped(doc: PagesDoc, ids: readonly string[], offPage: ReadonlySet<string>): PagesDoc {
   const checked = new Set(ids);
   const typed = new Set(doc.typed);
   const aside = new Set<string>();
-  const things = doc.things.map((thing) => {
-    const off = new Set(allIn(thing).filter((id) => checked.has(id) && offPage.has(id)));
+  const left = doc.things.map((thing) => {
+    const off = new Set([...ownIn(thing), ...thing.told].filter((id) => checked.has(id) && offPage.has(id)));
     if (off.size === 0) return thing;
     // Typed ones in one sentence were saved with the same words.
     for (const sentence of thing.sentences) {
@@ -655,6 +688,8 @@ export function checkedTyped(doc: PagesDoc, ids: readonly string[], offPage: Rea
     const others = leaving(thing, off);
     return { ...others, aside: [...others.aside, ...off] };
   });
+  const hadGiven = (id: string): boolean => aside.has(id) && !typed.has(id);
+  const things = left.map((thing, at) => (namedAfter(doc.things[at]!).some(hadGiven) ? { ...thing, lost: true } : thing));
   return { ...doc, things, typed: doc.typed.filter((id) => !checked.has(id) && !aside.has(id)) };
 }
 

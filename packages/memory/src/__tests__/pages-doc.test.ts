@@ -17,9 +17,10 @@ import {
   readPagesDoc,
   shown,
   takenBack,
+  toMoveFrom,
+  toWriteFrom,
   unforgot,
   without,
-  toWriteFrom,
   workIn,
   written,
   type Home,
@@ -304,7 +305,7 @@ describe('filing', () => {
       const all = open({ forgotten: ['a', 'b', 'c', 'd', 'e', 'p', 't'] }, more);
       expect(partThings(full, ['fellside'], all)).toEqual(docOf({ ...full.things[0]!, name: '' }));
       const some = open({ forgotten: ['a', 'b', 'p'] }, more);
-      expect(partThings(full, ['fellside'], some)).toEqual(docOf({ ...full.things[0]!, name: '', sentences: [thing.sentences[0]!], left: [], unseen: [], told: [] }));
+      expect(partThings(full, ['fellside'], some)).toEqual(docOf({ ...full.things[0]!, name: '', sentences: [thing.sentences[0]!], left: [], unseen: [], told: [], moved: ['c', 'd', 'e', 't'] }));
       // Whichever comes back, it needs a home. Nobody asks again about the one for search only.
       for (const id of ['a', 'd', 'e', 'p', 't']) {
         const rows = open({ forgotten: ['a', 'b', 'c', 'd', 'e', 'p', 't'].filter((one) => one !== id) }, more);
@@ -321,7 +322,7 @@ describe('filing', () => {
       ['live', {}],
     ] as [string, Now][])('but not in a sentence that stands on one that is %s too', (_what, now) => {
       const rows = open({ forgotten: ['a', 'c'], ...now }, [row('n', 8, 'fellside | terms | two years')]);
-      expect(partThings(doc, ['fellside'], rows)).toEqual(docOf({ ...thing, name: '', sentences: [thing.sentences[1]!], left: [], unseen: ['a'] }));
+      expect(partThings(doc, ['fellside'], rows)).toEqual(docOf({ ...thing, name: '', sentences: [thing.sentences[1]!], left: [], unseen: ['a'], moved: ['b', 'd'] }));
     });
 
     it('and after the Undo of one the others still have theirs', () => {
@@ -335,7 +336,7 @@ describe('filing', () => {
       expect(workIn(hidden, rows)).toEqual({ ...NOTHING, fresh: ['c'], toPart: ['fellside'] });
       const parted = partThings(hidden, ['fellside'], rows);
       const next = fileNew(parted, new Map<string, Home>([['c', { name: 'Maria', topic: 'people' }]]), rows);
-      expect(next.things).toEqual([{ ...thing, name: '', sentences: [thing.sentences[0]!] }, { ...thingOf({ name: 'Maria', topic: 'people', unseen: ['c'] }), id: next.things[1]!.id }]);
+      expect(next.things).toEqual([{ ...thing, name: '', sentences: [thing.sentences[0]!], moved: ['c'] }, { ...thingOf({ name: 'Maria', topic: 'people', unseen: ['c'] }), id: next.things[1]!.id }]);
       expect(workIn(next, rows)).toEqual({ ...NOTHING, toWrite: [next.things[1]!.id] });
     });
   });
@@ -356,7 +357,8 @@ describe('filing', () => {
     ] as [string, ExportFact[], Now, boolean][])('%s', (_what, more, now, isWork) => {
       const rows = open(now, [...more, N]);
       const next = partThings(full, ['fellside'], rows);
-      expect(next).toEqual(docOf(waits, leeds!));
+      // With what it was parted from: it may belong to whatever gets that.
+      expect(next).toEqual(docOf({ ...waits, moved: ['a', 'b', 'c', 'd'] }, leeds!));
       expect(show(next, rows)).toBeUndefined();
       expect(workIn(next, rows)).toEqual({ ...NOTHING, fresh: ['d', 'c', 'b', 'a'], aside: isWork ? ['p'] : [] });
     });
@@ -395,6 +397,34 @@ describe('filing', () => {
     const hidden = docOf({ ...thing, name: '' });
     const next = fileNew(hidden, new Map<string, Home>([['n5', { name, topic: 'people' }]]), rows);
     expect(next).toEqual({ ...hidden, loose: ['n5'] });
+  });
+});
+
+describe('what has left a thing because of its name', () => {
+  // `a` was corrected to `n`, so "Fellside renewal" is out of date.
+  const old = row('a', 1, 'fellside | plan | a renewal', { provenance: 'human' });
+  const more = [old, row('n', 2, 'fellside | plan | no change', { provenance: 'human' }), row('b', 3, 'fellside | contact | Maria'), row('m', 4, 'fellside | seats | twelve')];
+  const of = (name: string): PagesDoc => docOf(thingOf({ id: 'f', name, left: ['a', 'b'], moved: ['n'] }));
+  const now = rowsOf(more, { replaced: { a: 'n' } });
+  const back = (doc: PagesDoc): PagesDoc => fileNew(doc, new Map<string, Home>([['n', { thing: 'f' }]]), now);
+
+  it('can’t leave it a second time, until the name is right again', () => {
+    const tried = back(of('Fellside renewal'));
+    expect(tried.things).toMatchObject([{ unseen: ['n'], moved: ['n'] }]);
+    expect(toMoveFrom(tried.things[0]!, now)).toEqual(['b']);
+    // Here it only comes back. When this name is out of date one day, it goes like the others.
+    const fine = back(of('Fellside'));
+    expect(fine.things).toMatchObject([{ unseen: ['n'], moved: [] }]);
+    expect(toMoveFrom(fine.things[0]!, now)).toEqual(['b', 'n']);
+  });
+
+  it('is forgotten when a model gives it the same name again', () => {
+    const homes = new Map<string, Home>([['m', { name: '“fellside RENEWAL”', topic: 'customers' }]]);
+    const before = of('Fellside renewal');
+    expect(fileNew(before, homes, now).things).toEqual([{ ...before.things[0]!, left: ['b'], unseen: ['m'], moved: [] }]);
+    // Not while a correction there waits for its check: its Undo finds the old one there.
+    const typed = { ...before, things: [{ ...before.things[0]!, left: ['a', 'b', 'n'], moved: [] }], typed: ['n'] };
+    expect(fileNew(typed, homes, now).things).toMatchObject([{ left: ['a', 'b', 'n'], unseen: ['m'] }]);
   });
 });
 
@@ -619,11 +649,31 @@ describe('a correction', () => {
     expect(checked.things[0]!.sentences).toEqual(thing.sentences);
   });
 
+  it('on what the agent told is for search only when it is private, like any other', () => {
+    const told = { ...at({ told: ['n'] }), typed: ['n'] };
+    expect(placesIn(checkedTyped(told, ['n'], new Set(['n'])))).toMatchObject({ n: ['Fellside: aside'] });
+  });
+
   it('that is fine stays where it is', () => {
     const next = corrected(before, ['c'], ['n'], 'Typed.');
     expect(next.typed).toEqual(['n']);
     expect(checkedTyped(next, ['n'], new Set())).toEqual({ ...next, typed: [] });
     expect(checkedTyped(next, ['x'], new Set(['x', 'n']))).toEqual(next);
+  });
+
+  it('that is private marks a thing only when it was on a page before, and its name can be from there', () => {
+    const typed = corrected(doc, ['b'], ['n'], 'The renewal is in May.');
+    const other = thingOf({ id: 'o', name: 'Leeds', left: ['x'], aside: ['p'], moved: ['c'] });
+    const both = { ...typed, things: [...typed.things, other] };
+    const lost = (ids: string[]): boolean[] => checkedTyped(both, ids, new Set(ids)).things.map((one) => one.lost);
+    // Typed there, and never let on a page.
+    expect(lost(['n'])).toEqual([false, false]);
+    expect(lost(['n', 'a'])).toEqual([true, false]);
+    // It had left the other one, which keeps its name.
+    expect(lost(['c'])).toEqual([true, true]);
+    // No name comes from what is for search only.
+    expect(lost(['p'])).toEqual([false, false]);
+    expect(both.things.map((one) => one.lost)).toEqual([false, false]);
   });
 
   it('that is private takes no other memory off the page', () => {

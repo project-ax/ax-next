@@ -19,7 +19,7 @@ import {
 import { Unusable, type Prompt } from '../pages-prompts.js';
 import { sortPages, type PassDeps } from '../pages-sort.js';
 import { topicsFor } from '../pages-topics.js';
-import type { MemoryCorrectOutput } from '../types.js';
+import type { MemoryCorrectOutput, MemoryPagesOutput } from '../types.js';
 import {
   ALICE,
   aMoment,
@@ -751,34 +751,186 @@ describe('a name from what a person corrected', () => {
     await isQuiet(w);
   });
 
-  it('that could go only when the pass was half through goes with the next, and nothing is written for it', async () => {
-    const w = await atWork();
-    // One sentence on both, so the other one waits to be written again.
-    const ids = [await w.idOf(JOB), await w.idOf('by bike')];
-    await w.edit((now) => ({ ...now, things: now.things.map((one) => (one.name === JOB ? { ...one, sentences: [{ text: 'You cycle to work.', ids }] } : one)) }));
-    await w.correct([JOB], NEW_JOB);
-    await w.add(['quill | launch | in May', PROJECT, 'Quill']);
-    let other: MemoryCorrectOutput | undefined;
-    w.say = async ({ step }) => {
-      if (step === 'check' && other === undefined) other = await w.correct(['by bike'], 'You take the tram.');
-      if (step === 'topic') await w.undo(other!);
-      return undefined;
+  describe('with somebody in there whom nobody can name', () => {
+    const TOOK = 'They will be taken over in June.';
+    const ACCOUNT = 'the Harrow account';
+    /** A shared agent. Bob leaves after the first pass, so no pass can move what is about him. */
+    const withBob = async (...memories: Memory[]) => {
+      let hasLeft = false;
+      const w = await world(memories, {
+        agent: { shared: true, members: new Set([ALICE, BOB]) },
+        authUser: (id) => {
+          if (id === BOB && hasLeft) throw new Error('no such account');
+          return { id, displayName: id === ALICE ? 'Alice' : 'Bob' };
+        },
+      });
+      await w.sort();
+      hasLeft = true;
+      return w;
     };
-    const calls = w.calls();
-    expect(await w.sort()).toMatchObject({ more: true });
-    expect(await names(w)).toContain(JOB);
-    expect(w.asked(calls).filter(({ step }) => step === 'write').flatMap(({ things }) => things)).toEqual(['Quill']);
-    w.say = undefined;
-    expect(await w.sort()).toMatchObject({ more: false });
-    expect(await names(w)).toEqual(['Fellside', 'Quill', 'Brindle and Moss', 'Getting around']);
-    await isQuiet(w);
-  });
+    const aboutBob = (value: string, page: string, thing: string): Memory => [`user:${BOB} | covers | ${value}`, page, thing, { owner: BOB }];
+    const TAKEOVER: Memory[] = [
+      ['harrow | plan | a takeover', CUSTOMER, 'Harrow takeover'],
+      ['harrow | contact | Priya', CUSTOMER, 'Harrow takeover'],
+      aboutBob(ACCOUNT, CUSTOMER, 'Harrow takeover'),
+    ];
+    /** How many passes there were until nothing was left to do. */
+    const toItsEnd = async (w: Awaited<ReturnType<typeof world>>): Promise<number> => {
+      let passes = 1;
+      while ((await w.sort()).more && passes < 20) passes += 1;
+      await isQuiet(w);
+      return passes;
+    };
 
-  it('stays after a chat has learned something newer: nobody said that it was wrong', async () => {
-    const w = await atWork();
-    await w.add([`${me} | works_at | Corvane Systems`, YOU, JOB, { slot: 'works_at' }]);
-    await w.sort();
-    expect(await w.page()).toMatchObject({ [JOB]: ['About by bike.', 'About Corvane Systems.'] });
+    it('the same name again is a new one: the model read only what is in use', async () => {
+      const w = await withBob(...TAKEOVER);
+      w.know(TOOK, { page: CUSTOMER, thing: 'harrow “takeover”' });
+      w.know('Priya', { page: CUSTOMER, thing: 'harrow “takeover”' });
+      await w.correct(['a takeover'], TOOK);
+      expect(await toItsEnd(w)).toBe(1);
+      expect(await w.places()).toEqual({ [TOOK]: 'Harrow takeover', Priya: 'Harrow takeover', [ACCOUNT]: 'Harrow takeover' });
+      expect((await w.page())['Harrow takeover']).toEqual(['About Priya.', `About ${ACCOUNT}.`, `About ${TOOK}.`]);
+      // It is a heading like any other: something new can go there.
+      await w.add(['harrow | seats | twelve', CUSTOMER, 'Harrow takeover']);
+      const calls = w.calls();
+      await w.sort();
+      expect(w.steps(calls)).toEqual(['check', 'home', 'write']);
+      // And when that one is corrected, too, all of it gets a new home.
+      w.know('There is no deal any more.', { page: CUSTOMER, thing: 'Harrow' });
+      for (const value of ['Priya', 'twelve']) w.know(value, { page: CUSTOMER, thing: 'Harrow' });
+      w.know('They took over Quill.', { page: CUSTOMER, thing: 'Harrow' });
+      await w.correct([TOOK], 'The takeover is off.');
+      w.know('The takeover is off.', { page: CUSTOMER, thing: 'Harrow' });
+      await toItsEnd(w);
+      await w.correct(['The takeover is off.'], 'There is no deal any more.');
+      await toItsEnd(w);
+      expect(await w.places()).toMatchObject({ Priya: 'Harrow', twelve: 'Harrow', 'There is no deal any more.': 'Harrow', [ACCOUNT]: 'Harrow takeover' });
+    });
+
+    it('and its Undo brings back the old one', async () => {
+      const w = await withBob(...TAKEOVER);
+      w.know(TOOK, { page: CUSTOMER, thing: 'Harrow takeover' });
+      const out = await w.correct(['a takeover'], TOOK);
+      await toItsEnd(w);
+      await w.undo(out);
+      await toItsEnd(w);
+      // Bob's isn't on a page then, as whenever a thing loses its name.
+      expect(await w.places()).toEqual({ 'a takeover': 'Harrow takeover', Priya: 'Harrow takeover' });
+    });
+
+    it('one that came from a memory taken back meanwhile goes', async () => {
+      const w = await withBob(...TAKEOVER);
+      w.know(TOOK, { page: CUSTOMER, thing: 'Harrow merger' });
+      await w.correct(['a takeover'], TOOK);
+      // From a chat. With Priya's it gives the same name again.
+      await w.add(['harrow | rumour | another takeover', CUSTOMER, 'Harrow takeover']);
+      w.say = during('topic', async () => {
+        w.know('Priya', { page: CUSTOMER, thing: 'Harrow' });
+        const id = await w.idOf('another takeover');
+        await w.h.bus.call('memory:facts:supersede', w.ctx, { ids: [id] });
+        await w.edit((now) => takenBack(now, [id]));
+      });
+      await w.sort();
+      w.say = undefined;
+      await toItsEnd(w);
+      expect(Object.keys(await w.page()).sort()).toEqual(['Harrow', 'Harrow merger']);
+    });
+
+    it('a private memory that was corrected doesn’t make it old: no name comes from one', async () => {
+      const w = await withBob(...TAKEOVER, ['harrow | rumour | the takeover makes Carol ill', 'private', 'Harrow takeover']);
+      w.know('Carol is fine.', { page: 'private' });
+      await w.correct(['the takeover makes Carol ill'], 'Carol is fine.');
+      expect(await toItsEnd(w)).toBe(1);
+      w.know(TOOK, { page: CUSTOMER, thing: 'Harrow takeover' });
+      const calls = w.calls();
+      await w.correct(['a takeover'], TOOK);
+      expect(await toItsEnd(w)).toBe(1);
+      expect(await w.places()).toEqual({
+        [TOOK]: 'Harrow takeover',
+        Priya: 'Harrow takeover',
+        [ACCOUNT]: 'Harrow takeover',
+        'the takeover makes Carol ill': 'Harrow takeover: aside',
+        'Carol is fine.': 'Harrow takeover: aside',
+      });
+      for (const { user } of w.asked(calls)) expect(user).not.toContain('Carol');
+    });
+
+    it('one learned in a chat goes there when it is private, and nobody is asked where', async () => {
+      const w = await withBob(TAKEOVER[0]!, TAKEOVER[2]!);
+      const SICK = 'Carol is ill, so nothing happens.';
+      w.know(SICK, { page: 'private' });
+      const { saved } = await w.correct(['a takeover'], SICK);
+      // The agent saves a fix without telling the pages.
+      const ids = new Set(saved.map(({ id }) => id));
+      await w.edit((now) => ({
+        ...now,
+        typed: [],
+        things: now.things.map((one) => ({ ...one, sentences: one.sentences.filter((said) => !said.ids.some((id) => ids.has(id))) })),
+      }));
+      expect(await w.places()).not.toHaveProperty(SICK);
+      const calls = w.calls();
+      await toItsEnd(w);
+      expect(w.steps(calls)).toEqual(['check']);
+      expect(await w.places()).toMatchObject({ [SICK]: 'Harrow takeover: aside' });
+    });
+
+    it('two don’t hand a correction to each other for good', async () => {
+      const w = await withBob(
+        TAKEOVER[0]!,
+        TAKEOVER[2]!,
+        ['quill | plan | a takeover of Quill', PROJECT, 'Quill takeover'],
+        aboutBob('the Quill account', PROJECT, 'Quill takeover'),
+      );
+      w.know('Both are merging.', { page: CUSTOMER, thing: 'Mergers' });
+      await w.correct(['a takeover', 'a takeover of Quill'], 'Both are merging.');
+      expect(await toItsEnd(w)).toBeLessThan(3);
+      expect(await w.page()).toMatchObject({ Mergers: ['About Both are merging..'] });
+    });
+
+    it('two don’t hand their names to each other for good', async () => {
+      const w = await withBob(
+        TAKEOVER[0]!,
+        TAKEOVER[2]!,
+        ['quill | plan | a sale of Quill', PROJECT, 'Quill sale'],
+        aboutBob('the Quill account', PROJECT, 'Quill sale'),
+      );
+      // The model takes the one for the other.
+      w.know('Harrow pays less.', { page: PROJECT, thing: 'Quill sale' });
+      w.know('Quill costs more.', { page: CUSTOMER, thing: 'Harrow takeover' });
+      await w.correct(['a takeover'], 'Harrow pays less.');
+      await w.correct(['a sale of Quill'], 'Quill costs more.');
+      expect(await toItsEnd(w)).toBe(1);
+      expect(await w.places()).toMatchObject({ 'Harrow pays less.': 'Quill sale', 'Quill costs more.': 'Harrow takeover' });
+    });
+
+    it('what the model always refuses ends, too', async () => {
+      for (const bad of [2, 3, 5]) {
+        const many = Array.from({ length: 20 }, (_, n): Memory => [`harrow | note_${n} | note ${n}`, CUSTOMER, 'Harrow takeover']);
+        const w = await withBob(TAKEOVER[0]!, ...many);
+        w.know(TOOK, { page: CUSTOMER, thing: 'Harrow takeover' });
+        const values = Array.from({ length: bad }, (_, n) => `note ${n * 4}`);
+        w.say = (asked, call) => refusing('home', values)(asked, call) ?? refusing('group', values)(asked, call);
+        await w.correct(['a takeover'], TOOK);
+        expect(await toItsEnd(w), String(bad)).toBeLessThan(5);
+      }
+    });
+
+    it('stays still when it has come back once, whatever the reason', async () => {
+      const w = await withBob(...TAKEOVER);
+      w.know(TOOK, { page: CUSTOMER, thing: 'Harrow' });
+      w.know('Priya', { page: CUSTOMER, thing: 'Harrow' });
+      const { saved } = await w.correct(['a takeover'], TOOK);
+      await w.edit((now) => ({ ...now, typed: [], things: now.things.map((one) => ({ ...one, moved: [saved[0]!.id] })) }));
+      // Only Priya hasn't left it before.
+      await toItsEnd(w);
+      expect(await w.places()).toMatchObject({ Priya: 'Harrow', [TOOK]: 'Harrow takeover' });
+      // Something new there is new work.
+      const again = 'They were taken over on Monday.';
+      w.know(again, { page: CUSTOMER, thing: 'Harrow' });
+      await w.correct([TOOK], again);
+      await toItsEnd(w);
+      expect(await w.places()).toMatchObject({ [again]: 'Harrow' });
+    });
   });
 
   it('the writer gets it after what was noted before it, also when that is about a day to come', async () => {

@@ -10,8 +10,8 @@ import {
   pageRows,
   placesIn,
   readPagesDoc,
+  toMoveFrom,
   unforgot,
-  usedIn,
   without,
   type PageRows,
   type PagesDoc,
@@ -204,7 +204,8 @@ export function withNames(fresh: readonly string[], rows: PageRows, labels: Read
 
 /**
  * Of the things in `toMove` (`workIn`), those with something that a pass can
- * move. The others are no work: their memories have no other place to go to.
+ * move. The others are no work: their memories have no other place to go to, or
+ * have been there and are back.
  */
 export function movable(
   doc: PagesDoc,
@@ -212,7 +213,7 @@ export function movable(
   rows: PageRows,
   labels: ReadonlyMap<string, string>,
 ): PageThing[] {
-  return doc.things.filter((thing) => toMove.includes(thing.id) && withNames(usedIn(thing, rows), rows, labels).length > 0);
+  return doc.things.filter((thing) => toMove.includes(thing.id) && withNames(toMoveFrom(thing, rows), rows, labels).length > 0);
 }
 
 function idsIn(doc: PagesDoc): string[] {
