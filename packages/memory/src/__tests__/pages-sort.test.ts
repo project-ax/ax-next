@@ -2,6 +2,7 @@ import { PluginError, type AgentContext, type LlmCallInput, type LlmCallOutput }
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { resolveMemoryAccess } from '../access.js';
+import { MEMORY_FIX_TOOL_HOOK } from '../change-tools.js';
 import { readAllRows } from '../facts-scan.js';
 import {
   changePagesDoc,
@@ -19,6 +20,7 @@ import {
 import { Unusable, type Prompt } from '../pages-prompts.js';
 import { sortPages, type PassDeps } from '../pages-sort.js';
 import { topicsFor } from '../pages-topics.js';
+import { MEMORY_RECALL_TOOL_HOOK } from '../recall-tool.js';
 import type { MemoryCorrectOutput, MemoryPagesOutput } from '../types.js';
 import {
   ALICE,
@@ -27,6 +29,7 @@ import {
   DEFAULT_AGENT,
   engineRecord,
   makeMemoryHarness,
+  tellAgent,
   undoOf,
   type MemoryHarness,
   type MemoryHarnessOptions,
@@ -940,7 +943,10 @@ describe('a name from what a person corrected', () => {
       for (const { user } of w.asked(calls)) expect(user).not.toContain('Carol');
     });
 
-    it('one learned in a chat goes there when it is private, and nobody is asked where', async () => {
+    it.each([
+      ['', false],
+      [', also one that had left it', true],
+    ])('one learned in a chat goes there when it is private, and nobody is asked where%s', async (_what, hadLeft) => {
       const w = await withBob(TAKEOVER[0]!, TAKEOVER[2]!);
       const SICK = 'Carol is ill, so nothing happens.';
       w.know(SICK, { page: 'private' });
@@ -950,7 +956,11 @@ describe('a name from what a person corrected', () => {
       await w.edit((now) => ({
         ...now,
         typed: [],
-        things: now.things.map((one) => ({ ...one, sentences: one.sentences.filter((said) => !said.ids.some((id) => ids.has(id))) })),
+        things: now.things.map((one) => ({
+          ...one,
+          sentences: one.sentences.filter((said) => !said.ids.some((id) => ids.has(id))),
+          moved: hadLeft ? [...ids] : [],
+        })),
       }));
       expect(await w.places()).not.toHaveProperty(SICK);
       const calls = w.calls();
@@ -1184,6 +1194,116 @@ describe('a name from what a person corrected', () => {
       await expect(w.sort()).rejects.toThrow();
       await forgetAll(w, 'Priya');
       expect(await inUse(w)).toEqual(['a merger']);
+    });
+
+    describe('also when the agent corrected what showed, or a pass was running', () => {
+      const SICK = 'off sick since May';
+      const INDEPENDENT = 'Harrow stays independent.';
+      type World = Awaited<ReturnType<typeof world>>;
+      const chat = (w: World): AgentContext => w.h.ctx({ conversationId: 'conv-later' });
+      /** The agent corrects it in a chat, with its own tool. */
+      const fixInChat = async (w: World, value: string, now: string): Promise<void> => {
+        const found = String(await w.h.bus.call(MEMORY_RECALL_TOOL_HOOK, chat(w), { input: { query: value } }));
+        const recallId = /recall[^:]*: *"?([\w-]+)/i.exec(found)![1]!;
+        await aMoment();
+        const input = { recallId, id: await w.idOf(value), value: now, reason: 'changed' };
+        expect(await w.h.bus.call(MEMORY_FIX_TOOL_HOOK, chat(w), { input })).toMatchObject({ ok: true });
+      };
+      let bobHasLeft = false;
+      const harrow = async (...more: Memory[]): Promise<World> => {
+        bobHasLeft = false;
+        const w = await world([['harrow | plan | a takeover', CUSTOMER, 'Harrow takeover'], ...more, [`${me} | note | ${SICK}`, 'private', 'Harrow takeover']], {
+          agent: { shared: true, members: new Set([ALICE, BOB]) },
+          authUser: (id) => {
+            if (id === BOB && bobHasLeft) throw new Error('no such account');
+            return isNamed(id);
+          },
+        });
+        w.know(INDEPENDENT, { page: CUSTOMER, thing: 'Harrow' });
+        return w;
+      };
+
+      it.each<[string, string, () => Promise<World>, string[]?]>([
+        [
+          'one line, by the agent',
+          'Harrow',
+          async () => {
+            const w = await harrow();
+            await w.sort();
+            await fixInChat(w, 'a takeover', INDEPENDENT);
+            return w;
+          },
+        ],
+        [
+          'two lines, by the agent',
+          'Harrow',
+          async () => {
+            const w = await harrow(['harrow | price | 20k for the takeover', CUSTOMER, 'Harrow takeover']);
+            await w.sort();
+            w.know('There is no price.', { page: CUSTOMER, thing: 'Harrow' });
+            await fixInChat(w, 'a takeover', INDEPENDENT);
+            await fixInChat(w, '20k for the takeover', 'There is no price.');
+            return w;
+          },
+        ],
+        [
+          'all but the line of somebody whom nobody can name, by the agent',
+          'Harrow',
+          async () => {
+            const w = await harrow([`user:${BOB} | covers | the account`, CUSTOMER, 'Harrow takeover', { owner: BOB }]);
+            await w.sort();
+            bobHasLeft = true;
+            await fixInChat(w, 'a takeover', INDEPENDENT);
+            return w;
+          },
+          // It shows, under the old name.
+          ['the account'],
+        ],
+        [
+          'the job, when the agent notes a new one',
+          NEW_JOB,
+          async () => {
+            const w = await world([
+              [`${me} | works_at | ${JOB}`, YOU, JOB, { slot: 'works_at' }],
+              [`${me} | note | ${SICK}`, 'private', JOB],
+            ]);
+            await w.sort();
+            w.know(NEW_JOB, { page: YOU, thing: NEW_JOB });
+            await aMoment();
+            await tellAgent(w.h, chat(w), { about: 'user', relation: 'works_at', value: NEW_JOB });
+            return w;
+          },
+        ],
+        [
+          'one line in the dialog, while the first pass is sorting it',
+          'Harrow',
+          async () => {
+            const w = await harrow();
+            w.say = during('group', async () => void (await w.correct(['a takeover'], INDEPENDENT)));
+            await w.sort();
+            w.say = undefined;
+            return w;
+          },
+        ],
+      ])('%s', async (_what, heading, corrected, stays = []) => {
+        const w = await corrected();
+        // Once somebody asks, the model says that it is about the new one.
+        w.know(SICK, { page: 'private', thing: heading });
+        while ((await w.sort()).more);
+        await isQuiet(w);
+        const [before, places, shows] = [await inUse(w), await w.places(), (await pages(w)).topics];
+        expect(before).toContain(SICK);
+        const ids = await forgetAll(w, heading);
+        expect(await inUse(w)).toEqual(stays);
+        const { forgotten } = await pages(w);
+        // All of it is listed, and the private one without its words.
+        expect(forgotten.flatMap((one) => one.ids).sort()).toEqual([...ids].sort());
+        expect(ids).toContain(await w.idOf(SICK));
+        expect(JSON.stringify(forgotten)).not.toContain(SICK);
+        await w.h.bus.call('memory:unforget', w.ctx, { ids });
+        expect([await inUse(w), await w.places(), (await pages(w)).topics]).toEqual([before, places, shows]);
+        expect((await pages(w)).forgotten).toEqual([]);
+      });
     });
 
     it('not one that waits for something else', async () => {

@@ -297,8 +297,13 @@ function sameWordsIn(pass: Pass, note: ExportFact): string[] {
 
 /**
  * The notes that replaced one in a thing go to that thing, without a call. Not to one
- * without a name, where nothing shows, and the next pass would sort it again. Nor to
- * one whose name is out of date, unless they are for search only.
+ * without a name, where nothing shows, and the next pass would sort it again. Nor do
+ * they go back to one that they have left, unless they are for search only: nothing
+ * is moved out of the same thing twice (`toMoveFrom`), so they would stay for good.
+ *
+ * Also to one whose name is out of date, for a pass. From there they are moved, and
+ * only that says where its memories went (`moved`). "Forget all of" needs it to find
+ * what is private there.
  */
 function withReplaced(
   pass: Pass,
@@ -307,10 +312,10 @@ function withReplaced(
 ): { homes: Map<string, Home>; others: ExportFact[] } {
   const things = new Map<string, string>();
   for (const thing of pass.doc.things) {
-    if (thing.name === '' || (aside === undefined && isOutdated(pass.doc, thing, pass.rows))) continue;
+    if (thing.name === '') continue;
     for (const old of allIn(thing)) {
       const by = pass.rows.all.get(old)?.closedBy;
-      if (by !== undefined) things.set(by, thing.id);
+      if (by !== undefined && (aside !== undefined || !thing.moved.includes(by))) things.set(by, thing.id);
     }
   }
   const homes = new Map<string, Home>();

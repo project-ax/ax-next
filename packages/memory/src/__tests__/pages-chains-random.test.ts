@@ -14,9 +14,10 @@ import { askedIn, checkedAs, HARMLESS, pagesModel, REFUSED, type Asked, type Pla
 /**
  * A pass that has more to do is followed by the next one, at the person's expense.
  * So each chain has to end, whatever the model says. And where it ends, a heading
- * that is out of date has only what no pass can move. This one gives names again that
- * are out of date, refuses, answers half and changes its mind, and some memories are
- * about somebody who has left, whom no pass can name.
+ * that is out of date has only what no pass can move, and nothing private stays behind
+ * in one that nobody sees. This one gives names again that are out of date, refuses,
+ * answers half and changes its mind, and some memories are about somebody who has
+ * left, whom no pass can name.
  */
 
 /** No chain may be longer. Most are over after one or two. */
@@ -42,6 +43,8 @@ const tally = {
   leftInPart: 0,
   /** A correction was corrected before its check. */
   correctedTwice: 0,
+  /** The agent corrected one in a chat, and the pages heard nothing of it. */
+  fixedInChat: 0,
   refused: 0,
   halfAnswered: 0,
 };
@@ -168,7 +171,7 @@ async function live(seed: number): Promise<void> {
     const number = (id: string): number => Number(all.get(id)!.value.split(' ').at(-1));
     const ids = [...inUse].sort((a, b) => number(a) - number(b));
     await aMoment();
-    const what = pick(['correct', 'correct', 'correct', 'correct twice', 'correct several', 'undo', 'forget', 'add'] as const);
+    const what = pick(['correct', 'correct', 'correct', 'correct twice', 'correct several', 'fix in a chat', 'fix in a chat', 'undo', 'forget', 'add'] as const);
     if (what === 'add' || ids.length === 0) await add(1 + below(3));
     else if (what === 'forget') await h.forget({ ids: [pick(ids)] });
     else if (what === 'undo') {
@@ -180,7 +183,13 @@ async function live(seed: number): Promise<void> {
       const from = telling.length > 0 && !maybe(4) ? telling : ids;
       const some = what === 'correct several' ? from.filter(() => !maybe(3)) : [pick(from)];
       const value = (): string => words(maybe(3) ? SAYS : SAYS_OTHERS);
-      if (some.length > 0) fixes.push(await h.correct({ ids: some, value: value() }));
+      if (what === 'fix in a chat') {
+        const { about, relation } = all.get(some[0]!)!;
+        const fix = { about, relation, value: value(), when: new Date().toISOString(), ownerUserId: ALICE, provenance: 'agent' as const };
+        const { records } = await engineRecord(h.bus, ctx, [fix]);
+        await h.bus.call('memory:facts:supersede', ctx, { ids: some, by: records[0]!.id });
+        tally.fixedInChat += 1;
+      } else if (some.length > 0) fixes.push(await h.correct({ ids: some, value: value() }));
       if (what === 'correct twice') {
         await aMoment();
         fixes.push(await h.correct({ ids: fixes.at(-1)!.saved.map(({ id }) => id), value: value() }));
@@ -207,7 +216,18 @@ async function live(seed: number): Promise<void> {
     const now = await rows();
     for (const thing of doc?.things ?? []) {
       if (thing.name === '' || !isOutdated(doc!, thing, now)) continue;
-      const stuck = usedIn(thing, now).map((id) => now.all.get(id)!).filter(({ about }) => !(hasLeft && about === `user:${BOB}`));
+      const shows = usedIn(thing, now);
+      // Where a correction went from here, "Forget all of" has to find what is private in this one.
+      // Not one of memories under two headings: no page offers that, and it is filed under the first.
+      const went = allIn(thing).some((id) => {
+        const by = now.all.get(id)?.closedBy;
+        const old = [...now.all.values()].filter(({ closedBy }) => closedBy === by);
+        return doc!.things.some((one) => one !== thing && usedIn(one, now).includes(by ?? '')) && old.every((row) => allIn(thing).includes(row.id));
+      });
+      const behind = thing.aside.filter((id) => now.live.has(id));
+      const isFound = thing.moved.some((id) => doc!.things.some((one) => one !== thing && allIn(one).includes(id)));
+      if (shows.length === 0 && went && !isFound && behind.length > 0) throw new Error(`seed ${seed}: ${behind.map((id) => now.all.get(id)!.value).join()} stays behind in "${thing.name}"\n${steps.join('\n')}\n${JSON.stringify(doc)}`);
+      const stuck = shows.map((id) => now.all.get(id)!).filter(({ about }) => !(hasLeft && about === `user:${BOB}`));
       if (stuck.length > 0) throw new Error(`seed ${seed}: ${stuck.map(({ value }) => value).join()} stays under "${thing.name}"\n${steps.join('\n')}\n${JSON.stringify(doc)}`);
     }
     // Nothing is new, and a day later there is nothing to pay for.
@@ -229,6 +249,7 @@ describe('pass after pass, with a model that says anything', () => {
     expect(tally.namedAgain).toBeGreaterThan(5);
     expect(tally.leftInPart).toBeGreaterThan(5);
     expect(tally.correctedTwice).toBeGreaterThan(50);
+    expect(tally.fixedInChat).toBeGreaterThan(50);
     expect(tally.refused).toBeGreaterThan(100);
     expect(tally.halfAnswered).toBeGreaterThan(100);
   });
