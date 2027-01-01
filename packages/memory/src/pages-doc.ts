@@ -5,7 +5,7 @@ import type { AgentContext, HookBus } from '@ax/core';
 import type { ExportFact } from './export-render.js';
 import { scanFacts } from './facts-scan.js';
 import { STORAGE_GET_HOOK, STORAGE_SET_HOOK } from './incremental.js';
-import { allIn, isOutdated, nameStands, ownIn, tellingWords, withCapital, wordsOf } from './pages-names.js';
+import { allIn, isOutdated, namedAfter, nameStands, ownIn, tellingWords, withCapital, wordsOf } from './pages-names.js';
 import { topicsFor, type PagesAudience, type TopicId } from './pages-topics.js';
 import { isForgotten, rementionedSlotRows } from './profile.js';
 import { isString } from './recall-receipts.js';
@@ -44,7 +44,7 @@ interface Sentence {
 export interface PageThing {
   /** Random. */
   id: string;
-  /** Empty once it was parted, and is only there for what was forgotten: see {@link partThings}. */
+  /** Empty once it was parted, and is only there for what was forgotten or is for search only: see {@link partThings}. */
   name: string;
   topic: TopicId;
   /** Finished: folded at the end of its topic. */
@@ -60,6 +60,8 @@ export interface PageThing {
   told: string[];
   /** Search only, but forgotten with the thing. */
   aside: string[];
+  /** These are in another thing now ({@link movedOut}), and the name of this one can still come from them. */
+  moved: string[];
 }
 
 export interface PagesDoc {
@@ -117,9 +119,10 @@ function toThing(raw: unknown, audience: PagesAudience): PageThing | undefined {
   if (typeof raw.over !== 'boolean' || typeof raw.lost !== 'boolean') return undefined;
   const topic = topicsFor(audience).find(({ id }) => id === raw.topic)?.id;
   const sentences = listOf(raw.sentences, toSentence);
-  const [left, unseen, told, aside] = [idsOf(raw.left), idsOf(raw.unseen), idsOf(raw.told), idsOf(raw.aside)];
-  if (!topic || !sentences || !left || !unseen || !told || !aside) return undefined;
-  return { id: raw.id, name: raw.name, topic, over: raw.over, lost: raw.lost, sentences, left, unseen, told, aside };
+  const [left, unseen, told] = [idsOf(raw.left), idsOf(raw.unseen), idsOf(raw.told)];
+  const [aside, moved] = [idsOf(raw.aside), idsOf(raw.moved)];
+  if (!topic || !sentences || !left || !unseen || !told || !aside || !moved) return undefined;
+  return { id: raw.id, name: raw.name, topic, over: raw.over, lost: raw.lost, sentences, left, unseen, told, aside, moved };
 }
 
 function toForgotten(raw: unknown): PagesDoc['forgotten'][number] | undefined {
@@ -289,7 +292,8 @@ export interface ShownThing {
 }
 
 /**
- * Undefined when nothing about the thing is live, or its name doesn't stand.
+ * Undefined when nothing about the thing is live, or its name doesn't stand, or
+ * it has none.
  *
  * With only search-only memories left it answers no sentences, on purpose: the
  * thing is still there for sorting to send a new memory to. The page lists only
@@ -297,7 +301,7 @@ export interface ShownThing {
  */
 export function shown(thing: PageThing, rows: PageRows): ShownThing | undefined {
   const isLive = (id: string): boolean => rows.live.has(id);
-  if (!allIn(thing).some(isLive) || !nameStands(thing, rows)) return undefined;
+  if (thing.name === '' || !allIn(thing).some(isLive) || !nameStands(thing, rows)) return undefined;
   const sentences = thing.sentences
     .filter(({ ids }) => ids.every(isLive))
     .slice(0, MOST_SENTENCES)
@@ -330,19 +334,20 @@ export function toWriteFrom(doc: PagesDoc, thing: PageThing, rows: PageRows): st
 }
 
 /**
- * `fresh`: newest first. The others with `to` are ids of things. `toPart`: their
- * name gives something away, so they are on no page. `toMove`: only out of date
- * (`isOutdated`), so they are. Not while something in there waits for its check,
- * or was saved after `rows` were read.
+ * `fresh`: newest first. `aside`: for search only, and their thing was parted, so
+ * they wait for another one. Nobody asks again whether they may show. Those with
+ * `to` are ids of things. `toPart`: their name gives something away, so they are
+ * on no page. `toMove`: only out of date (`isOutdated`), so they are. Not while
+ * something in there waits for its check, or was saved after `rows` were read.
  */
 export function workIn(
   doc: PagesDoc,
   rows: PageRows,
-): { fresh: string[]; typed: string[]; toPart: string[]; toMove: string[]; toWrite: string[] } {
+): { fresh: string[]; aside: string[]; typed: string[]; toPart: string[]; toMove: string[]; toWrite: string[] } {
   const isLive = (id: string): boolean => rows.live.has(id);
   const toPart = doc.things.filter((thing) => !nameStands(thing, rows));
   const others = doc.things.filter((thing) => !toPart.includes(thing));
-  const placed = new Set(placesIn({ ...doc, things: others }));
+  const placed = new Set([...placesIn({ ...doc, things: others }), ...toPart.flatMap(({ aside }) => aside)]);
   const [undone, waiting] = [new Set(doc.undone), new Set(doc.typed.filter(isLive))];
   const canMove = (thing: PageThing): boolean =>
     ownIn(thing).some(isLive) && allIn(thing).every((id) => rows.all.has(id) && !waiting.has(id));
@@ -353,6 +358,7 @@ export function workIn(
   ];
   return {
     fresh: newestFirst([...rows.live].filter((id) => !placed.has(id)), rows),
+    aside: newestFirst(doc.things.flatMap(({ name, aside }) => (name === '' ? aside.filter(isLive) : [])), rows),
     typed: doc.typed.filter(isLive),
     toPart: toPart.map((thing) => thing.id),
     toMove: others.filter((thing) => canMove(thing) && isOutdated(thing, rows, undone)).map((thing) => thing.id),
@@ -398,17 +404,23 @@ function leaving(thing: PageThing, gone: ReadonlySet<string>): PageThing {
     unseen: [...thing.unseen, ...broken.flatMap(({ ids }) => ids)].filter(stays),
     told: thing.told.filter(stays),
     aside: thing.aside.filter(stays),
+    moved: thing.moved.filter(stays),
   };
 }
 
 /**
- * These things lose their name, and their live memories, which are sorted again.
+ * These things lose their name, and what the page showed of them, which is sorted
+ * again.
+ *
+ * What is for search only stays in there, in use or not, until {@link fileNew} has
+ * another thing for it. Anywhere else it would be new, and be asked about again:
+ * one other answer, and something private is on a page.
  *
  * What was forgotten keeps its place until it is erased: Recently forgotten has
- * words only for what was on a page. So one for search only stays just that. A
- * replaced or never-right one leaves with the rest: that list never has it, and
- * after its own Undo the next pass files it. A "Forget all of" entry goes with
- * the name it has, or it would keep a word that was erased.
+ * words only for what was on a page. A replaced or never-right one leaves with the
+ * rest: that list never has it, and after its own Undo the next pass files it. A
+ * "Forget all of" entry goes with the name it has, or it would keep a word that
+ * was erased.
  */
 export function partThings(doc: PagesDoc, things: readonly string[], rows: PageRows): PagesDoc {
   const isKept = (id: string): boolean => {
@@ -417,7 +429,7 @@ export function partThings(doc: PagesDoc, things: readonly string[], rows: PageR
   };
   const parted = doc.things.map((thing) =>
     things.includes(thing.id)
-      ? { ...leaving(thing, new Set(allIn(thing).filter((id) => !isKept(id)))), name: '' }
+      ? { ...leaving(thing, new Set([...ownIn(thing), ...thing.told].filter((id) => !isKept(id)))), name: '', moved: [] }
       : thing,
   );
   const names = new Set(doc.things.filter(({ id }) => things.includes(id)).map(({ name }) => name));
@@ -433,7 +445,9 @@ export function partThings(doc: PagesDoc, things: readonly string[], rows: PageR
  * (`workIn`). It gets its place in the same change (`fileNew`), so the page
  * never lacks a line that somebody has just corrected. A thing that is left with
  * nothing in use is parted. Else the rest stays, under the old name, for the next
- * pass.
+ * pass. All or nothing would never end for a thing with more than a pass gets a
+ * home for: each one would begin again with all of it. So the thing keeps in mind
+ * who has left (`moved`), or its name could say what is forgotten elsewhere.
  */
 export function movedOut(doc: PagesDoc, things: readonly string[], hasHome: (id: string) => boolean, rows: PageRows): PagesDoc {
   const { toMove } = workIn(doc, rows);
@@ -442,7 +456,9 @@ export function movedOut(doc: PagesDoc, things: readonly string[], hasHome: (id:
     if (!things.includes(thing.id) || !toMove.includes(thing.id)) return thing;
     const inUse = usedIn(thing, rows);
     if (inUse.every(hasHome)) empty.push(thing.id);
-    return leaving(thing, new Set(inUse.filter(hasHome)));
+    const gone = new Set(inUse.filter(hasHome));
+    const rest = leaving(thing, gone);
+    return { ...rest, moved: [...rest.moved, ...gone] };
   });
   return partThings({ ...doc, things: next }, empty, rows);
 }
@@ -453,13 +469,17 @@ export function foldName(name: string): string {
 }
 
 /**
- * A place for each id that has none yet and wasn't taken back meanwhile. A name
- * some thing already has, a hidden one too, is that thing. A topic that these
+ * A place for each id that has none yet and wasn't taken back meanwhile. One that
+ * waits in a parted thing (`workIn`) only gets another place for search only. A
+ * name some thing already has, a hidden one too, is that thing. A topic that these
  * pages don't have is none: a shared agent has no "About you". Nor is a name of
  * quotes only, which would be that of every thing that lost its own.
  */
 export function fileNew(doc: PagesDoc, homes: ReadonlyMap<string, Home>, rows: PageRows): PagesDoc {
-  const settled = new Set([...placesIn(doc), ...doc.undone]);
+  const waiting = new Set(doc.things.flatMap(({ name, aside }) => (name === '' ? aside : [])));
+  const settled = new Set([...placesIn(doc).filter((id) => !waiting.has(id)), ...doc.undone]);
+  const isOffPage = (home: Home): boolean => home === 'search' || ('aside' in home && home.aside === true);
+  const isIn = (id: string, home: Home): boolean => !settled.has(id) && (!waiting.has(id) || isOffPage(home));
   const things = doc.things.map((thing) => ({
     ...thing,
     unseen: [...thing.unseen],
@@ -469,7 +489,7 @@ export function fileNew(doc: PagesDoc, homes: ReadonlyMap<string, Home>, rows: P
   const loose = [...doc.loose];
   /** Names that may come from a memory that isn't let in. */
   const refused = new Set(
-    [...homes].flatMap(([id, home]) => (settled.has(id) && home !== 'search' && 'name' in home ? [foldName(home.name)] : [])),
+    [...homes].flatMap(([id, home]) => (!isIn(id, home) && home !== 'search' && 'name' in home ? [foldName(home.name)] : [])),
   );
   const isNone = (home: Exclude<Home, 'search'>): boolean =>
     'name' in home && (foldName(home.name) === '' || !topicsFor(doc.audience).some(({ id }) => id === home.topic));
@@ -490,23 +510,24 @@ export function fileNew(doc: PagesDoc, homes: ReadonlyMap<string, Home>, rows: P
       unseen: [],
       told: [],
       aside: [],
+      moved: [],
     };
     things.push(made);
     return made;
   };
   for (const [id, home] of homes) {
-    if (settled.has(id)) continue;
-    if (home === 'search' || isNone(home)) {
-      loose.push(id);
-      continue;
-    }
-    const thing = thingFor(home);
+    if (!isIn(id, home)) continue;
+    const isLoose = home === 'search' || isNone(home);
+    const thing = isLoose ? undefined : thingFor(home);
+    if (!isLoose && thing === undefined) continue;
+    if (waiting.has(id)) for (const old of things) old.aside = old.aside.filter((one) => one !== id);
     const row = rows.all.get(id);
-    if ('aside' in home && home.aside === true) thing?.aside.push(id);
-    else if (row !== undefined && isTold(row)) thing?.told.push(id);
-    else thing?.unseen.push(id);
+    if (thing === undefined) loose.push(id);
+    else if (isOffPage(home)) thing.aside.push(id);
+    else if (row !== undefined && isTold(row)) thing.told.push(id);
+    else thing.unseen.push(id);
   }
-  return { ...doc, things, loose };
+  return { ...doc, things: things.filter((thing) => thing.name !== '' || allIn(thing).length > 0), loose };
 }
 
 /**
@@ -605,7 +626,7 @@ export function takenBack(doc: PagesDoc, saved: readonly string[]): PagesDoc {
     ...doc,
     things: doc.things.map((thing) => ({
       ...leaving(thing, gone),
-      lost: thing.lost || allIn(thing).some((id) => gone.has(id) && !typed.has(id)),
+      lost: thing.lost || namedAfter(thing).some((id) => gone.has(id) && !typed.has(id)),
     })),
     loose: doc.loose.filter((id) => !gone.has(id)),
     undone: [...new Set([...doc.undone, ...saved])],
@@ -661,7 +682,7 @@ export function without(doc: PagesDoc, ids: ReadonlySet<string>, rows: PageRows)
   const stays = (id: string): boolean => !ids.has(id);
   const next = typedWithPlace({
     ...doc,
-    things: doc.things.map((thing) => ({ ...leaving(thing, ids), lost: thing.lost || !allIn(thing).every(stays) })),
+    things: doc.things.map((thing) => ({ ...leaving(thing, ids), lost: thing.lost || !namedAfter(thing).every(stays) })),
     loose: doc.loose.filter(stays),
     undone: doc.undone.filter(stays),
     // All of it was forgotten at once, so all of it is past its time.
@@ -682,10 +703,11 @@ export function without(doc: PagesDoc, ids: ReadonlySet<string>, rows: PageRows)
  * look of its own: one that still stands has only words of those.
  *
  * Once for each erase. A thing that has already let go of the memory loses
- * nothing, so its writer may come to the same word by itself.
+ * nothing, so its writer may come to the same word by itself. One that has only
+ * left for another thing (`moved`) counts here too.
  */
 function withoutTheirWords(doc: PagesDoc, erased: readonly ExportFact[], next: PagesDoc, rows: PageRows): PagesDoc {
-  const before = new Map(doc.things.map((thing) => [thing.id, new Set(allIn(thing))]));
+  const before = new Map(doc.things.map((thing) => [thing.id, new Set(namedAfter(thing))]));
   const things = next.things.map((thing) => {
     const lost = new Set(erased.filter(({ id }) => before.get(thing.id)!.has(id)).flatMap(wordsOf));
     // An id can be there without a row: an older version, which doesn't know the document, erased it.

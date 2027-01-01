@@ -288,10 +288,11 @@ describe('filing', () => {
       expect(partThings(full, ['fellside'], all)).toEqual(docOf({ ...full.things[0]!, name: '' }));
       const some = open({ forgotten: ['a', 'b', 'p'] }, more);
       expect(partThings(full, ['fellside'], some)).toEqual(docOf({ ...full.things[0]!, name: '', sentences: [thing.sentences[0]!], left: [], unseen: [], told: [] }));
-      // Whichever comes back, it needs a home.
+      // Whichever comes back, it needs a home. Nobody asks again about the one for search only.
       for (const id of ['a', 'd', 'e', 'p', 't']) {
         const rows = open({ forgotten: ['a', 'b', 'c', 'd', 'e', 'p', 't'].filter((one) => one !== id) }, more);
-        expect(workIn(partThings(full, ['fellside'], all), rows)).toEqual({ ...NOTHING, fresh: [id], toPart: ['fellside'] });
+        const work = id === 'p' ? { aside: ['p'] } : { fresh: [id], toPart: ['fellside'] };
+        expect(workIn(partThings(full, ['fellside'], all), rows), id).toEqual({ ...NOTHING, ...work });
       }
       // One that waits for its check goes on waiting.
       expect(partThings({ ...full, typed: ['a', 'c'] }, ['fellside'], some).typed).toEqual(['a']);
@@ -319,6 +320,56 @@ describe('filing', () => {
       const next = fileNew(parted, new Map<string, Home>([['c', { name: 'Maria', topic: 'people' }]]), rows);
       expect(next.things).toEqual([{ ...thing, name: '', sentences: [thing.sentences[0]!] }, { ...thingOf({ name: 'Maria', topic: 'people', unseen: ['c'] }), id: next.things[1]!.id }]);
       expect(workIn(next, rows)).toEqual({ ...NOTHING, toWrite: [next.things[1]!.id] });
+    });
+  });
+
+  describe('what is for search only stays that when its thing is parted', () => {
+    const P = row('p', 6, 'fellside | contact_health | ill');
+    const N = row('n', 8, 'fellside | terms | two years');
+    const full = docOf({ ...thing, aside: ['p'] }, thingOf({ name: 'Leeds', left: ['n'] }));
+    const [, leeds] = full.things;
+    const waits = thingOf({ id: 'fellside', name: '', aside: ['p'] });
+
+    it.each([
+      ['in use', [P], {}, true],
+      ['forgotten', [P], { forgotten: ['p'] }, false],
+      ['never right', [P], { neverRight: ['p'] }, false],
+      ['replaced', [P], { replaced: { p: 'n' } }, false],
+      ['saved after the pass had read the memories', [], {}, false],
+    ] as [string, ExportFact[], Now, boolean][])('%s', (_what, more, now, isWork) => {
+      const rows = open(now, [...more, N]);
+      const next = partThings(full, ['fellside'], rows);
+      expect(next).toEqual(docOf(waits, leeds!));
+      expect(show(next, rows)).toBeUndefined();
+      expect(workIn(next, rows)).toEqual({ ...NOTHING, fresh: ['d', 'c', 'b', 'a'], aside: isWork ? ['p'] : [] });
+    });
+
+    it('and is not new before a pass has parted it', () => {
+      const named = docOf({ ...full.things[0]!, name: 'Fellside takeover', lost: true });
+      expect(workIn(named, open({}, [P]))).toEqual({ ...NOTHING, fresh: ['d', 'c', 'b', 'a'], toPart: ['fellside'] });
+    });
+
+    it.each<[string, Home, PagesDoc]>([
+      ['with another thing', { thing: 'leeds', aside: true }, docOf({ ...leeds!, aside: ['p'] })],
+      ['with none', 'search', { ...docOf(leeds!), loose: ['p'] }],
+      ['with one that has gone', { thing: 'gone', aside: true }, docOf(waits, leeds!)],
+      ['with one that was parted, too', { thing: 'fellside', aside: true }, docOf(waits, leeds!)],
+      // A pass can have asked about it before another one called it private.
+      ['on no page', { thing: 'leeds' }, docOf(waits, leeds!)],
+    ])('until it has a place %s', (_what, home, after) => {
+      expect(fileNew(docOf(waits, leeds!), new Map([['p', home]]), open({}, [P, N]))).toEqual(after);
+    });
+
+    it('nor under a new name, which can come from it', () => {
+      const homes = new Map<string, Home>(['p', 'c'].map((id) => [id, { name: 'Sick leave', topic: 'people' }]));
+      const next = fileNew(docOf(waits), homes, open({}, [P]));
+      expect(next).toEqual(docOf(waits, { ...thingOf({ name: 'Sick leave', topic: 'people', unseen: ['c'], lost: true }), id: next.things[1]!.id }));
+    });
+
+    it('next to what was forgotten there, which keeps its place', () => {
+      const both = docOf(thingOf({ id: 'fellside', name: '', left: ['a'], aside: ['p'] }));
+      const rows = open({ forgotten: ['a'] }, [P]);
+      expect(fileNew(both, new Map<string, Home>([['p', 'search']]), rows)).toEqual({ ...docOf(thingOf({ id: 'fellside', name: '', left: ['a'] })), loose: ['p'] });
     });
   });
 
@@ -638,7 +689,7 @@ describe('the stored document', () => {
     return { bus, ctx, values, put };
   };
   const full: PagesDoc = {
-    ...docOf({ ...thing, over: true, lost: true, unseen: ['e'], told: ['t'], aside: ['p'] }, thingOf({ id: 'was', name: '', left: ['f'] })),
+    ...docOf({ ...thing, over: true, lost: true, unseen: ['e'], told: ['t'], aside: ['p'], moved: ['l', 'm'] }, thingOf({ id: 'was', name: '', left: ['f'] })),
     loose: ['l'],
     typed: ['e'],
     undone: ['o'],
@@ -673,7 +724,7 @@ describe('the stored document', () => {
       { ...full, audience: 'everyone' },
       { ...full, things: {} },
       { ...full, things: [null] },
-      ...['id', 'name', 'topic', 'over', 'lost', 'sentences', 'left', 'unseen', 'told', 'aside'].map((field) => ({
+      ...['id', 'name', 'topic', 'over', 'lost', 'sentences', 'left', 'unseen', 'told', 'aside', 'moved'].map((field) => ({
         ...full,
         things: [{ ...full.things[0]!, [field]: 7 }],
       })),

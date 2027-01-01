@@ -302,6 +302,47 @@ describe('what the page says', () => {
     expect(w.passes()).toBe(passes);
   });
 
+  it('also when only something for search only has lost its heading, which is nothing still to be sorted', async () => {
+    const w = await agent([...FELLSIDE, ...HARROW, ['harrow | health | a bad back', 'private', 'Harrow takeover']]);
+    await w.sorted();
+    const ids = await w.forget('a takeover', 'Priya');
+    await w.sweep(...ids);
+    expect((await w.doc())!.things.find(({ name }) => name === '')).toMatchObject({ aside: [await w.idOf('a bad back')] });
+    w.know('a bad back', { page: CUSTOMER, thing: 'Fellside' });
+    const passes = w.passes();
+    expect(await w.pages()).toMatchObject({ sorting: 'working', unsorted: 0 });
+    expect(says(await w.sorted())).toEqual({ Fellside: ['About March.', 'About Maria.'] });
+    expect((await w.doc())!.things).toMatchObject([{ name: 'Fellside', aside: [await w.idOf('a bad back')] }]);
+    expect(w.passes()).toBe(passes + 1);
+    await aMoment();
+    expect((await w.pages()).sorting).toBe('idle');
+    expect(w.passes()).toBe(passes + 1);
+  });
+
+  it('but not when nobody can name whom that is about', async () => {
+    let isDown = false;
+    const w = await agent([...FELLSIDE, ...HARROW, [`user:${BOB} | works_on | Harrow, and is ill`, 'private', 'Harrow takeover']], {
+      ...SHARED,
+      authUser: (id) => {
+        if (isDown) throw new Error('down');
+        return { id, displayName: NAMES[id] };
+      },
+    });
+    await w.sorted();
+    isDown = true;
+    await w.sweep(...(await w.forget('a takeover', 'Priya')));
+    expect((await w.doc())!.things.map(({ name }) => name).sort()).toEqual(['', 'Fellside']);
+    const passes = w.passes();
+    for (let look = 0; look < 3; look += 1) {
+      expect(await w.pages()).toMatchObject({ sorting: 'idle', unsorted: 0 });
+      await aMoment();
+    }
+    expect(w.passes()).toBe(passes);
+    isDown = false;
+    await w.sorted();
+    expect((await w.doc())!.things.map(({ name }) => name)).toEqual(['Fellside']);
+  });
+
   describe('an answer from before a pass ended says so, once', () => {
     const NEW: Memory[] = [...FELLSIDE, [`user:${BOB} | covers | support`, PERSON, 'Bob']];
     /** While the page is read, the pass gets to its end at the nth of these calls. Names: Bob's only. */
@@ -631,6 +672,21 @@ describe('forgetting on the page', () => {
         await w.h.unforget({ ids: [...ids, takeover!] });
         expect((await w.pages()).unsorted).toBe(2);
         expect(await w.forgetThing('Harrow')).toEqual(expect.arrayContaining([budget, takeover]));
+        expect((await w.pages()).total).toBe(0);
+      });
+
+      it('with what is for search only and still waits for another heading', async () => {
+        const w = await agent([
+          ['harrow | plan | a takeover', CUSTOMER, 'Harrow takeover'],
+          ['harrow | health | a bad back', 'private', 'Harrow takeover'],
+          ['harrow | contact | Priya', CUSTOMER, 'Harrow'],
+        ]);
+        await w.sorted();
+        await w.sweep(...(await w.forget('a takeover')));
+        expect(Object.fromEntries((await w.doc())!.things.map(({ name, aside }) => [name, aside.length]))).toEqual({ '': 1, Harrow: 0 });
+        hold();
+        const more = await w.learn(['harrow | budget | forty thousand', CUSTOMER, 'Harrow']);
+        expect(await w.forgetThing('Harrow')).toEqual(expect.arrayContaining([...more, await w.idOf('a bad back')]));
         expect((await w.pages()).total).toBe(0);
       });
 

@@ -89,9 +89,54 @@ describe('a name that says what a person has corrected', () => {
     const rows = rowsOf([...JOB, NEW], now);
     const of = atWork({ sentences: [{ text: 'You cycle to work at Brindle and Moss.', ids: ['b', 'n'] }], left: ['a'] });
     const next = movedOut(of, ['p'], (id) => id === 'n', rows);
-    expect(next).toEqual(atWork({ left: ['a'], unseen: ['b'] }));
+    expect(next).toEqual(atWork({ left: ['a'], unseen: ['b'], moved: ['n'] }));
     expect(workIn(next, rows).toMove).toEqual(['p']);
     expect(movedOut(next, ['p'], (id) => id === 'b', rows)).toEqual(emptyPages('own'));
+  });
+
+  describe('and part of it is somewhere else by now', () => {
+    const ALL = [...JOB, NEW, row('c', 4, 'you | runs | the fairs in May')];
+    /** `c` gave it the second word, and has another heading since. */
+    const parted = (): PagesDoc => movedOut(atWork({ left: ['a', 'b', 'n', 'c'] }, 'Pellworth Fairs'), ['p'], (id) => id === 'c', rowsOf(ALL, now));
+    const there = rowsOf(ALL);
+
+    it('keeps it while that is in use', () => {
+      expect(parted()).toEqual(atWork({ left: ['a', 'b', 'n'], moved: ['c'] }, 'Pellworth Fairs'));
+      expect(show(parted(), rowsOf(ALL, now))).toBeDefined();
+      // Also when the correction was taken back.
+      expect(show(parted(), there)).toBeDefined();
+      expect(workIn(parted(), there).toPart).toEqual([]);
+    });
+
+    it.each([
+      ['forgotten', { forgotten: ['c'] }],
+      ['never right', { neverRight: ['c'] }],
+      ['replaced by one that was forgotten', { replaced: { c: 'x' }, forgotten: ['x'] }],
+    ] as [string, Now][])('goes when that is %s there', (_what, then) => {
+      const X = row('x', 5, 'you | runs | nothing in May');
+      for (const rows of [rowsOf([...ALL, X], then), rowsOf([...ALL, X], { ...then, replaced: { ...now.replaced, ...then.replaced } })]) {
+        expect(show(parted(), rows)).toBeUndefined();
+        expect(workIn(parted(), rows)).toMatchObject({ toPart: ['p'], toMove: [] });
+      }
+    });
+
+    it('goes when that is erased, or taken back', () => {
+      const left = rowsOf(ALL.slice(0, 3));
+      expect(without(parted(), new Set(['c']), left)).toEqual(emptyPages('own'));
+      // With a word less it stands, and has no more of what is gone.
+      const other = docOf({ ...parted().things[0]!, name: 'Pellworth Labs' });
+      expect(without(other, new Set(['c']), left)).toEqual(atWork({ left: ['a', 'b', 'n'], lost: true }));
+      expect(takenBack(other, ['c'])).toEqual({ ...atWork({ left: ['a', 'b', 'n'], lost: true }), undone: ['c'] });
+    });
+
+    it('is out of date when that is corrected there', () => {
+      const X = row('x', 5, 'you | runs | the expo in May', { provenance: 'human' });
+      expect(workIn(parted(), rowsOf([...ALL, X], { replaced: { c: 'x' } }))).toMatchObject({ toPart: [], toMove: ['p'] });
+    });
+
+    it('has nothing to remember without a name', () => {
+      expect(partThings(parted(), ['p'], rowsOf(ALL, { forgotten: ['b'] }))).toEqual(docOf(thingOf({ id: 'p', name: '', left: ['b'] })));
+    });
   });
 
   it.each([
@@ -425,7 +470,7 @@ describe('the name of a thing', () => {
     });
 
     it.each([
-      ['for search only, though it says the word', { aside: ['p'] }, {}, undefined],
+      ['for search only, though it says the word', { aside: ['p'] }, {}, { aside: ['p'] }],
       ['what the agent told', { told: ['t'] }, {}, undefined],
       ['never right', { left: ['b'] }, { neverRight: ['b'] }, undefined],
       ['replaced', { left: ['b'] }, { replaced: { b: 'n' } }, undefined],
@@ -434,7 +479,7 @@ describe('the name of a thing', () => {
       // It never was on a page. It has no words in the list of what was forgotten, and gets none by this.
       ['forgotten, one of them for search only', { left: ['b'], aside: ['p'] }, { forgotten: ['b', 'p'] }, { left: ['b'], aside: ['p'] }],
     ] as [string, Partial<PageThing>, Now, Partial<PageThing> | undefined][])(
-      'and has no name when what is left of it is %s: only what was forgotten keeps its place',
+      'and has no name when what is left of it is %s: only what was forgotten or is for search only keeps its place',
       (_what, part, now, stays) => {
         const more = [
           row('p', 3, 'harrow | contact_health | ill since the takeover'),
@@ -445,9 +490,10 @@ describe('the name of a thing', () => {
         const rows = rowsOf([HARROW[1]!, ...more], now);
         const next = without(before, new Set(['a']), rows);
         expect(next).toEqual(stays === undefined ? emptyPages('own') : named('', { left: [], ...stays, lost: true }));
-        // What is live is sorted again, and that is all there is to do.
-        const live = [...rows.live].sort();
-        expect({ ...workIn(next, rows), fresh: [...workIn(next, rows).fresh].sort() }).toEqual({ ...NOTHING, fresh: live });
+        // What is live is sorted again, and that is all there is to do. What was for search only is so already.
+        const aside = (part.aside ?? []).filter((id) => rows.live.has(id));
+        const live = [...rows.live].filter((id) => !aside.includes(id)).sort();
+        expect({ ...workIn(next, rows), fresh: [...workIn(next, rows).fresh].sort() }).toEqual({ ...NOTHING, fresh: live, aside });
         // The same thing while `a` can still come back: it waits.
         const waits = rowsOf([...HARROW, ...more], { ...now, forgotten: ['a', ...(now.forgotten ?? [])] });
         expect(workIn(before, waits).toPart).toEqual([]);
@@ -464,7 +510,7 @@ describe('the name of a thing', () => {
     it('nor does a search-only one that is un-forgotten', () => {
       const rows = [row('a', 1, 'priya | leave | Tom covers her leave'), row('p', 2, 'priya | health | on leave, back in March'), row('b', 3, 'priya | notes | in the Leeds folder')];
       const filed = named('Priya leave', { left: ['a', 'b'], aside: ['p'] });
-      expect(without(filed, new Set(['a']), rowsOf(rows.slice(1)))).toEqual(emptyPages('own'));
+      expect(without(filed, new Set(['a']), rowsOf(rows.slice(1)))).toEqual(named('', { left: [], aside: ['p'], lost: true }));
     });
 
     it('when a correction was taken back after its check: the name can come from it', () => {

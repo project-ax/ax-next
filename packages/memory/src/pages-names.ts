@@ -16,6 +16,11 @@ export function allIn(thing: PageThing): string[] {
   return [...ownIn(thing), ...thing.told, ...thing.aside];
 }
 
+/** All that its name can come from: also what has left for another thing since. */
+export function namedAfter(thing: PageThing): string[] {
+  return [...allIn(thing), ...thing.moved];
+}
+
 /** They say nothing by themselves. "New", "no", "team" or "she" can be all that a forgotten memory said. */
 export const SMALL_WORDS: ReadonlySet<string> = new Set(
   'a an and as at be by for from i in is it its me my of on or our per the this to us via we with you your'.split(' '),
@@ -137,7 +142,7 @@ function correctedTo(id: string, rows: PageRows, undone: ReadonlySet<string>): E
  * somebody has just corrected a line there.
  */
 export function isOutdated(thing: PageThing, rows: PageRows, undone: ReadonlySet<string>): boolean {
-  const fixes = allIn(thing).flatMap((id) => {
+  const fixes = namedAfter(thing).flatMap((id) => {
     const now = correctedTo(id, rows, undone);
     return now === undefined ? [] : [{ old: rows.all.get(id)!, now }];
   });
@@ -149,9 +154,9 @@ export function isOutdated(thing: PageThing, rows: PageRows, undone: ReadonlySet
   return [...tellingWords(thing.name)].some((word) => past.has(word) && !said.has(word));
 }
 
-/** The thing is `lost`, or one of its memories was taken away. Then its name can tell what nobody may read any more. */
+/** The thing is `lost`, or a memory that gave it its name was taken away. Then the name can tell what nobody may read any more. */
 export function wasTakenFrom(thing: PageThing, rows: PageRows): boolean {
-  return thing.lost || allIn(thing).some((id) => isTakenAway(id, rows));
+  return thing.lost || namedAfter(thing).some((id) => isTakenAway(id, rows));
 }
 
 /**
@@ -170,11 +175,12 @@ export function wasTakenFrom(thing: PageThing, rows: PageRows): boolean {
  *
  * A name that doesn't stand goes from its "Forget all of" entry too (`partThings`),
  * or the entry would keep a word that was erased. Without a name a thing can't
- * show, so what comes back in it needs a new home.
+ * show, so what comes back in it needs a new home. What is for search only shows
+ * nowhere anyway.
  */
 export function nameStands(thing: PageThing, rows: PageRows): boolean {
   const isLive = (id: string): boolean => rows.live.has(id);
-  if (thing.name === '') return !allIn(thing).some(isLive);
+  if (thing.name === '') return ![...ownIn(thing), ...thing.told].some(isLive);
   const isHidden = !ownIn(thing).some(isLive);
   if (!wasTakenFrom(thing, rows) || (isHidden && !thing.lost)) return true;
   const said = new Set(

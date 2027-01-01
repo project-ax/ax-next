@@ -156,11 +156,11 @@ export function registerMemoryPages(bus: HookBus, worker: PagesWorker, changes: 
     const { rows, doc, isNew } = await read(ctx, access);
     const canChange = mayChangeMemory(ctx, access);
 
-    const { fresh, typed, toPart, toMove, toWrite } = workIn(doc, rows);
+    const { fresh, aside, typed, toPart, toMove, toWrite } = workIn(doc, rows);
     // One that a pass leaves out isn't still to be sorted, or the page would say so for good, and start one pass after the other.
-    const labels = fresh.length + toMove.length === 0 ? new Map<string, string>() : await liveLabels(bus, ctx, access, rows);
-    const unsorted = withNames(fresh, rows, labels);
-    const hasWork = [unsorted, typed, toPart, movable(doc, toMove, rows, labels), toWrite].some((work) => work.length > 0);
+    const labels = fresh.length + aside.length + toMove.length === 0 ? new Map<string, string>() : await liveLabels(bus, ctx, access, rows);
+    const [unsorted, toPutAside] = [withNames(fresh, rows, labels), withNames(aside, rows, labels)];
+    const hasWork = [unsorted, toPutAside, typed, toPart, movable(doc, toMove, rows, labels), toWrite].some((work) => work.length > 0);
     if (hasWork) {
       // Without a document the last pass was for other readers, so its rest doesn't count.
       if (isNew && !wasSorting && !isSorting()) worker.now(ctx);
@@ -271,7 +271,7 @@ const slotKey = ({ about, slot }: ExportFact): string => JSON.stringify([about, 
  */
 function onlyAbout(thing: PageThing, doc: PagesDoc, rows: PageRows): string[] {
   const subjects = (ids: readonly string[]): Set<string> => new Set(ids.flatMap((id) => rows.all.get(id)?.about ?? []));
-  // Without a name a thing only keeps what was forgotten. Nothing is sorted into it.
+  // Without a name a thing only keeps what was forgotten, and what is for search only until it has another thing.
   const others = doc.things.filter((one) => one !== thing && one.name !== '');
   const elsewhere = subjects(placesIn({ ...doc, things: others }));
   const its = new Set(

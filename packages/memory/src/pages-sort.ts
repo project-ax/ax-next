@@ -123,7 +123,10 @@ async function sortAll(pass: Pass): Promise<void> {
   if (named.length > MOST_NEW) pass.more = true;
 
   const { onPage, offPage, passed } = await check(pass, named.slice(0, MOST_NEW), typed);
-  await putAside(pass, [...offPage, ...(await fileOnPages(pass, onPage))]);
+  await fileOnPages(pass, onPage);
+  // With those whose thing was parted, by this pass or before it.
+  const { aside } = workIn(pass.doc, pass.rows);
+  await putAside(pass, [...offPage, ...notesOf(pass, withNames(aside, pass.rows, pass.who.labels))]);
 
   const left = { ...workIn(pass.doc, pass.rows), toMove: toBeMoved(pass).map(({ id }) => id) };
   // What was private took a word of its thing's name along. Until the next pass that is on no page, and somebody has just
@@ -155,20 +158,18 @@ function chunksOf<T>(list: readonly T[], most: number, sizeOf: (one: T) => numbe
 /**
  * These get a place, and with them all that is in the things whose name is out of
  * date. After the check: what a person typed can say the name too, unless it is
- * private. Those of search only that lose their thing with it are the answer.
+ * private.
  */
-async function fileOnPages(pass: Pass, onPage: readonly ExportFact[]): Promise<ExportFact[]> {
+async function fileOnPages(pass: Pass, onPage: readonly ExportFact[]): Promise<void> {
   const { rows } = pass;
-  const named = (ids: readonly string[]): string[] => withNames(ids, rows, pass.who.labels);
   const things = toBeMoved(pass);
   const toMove = things.map(({ id }) => id);
   // They aren't asked about again whether they may show.
-  const homeless = new Set([...onPage.map(({ id }) => id), ...named(things.flatMap((thing) => usedIn(thing, rows)))]);
+  const used = withNames(things.flatMap((thing) => usedIn(thing, rows)), rows, pass.who.labels);
+  const homeless = new Set([...onPage.map(({ id }) => id), ...used]);
   // Only this pass sees it like that. In the document they leave their thing when they have a new home.
   pass.doc = movedOut(pass.doc, toMove, () => true, rows);
   await file(pass, await homesFor(pass, notesOf(pass, newestFirst([...homeless], rows))), toMove);
-  const placed = new Set(placesIn(pass.doc));
-  return notesOf(pass, named(things.flatMap(({ aside }) => aside)).filter((id) => rows.live.has(id) && !placed.has(id)));
 }
 
 /** The things whose name is out of date, and that this pass can do something about. */

@@ -216,7 +216,7 @@ export function movable(
 }
 
 function idsIn(doc: PagesDoc): string[] {
-  return [...placesIn(doc), ...doc.undone, ...doc.forgotten.flatMap(({ ids }) => ids)];
+  return [...placesIn(doc), ...doc.things.flatMap(({ moved }) => moved), ...doc.undone, ...doc.forgotten.flatMap(({ ids }) => ids)];
 }
 
 /** The name of the person whose own agent this is, if there is one. The pages do without. */

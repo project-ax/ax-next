@@ -28,7 +28,7 @@ import { isForgotten, rementionedSlotRows } from '../profile.js';
 import { randomBelow } from './forgotten-pairs.js';
 
 const T0 = Date.parse('2026-12-01T09:00:00.000Z');
-const NOTHING = { fresh: [], typed: [], toPart: [], toMove: [], toWrite: [] };
+const NOTHING = { fresh: [], aside: [], typed: [], toPart: [], toMove: [], toWrite: [] };
 
 /**
  * Random histories. A person and a chat change memories while filings, writes
@@ -78,23 +78,20 @@ const MEANINGS: Readonly<Record<string, { named: readonly string[]; said: readon
   plan: { named: ['収購計画'], said: ['収購計画', '収購'] },
 };
 const MEANT = Object.keys(MEANINGS);
+/** Whom or what a memory is about says something too. */
+const ABOUT = ['harrow', 'fellside', 'priya', 'assistant'];
 /** Texts that mean none of these, with small words in them. */
 const IDLE = ['let us know', 'it is with the team', 'as we said to you', 'A call is due', 'and so I said'];
 
 const bare = (name: string): string => name.replace(/[“”]/g, '').toLowerCase();
-
-/** Things with a name that is out of date, and what was for search only in them. */
-interface Moving {
-  things: string[];
-  aside: string[];
-}
 
 /** Something a pass has out. `asked` is what it asked about, once it did. */
 interface Out {
   kind: 'file' | 'write' | 'check';
   since: number;
   rows: PageRows;
-  asked?: { ids: string[]; thing?: string; toMove?: Moving };
+  /** `toMove`: things with a name that is out of date. */
+  asked?: { ids: string[]; thing?: string; toMove?: string[] };
 }
 
 /** How often each hard case came up. A simulation in which nothing happens holds every rule. */
@@ -125,8 +122,12 @@ const tally = {
   namedByOneThatNeverCame: 0,
   /** A write left out one that waits for its check. */
   leftOutUnchecked: 0,
-  /** Forgotten ones that kept their place when their thing was parted. */
+  /** Forgotten ones that kept their place when their thing was parted, and those for search only. */
   keptPlace: 0,
+  /** For search only and without a thing, and then with another one, or with none. */
+  putAside: 0,
+  /** Another pass had something on a page for one of these. */
+  keptOffPage: 0,
   /** Of these, the ones an Undo brought back. */
   backWithoutName: 0,
   /** Forgotten whole after it had lost a memory for good: name and entry wait for the Undo all the same. */
@@ -139,13 +140,16 @@ const tally = {
   movedAlong: 0,
   /** For want of a home for the others, only some. */
   movedInPart: 0,
+  /** Something that had left like that was taken away where it was by then, and the old name had to go. */
+  hiddenByMoved: 0,
   /** These were to be moved when the pass asked, and not any more when it saved: an Undo, a Forget, another correction. */
   stayedAfterAll: 0,
   /** Among the passes at the end, which nobody disturbs. */
   partingsInARow: 0,
 };
 
-function live(seed: number, changes: number): void {
+/** `fromHalf`: it begins with a thing that is out of date, and has only partly left for others. Else with a dozen new memories. */
+function live(seed: number, changes: number, fromHalf = false): void {
   const below = randomBelow(seed);
   const pick = <T>(from: readonly T[]): T => from[below(from.length)]!;
   const some = <T>(from: readonly T[], oneIn = 2): T[] => from.filter(() => below(oneIn) === 0);
@@ -181,8 +185,13 @@ function live(seed: number, changes: number): void {
   const means = new Map<string, ReadonlySet<string>>();
   /** What each name means. */
   const nameMeans = new Map<string, ReadonlySet<string>>([['', new Set()]]);
-  /** Things that were parted, and are still there for what was forgotten. */
+  /** Things that were parted, and are still there for what was forgotten, or is for search only. */
   const nameless = new Set<string>();
+  /** What has left a thing for another one while the thing kept its name. */
+  const leftIt = new Map<string, Set<string>>();
+  const hadIn = (t: PageThing): string[] => [...all(t), ...(leftIt.get(t.id) ?? [])];
+  /** For search only: that holds for good, unless a person takes it back. */
+  const offPage = new Set<string>();
   /** Every memory that was ever in a thing, or there when a model named it. */
   const gave = new Map<string, Set<string>>();
   /** Forgotten, never right, taken back after the check, or erased. */
@@ -245,7 +254,7 @@ function live(seed: number, changes: number): void {
    * exchanged for less than what it means ("Series B" for "Series A"), and that is all it costs.
    */
   const isOld = (t: PageThing, isLive: ReadonlySet<string>): { sure: boolean; maybe: boolean } => {
-    const fixes = all(t).flatMap((id) => (fixedTo(id) === undefined ? [] : [{ old: id, by: fixedTo(id)! }]));
+    const fixes = hadIn(t).flatMap((id) => (fixedTo(id) === undefined ? [] : [{ old: id, by: fixedTo(id)! }]));
     const onPage = [...own(t), ...t.told, ...fixes.map(({ by }) => by).filter((id) => !t.aside.includes(id))].filter((id) => isLive.has(id));
     const forms = (what: string): string[] => MEANINGS[what]!.named.filter((form) => isIn(form, t.name));
     const sure = [...nameMeans.get(t.name)!].some(
@@ -274,11 +283,11 @@ function live(seed: number, changes: number): void {
     return name;
   };
 
-  const add = (more: Partial<ExportFact> = {}): string => {
+  const add = (more: Partial<ExportFact> = {}, given?: readonly string[]): string => {
     const id = `m${(made += 1)}`;
-    const inSlot = maybe(4);
-    const about = inSlot ? 'priya' : pick(['harrow', 'fellside', 'priya', 'assistant']);
-    const says = inSlot ? [pick(['audit', 'pilot', 'merger'])] : some(MEANT, 8).slice(0, 4);
+    const inSlot = given === undefined && maybe(4);
+    const about = inSlot ? 'priya' : pick(ABOUT);
+    const says = given ?? (inSlot ? [pick(['audit', 'pilot', 'merger'])] : some(MEANT, 8).slice(0, 4));
     const texts = says.map((what) => pick(MEANINGS[what]!.said));
     means.set(id, new Set(about === 'assistant' ? says : [about, ...says]));
     store.set(id, {
@@ -361,9 +370,13 @@ function live(seed: number, changes: number): void {
     }
     const places = placed(pages);
     const has = new Set(places);
-    const wasAside = new Set(before.things.flatMap((t) => t.aside));
-    // `mayGo`: it was new when the pass read it, and so checked, before it got the place of an older one.
-    for (const id of pages.things.flatMap((t) => [...own(t), ...t.told])) hold(!wasAside.has(id) || mayGo.has(id), () => `${id} was for search only, and nobody has checked it since`);
+    for (const id of pages.things.flatMap((t) => [...own(t), ...t.told])) hold(!offPage.has(id), () => `${id} was for search only, and is on a page`);
+    for (const id of [...pages.things.flatMap((t) => t.aside), ...pages.loose]) offPage.add(id);
+    for (const id of offPage) hold(has.has(id), () => `${id} was for search only, and would be asked about again`);
+    for (const t of pages.things) {
+      const moved = [...(leftIt.get(t.id) ?? [])].sort().join();
+      hold([...new Set(t.moved)].sort().join() === moved, () => `"${t.name}" remembers ${t.moved.join()}, not ${moved}`);
+    }
     for (const entry of pages.forgotten) hold(entry.thing !== '', () => `"Forget all of" nothing: ${entry.ids.join()}`);
     for (const t of pages.things) hold((t.name === '') === nameless.has(t.id), () => `${t.id} is called "${t.name}"`);
     const isLive = liveNow();
@@ -431,14 +444,17 @@ function live(seed: number, changes: number): void {
       return isUnsaid || found.toPart.includes(t.id);
     };
     // Besides these, exactly what doesn't show although something of its own is live.
-    const toPart = pages.things.filter((t) => (nameless.has(t.id) ? anyLive(all(t)) : anyLive(own(t)) ? shown(t, rows) === undefined : hasToGo(t)));
+    const toPart = pages.things.filter((t) =>
+      nameless.has(t.id) ? anyLive([...own(t), ...t.told]) : anyLive(own(t)) ? shown(t, rows) === undefined : hasToGo(t),
+    );
     tally.wholeWaits += pages.forgotten.filter(({ thing }) => pages.things.some((t) => t.name === thing && poorer.has(t.id) && !toPart.includes(t))).length;
     const others = pages.things.filter((t) => !toPart.includes(t));
-    const filed = new Set([...others.flatMap(all), ...pages.loose]);
+    const filed = new Set([...others.flatMap(all), ...toPart.flatMap((t) => t.aside), ...pages.loose]);
     // Not while somebody waits for the check of a line in it.
     const canMove = (t: PageThing): boolean => anyLive(own(t)) && !all(t).some((id) => isLive.has(id) && pages.typed.includes(id));
     const expected = {
       fresh: [...isLive].filter((id) => !filed.has(id)).sort(),
+      aside: pages.things.filter((t) => nameless.has(t.id)).flatMap((t) => t.aside).filter((id) => isLive.has(id)).sort(),
       typed: pages.typed.filter((id) => isLive.has(id)).sort(),
       toPart: toPart.map((t) => t.id).sort(),
       toMove: others
@@ -475,6 +491,7 @@ function live(seed: number, changes: number): void {
       if (given.length === 0) continue;
       if (given.every(({ by }) => by.every((id) => !takenAway.has(id)))) tally.hiddenByReplaced += 1;
       if (given.every(({ by }) => by.every((id) => !isAway(id, () => false)))) tally.hiddenByCopy += 1;
+      if (given.every(({ by }) => by.every((id) => leftIt.get(t.id)?.has(id) === true))) tally.hiddenByMoved += 1;
       if (given.some(({ what }) => t.aside.some((id) => isLive.has(id) && means.get(id)!.has(what)))) tally.hiddenThoughAside += 1;
     }
     hold(JSON.stringify(before) === copy, () => 'the old document was changed');
@@ -488,9 +505,10 @@ function live(seed: number, changes: number): void {
     out.push({ kind, since: now, rows });
     steps.push(`a ${kind} begins`);
   };
-  /** What a parted thing may give up: all but what the rows call forgotten. Answers the ids that went. */
+  /** What a parted thing may give up: all but what the rows call forgotten, and what is for search only. Answers the ids that went. */
   const parting = (t: PageThing, now: PageThing | undefined, rows: PageRows, erasedNow: readonly string[] = []): string[] => {
-    const stays = all(t).filter((id) => !erasedNow.includes(id) && rows.all.has(id) && isForgotten(rows.all.get(id)!));
+    const isKept = (id: string): boolean => t.aside.includes(id) || (rows.all.has(id) && isForgotten(rows.all.get(id)!));
+    const stays = all(t).filter((id) => !erasedNow.includes(id) && isKept(id));
     const kept = now === undefined ? [] : all(now);
     hold([...kept].sort().join() === [...stays].sort().join(), () => `"${t.name}" is parted, and keeps ${kept.join()}, not ${stays.join()}`);
     hold(now === undefined || kept.length > 0, () => `"${t.name}" is parted, and stays without a memory`);
@@ -498,6 +516,7 @@ function live(seed: number, changes: number): void {
     tally.keptPlace += kept.length;
     if (now === undefined) nameless.delete(t.id);
     else nameless.add(t.id);
+    leftIt.delete(t.id);
     return all(t).filter((id) => !stays.includes(id));
   };
   const partWhatTells = (rows: PageRows): void => {
@@ -536,22 +555,21 @@ function live(seed: number, changes: number): void {
     steps.push(`the ${job.kind} asks about ${job.asked.ids.join() || 'nothing'}`);
   };
   /** What is new, and what is live in a thing that is to be moved. */
-  const toFile = (rows: PageRows, fresh = workIn(pages, rows).fresh): { ids: string[]; toMove: Moving } => {
+  const toFile = (rows: PageRows, fresh = workIn(pages, rows).fresh): { ids: string[]; toMove: string[] } => {
     const { toMove } = workIn(pages, rows);
-    const things = pages.things.filter((t) => toMove.includes(t.id));
-    const liveIn = (ids: (t: PageThing) => string[]): string[] => things.flatMap(ids).filter((id) => rows.live.has(id));
-    return { ids: [...fresh, ...liveIn((t) => [...own(t), ...t.told])], toMove: { things: toMove, aside: liveIn((t) => t.aside) } };
+    const inUse = pages.things.filter((t) => toMove.includes(t.id)).flatMap((t) => [...own(t), ...t.told]);
+    return { ids: [...fresh, ...inUse.filter((id) => rows.live.has(id))], toMove };
   };
-  const file = ({ ids, toMove = { things: [], aside: [] } }: NonNullable<Out['asked']>, rows: PageRows, quiet: boolean): void => {
+  const file = ({ ids, toMove = [] }: NonNullable<Out['asked']>, rows: PageRows, quiet: boolean): void => {
     const homes = new Map<string, Home>();
     let last: Home = 'search';
     // The day's calls were over before these had one.
-    const moving = pages.things.filter((t) => toMove.things.includes(t.id)).flatMap(all);
-    const noHome = quiet ? [] : [...some(ids, 12), ...some(ids.filter((id) => moving.includes(id)), 4)];
+    const moving = pages.things.filter((t) => toMove.includes(t.id)).map((t) => all(t).filter((id) => ids.includes(id)));
+    const noHome = quiet ? [] : [...some(ids, 12), ...moving.flatMap((its) => (its.length > 1 && !maybe(3) ? [pick(its)] : []))];
     for (const id of ids) {
       if (noHome.includes(id)) continue;
       // A model names a group of them at once.
-      if (typeof last !== 'object' || !('name' in last) || maybe(2)) last = homeOf(id, quiet, toMove.things);
+      if (typeof last !== 'object' || !('name' in last) || maybe(2)) last = homeOf(id, quiet, toMove);
       homes.set(id, last);
     }
     const isLive = liveNow();
@@ -566,11 +584,14 @@ function live(seed: number, changes: number): void {
       const same = pages.things.find((t) => bare(t.name) === bare(home.name));
       if (same !== undefined && !all(same).some((one) => isLive.has(one))) tally.joinedHidden += 1;
     }
-    const apart = movedOut(pages, toMove.things, (id) => homes.has(id), rows);
+    const apart = movedOut(pages, toMove, (id) => homes.has(id), rows);
     const next = fileNew(apart, homes, rows);
     const goes: string[] = [];
-    hold(!next.things.some((t) => [...own(t), ...t.told].some((id) => toMove.aside.includes(id))), () => `one of ${toMove.aside.join()} is on a page`);
-    for (const t of pages.things.filter(({ id }) => toMove.things.includes(id))) {
+    tally.keptOffPage += apart.things.flatMap((t) => (t.name === '' ? t.aside : [])).filter((id) => {
+      const home = homes.get(id);
+      return home !== undefined && home !== 'search' && !('aside' in home);
+    }).length;
+    for (const t of pages.things.filter(({ id }) => toMove.includes(id))) {
       const left = apart.things.find((one) => one.id === t.id);
       // Without a name: another pass has parted it meanwhile.
       const rest = left?.name === t.name ? all(t).filter((id) => rows.live.has(id) && noHome.includes(id) && !t.aside.includes(id)) : [];
@@ -587,6 +608,7 @@ function live(seed: number, changes: number): void {
       if (rest.length > 0) {
         const stays = all(t).filter((id) => !its.includes(id));
         hold(left !== undefined && [...all(left)].sort().join() === stays.sort().join(), () => `"${t.name}" keeps ${left && all(left).join()}, not ${stays.join()}`);
+        leftIt.set(t.id, new Set([...(leftIt.get(t.id) ?? []), ...its]));
         tally.movedInPart += 1;
         continue;
       }
@@ -603,12 +625,25 @@ function live(seed: number, changes: number): void {
       poorer.add(t.id);
       tally.namedByOneThatNeverCame += 1;
     }
-    step(`file ${JSON.stringify([...homes])}, and move ${toMove.things.join() || 'nothing'}`, next, goes);
-    if (toMove.aside.length === 0) return;
-    // For search only before, and after it.
-    const about = pages.things.filter((t) => t.name !== '');
-    const homesAside = toMove.aside.map((id): [string, Home] => [id, about.length > 0 && maybe(2) ? { thing: pick(about).id, aside: true } : 'search']);
-    step(`put ${toMove.aside.join()} aside`, fileNew(pages, new Map(homesAside), rows));
+    step(`file ${JSON.stringify([...homes])}, and move ${toMove.join() || 'nothing'}`, next, goes);
+    // It stops here now and then, or can't name whom something is about.
+    const { aside } = workIn(pages, rows);
+    putAside(quiet ? aside : some(aside), rows, quiet);
+  };
+  /** For search only before, and after it. The thing it is about can be gone by then, or parted. */
+  const putAside = (ids: readonly string[], rows: PageRows, quiet: boolean): void => {
+    if (ids.length === 0) return;
+    const about = [...pages.things.filter((t) => !quiet || !nameless.has(t.id)).map((t) => t.id), ...(quiet ? [] : ['gone'])];
+    const homes = ids.map((id): [string, Home] => [id, about.length > 0 && maybe(2) ? { thing: pick(about), aside: true } : 'search']);
+    const next = fileNew(pages, new Map(homes), rows);
+    for (const [id, home] of homes) {
+      const t = typeof home === 'object' && 'thing' in home ? next.things.find((one) => one.id === home.thing) : undefined;
+      const waits = next.things.some((one) => one.name === '' && one.aside.includes(id));
+      hold(home === 'search' ? next.loose.includes(id) : t === undefined || t.name === '' ? waits : t.aside.includes(id), () => `${id} should be ${JSON.stringify(home)}`);
+      if (!waits) tally.putAside += 1;
+    }
+    for (const t of pages.things) if (!next.things.some((one) => one.id === t.id)) nameless.delete(t.id);
+    step(`put aside ${JSON.stringify(homes)}`, next);
   };
   const end = ({ kind, rows, asked }: Out): void => {
     const ids = asked!.ids;
@@ -681,8 +716,10 @@ function live(seed: number, changes: number): void {
       if (waiting.has(id)) for (const ids of gave.values()) ids.delete(id);
       else {
         takenAway.add(id);
-        for (const t of pages.things) if (all(t).includes(id)) poorer.add(t.id);
+        for (const t of pages.things) if (hadIn(t).includes(id)) poorer.add(t.id);
       }
+      for (const ids of leftIt.values()) ids.delete(id);
+      offPage.delete(id);
       waiting.delete(id);
     }
     const busy = beingWritten();
@@ -701,10 +738,12 @@ function live(seed: number, changes: number): void {
   /** The memories of the things that are being written just now. */
   const beingWritten = (): Set<string> =>
     new Set(out.flatMap(({ kind, asked }) => (kind === 'write' ? pages.things.filter((t) => t.id === asked?.thing).flatMap(all) : [])));
-  /** One of these, and often one that a write is about. */
+  /** One of these, and often one that a write is about, or that has left a thing which kept its name. */
   const aim = (ids: readonly string[]): string => {
     const busy = beingWritten();
     const near = ids.filter((id) => busy.has(id));
+    const left = ids.filter((id) => [...leftIt.values()].some((its) => its.has(id)));
+    if (left.length > 0 && maybe(2)) return pick(left);
     return near.length > 0 && !maybe(3) ? pick(near) : pick(ids);
   };
 
@@ -804,12 +843,16 @@ function live(seed: number, changes: number): void {
       for (const t of pages.things) {
         const now = next.things.find((one) => one.id === t.id);
         const left = all(t).filter((id) => !ids.includes(id));
+        const shows = [...own(t), ...t.told].filter((id) => !ids.includes(id) && rows.live.has(id));
         if (left.length === 0) hold(now === undefined, () => `"${t.name}" stays at the erase of ${ids.join()}`);
-        else if (now === undefined || (now.name === '' && (!nameless.has(t.id) || left.some((id) => rows.live.has(id))))) {
+        else if (now === undefined || (now.name === '' && (!nameless.has(t.id) || shows.length > 0))) {
           goes.push(...parting(t, now, rows, ids));
           nameGoes.add(t.name);
         }
         else hold(all(now).length === left.length, () => `"${t.name}" has lost more than ${ids.join()}`);
+        const gone = leftIt.get(t.id);
+        if (gone !== undefined && ids.some((id) => gone.has(id))) poorer.add(t.id);
+        for (const id of ids) gone?.delete(id);
         if (left.length === all(t).length) continue;
         poorer.add(t.id);
         const alone = givenAway(t, isLive).some(({ by }) => by.some((id) => ids.includes(id) && all(t).includes(id)));
@@ -819,6 +862,7 @@ function live(seed: number, changes: number): void {
       for (const id of ids) {
         erased.add(id);
         takenAway.add(id);
+        offPage.delete(id);
         store.delete(id);
       }
       step(`erase ${ids.join()}`, next, goes);
@@ -856,15 +900,29 @@ function live(seed: number, changes: number): void {
     const { fresh, typed } = workIn(pages, rows);
     if (typed.length > 0) checked(typed, some(typed, 3));
     const asked = toFile(rows, fresh);
-    if (asked.ids.length > 0) file(asked, rows, true);
+    file(asked, rows, true);
     for (const id of workIn(pages, rows).toWrite) {
       write(id, mayWrite(pages.things.find((t) => t.id === id)!, rows), rows);
     }
   };
 
+  /** One memory gave the thing the first half of its name, another one the second. The first was corrected, and not all had a new home. */
+  const moveHalf = (): void => {
+    const first = pick(MEANT.filter((what) => !ABOUT.includes(what)));
+    const second = pick(MEANT.filter((what) => !ABOUT.includes(what) && what !== first));
+    const ids = [[first], [second], [], []].map((says) => add({}, says));
+    const name = nameOf([first, second]);
+    step(`file ${ids.join()} under "${name}"`, fileNew(pages, new Map(ids.map((id): [string, Home] => [id, { name, topic: 'projects' }])), pageRows(stored())));
+    now += 1;
+    replace([ids[0]!], true);
+    checked(pages.typed, []);
+    file(toFile(pageRows(stored())), pageRows(stored()), false);
+  };
+
   try {
-    for (let i = 0; i < 12; i += 1) add();
-    quietPass();
+    if (fromHalf) moveHalf();
+    else for (let i = 0; i < 12; i += 1) add();
+    if (!fromHalf) quietPass();
     for (let i = 0; i < changes; i += 1) {
       change();
       tally.sentences += pages.things.flatMap((t) => t.sentences).length;
@@ -900,11 +958,13 @@ function live(seed: number, changes: number): void {
 
 const HISTORIES = 200;
 const CHANGES = 100;
+const HALF_MOVED = 300;
 
 describe('whatever happens in between', () => {
   it('nothing is lost, doubled or left undone', () => {
     for (let seed = 1; seed <= HISTORIES; seed += 1) live(seed, CHANGES);
     expect(tally.sentences / tally.changes).toBeGreaterThan(4);
+    for (let seed = 1; seed <= HALF_MOVED; seed += 1) live(seed, 12, true);
     expect(tally.forgottenMeanwhile).toBeGreaterThan(100);
     expect(tally.correctedMeanwhile).toBeGreaterThan(100);
     expect(tally.undoneMeanwhile).toBeGreaterThan(70);
@@ -917,6 +977,8 @@ describe('whatever happens in between', () => {
     expect(tally.erasedUnparted).toBeGreaterThan(25);
     expect(tally.erasedHidden).toBeGreaterThan(25);
     expect(tally.keptPlace).toBeGreaterThan(100);
+    expect(tally.putAside).toBeGreaterThan(50);
+    expect(tally.keptOffPage).toBeGreaterThan(0);
     expect(tally.backWithoutName).toBeGreaterThan(30);
     expect(tally.wholeWaits).toBeGreaterThan(100);
     expect(tally.noName).toBeGreaterThan(20);
@@ -926,7 +988,8 @@ describe('whatever happens in between', () => {
     expect(tally.leftOutUnchecked).toBeGreaterThan(50);
     expect(tally.moved).toBeGreaterThan(40);
     expect(tally.movedAlong).toBeGreaterThan(60);
-    expect(tally.movedInPart).toBeGreaterThan(5);
+    expect(tally.movedInPart).toBeGreaterThan(100);
+    expect(tally.hiddenByMoved).toBeGreaterThan(5);
     expect(tally.stayedAfterAll).toBeGreaterThan(10);
   });
 });

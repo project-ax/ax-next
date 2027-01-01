@@ -13,7 +13,7 @@ import { volumeAgentKey } from '../export-volume.js';
 import { scanFacts } from '../facts-scan.js';
 import { readNotes } from '../forgotten-notes.js';
 import { MEMORY_NOTE_TOOL_HOOK } from '../note-tool.js';
-import { readPagesDoc, type PagesDoc } from '../pages-doc.js';
+import { changePagesDoc, readPagesDoc, type PagesDoc } from '../pages-doc.js';
 import { recordRecallReceipt } from '../recall-receipts.js';
 import { MEMORY_RECALL_TOOL_HOOK } from '../recall-tool.js';
 import type { MemoryForgetThingOutput, MemoryPagesOutput, MemoryStatement } from '../types.js';
@@ -2081,6 +2081,23 @@ describe('the Memory pages', () => {
       write(env, {});
       expect(says(await env.sorted())).toEqual({ Fellside: ['About Priya.', 'About twelve.'] });
       expect(JSON.stringify(env.h.logs)).not.toMatch(/takeover|Priya|Fellside/);
+    });
+
+    it('goes too when that memory has another heading by now', async () => {
+      const env = await borrowed([TAKEOVER, PRIYA]);
+      const takeover = (await env.rows()).find(({ value }) => value === 'a takeover in spring')!.id;
+      // As after a correction there, when not all of it had a new home.
+      await changePagesDoc(env.h.bus, env.ctx(), AGENT, (now) => {
+        const [fellside] = now!.things;
+        const sentences = fellside!.sentences.filter(({ ids }) => !ids.includes(takeover));
+        const left = { ...fellside!, sentences, moved: [takeover] };
+        return { ...now!, things: [left, { ...left, id: 'plans', name: 'Spring', sentences: [], left: [takeover], moved: [] }] };
+      });
+      await env.forgetValue('a takeover in spring');
+      today(31);
+      expect((await env.sweep(31)).erased).toBe(1);
+      expect(await found(env, /takeover|spring/)).toEqual([]);
+      expect((await env.doc())!.things).toMatchObject([{ name: 'Fellside', lost: true, moved: [] }]);
     });
 
     it.each<[string, Learned[]]>([

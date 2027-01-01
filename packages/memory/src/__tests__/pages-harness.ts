@@ -41,6 +41,7 @@ export const thingOf = (part: Partial<PageThing> & { name: string }): PageThing 
   unseen: [],
   told: [],
   aside: [],
+  moved: [],
   ...part,
 });
 export const docOf = (...things: PageThing[]): PagesDoc => ({ ...emptyPages('own'), things });
@@ -63,4 +64,4 @@ export const thing = thingOf({
 export const doc = docOf(thing);
 export const open = (now?: Now, more: readonly ExportFact[] = []): PageRows => rowsOf([...FELLSIDE, ...more], now);
 export const show = (of: PagesDoc, rows: PageRows, at = 0) => shown(of.things[at]!, rows);
-export const NOTHING = { fresh: [], typed: [], toPart: [], toMove: [], toWrite: [] };
+export const NOTHING = { fresh: [], aside: [], typed: [], toPart: [], toMove: [], toWrite: [] };
