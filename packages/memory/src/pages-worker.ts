@@ -62,6 +62,8 @@ export interface PagesWorker {
   visit(ctx: AgentContext): void;
   /** `working` only when a pass is under way, or somebody waits for one that comes. */
   state(agentId: string): Sorting;
+  /** Settles when the pass that is under way for it is over. Undefined when there is none. */
+  passOver(agentId: string): Promise<void> | undefined;
   /** The agent is gone: abort its pass, and plan nothing more for it. */
   drop(agentId: string): void;
   /** It was dropped: whoever writes its document now writes one that nothing cleans up. */
@@ -380,6 +382,8 @@ export function createPagesWorker(bus: HookBus, config: PagesConfig & { clock?: 
       if (agent.isStopped) return 'stopped';
       return agent.pass !== undefined || [...agent.asks.values()].some(({ isWaiting }) => isWaiting) ? 'working' : 'idle';
     },
+
+    passOver: (agentId) => agents.get(agentId)?.pass?.over,
 
     drop(agentId) {
       gone.add(agentId);

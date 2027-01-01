@@ -2,7 +2,6 @@ import { PluginError, type AgentContext, type LlmCallInput, type LlmCallOutput }
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { resolveMemoryAccess } from '../access.js';
-import { MEMORY_FIX_TOOL_HOOK } from '../change-tools.js';
 import { readAllRows } from '../facts-scan.js';
 import {
   changePagesDoc,
@@ -20,7 +19,6 @@ import {
 import { Unusable, type Prompt } from '../pages-prompts.js';
 import { sortPages, type PassDeps } from '../pages-sort.js';
 import { topicsFor } from '../pages-topics.js';
-import { MEMORY_RECALL_TOOL_HOOK } from '../recall-tool.js';
 import type { MemoryCorrectOutput, MemoryPagesOutput } from '../types.js';
 import {
   ALICE,
@@ -28,6 +26,7 @@ import {
   BOB,
   DEFAULT_AGENT,
   engineRecord,
+  fixInChat,
   makeMemoryHarness,
   tellAgent,
   undoOf,
@@ -1196,19 +1195,14 @@ describe('a name from what a person corrected', () => {
       expect(await inUse(w)).toEqual(['a merger']);
     });
 
-    describe('also when the agent corrected what showed, or a pass was running', () => {
+    describe('whatever took the place of what showed', () => {
       const SICK = 'off sick since May';
       const INDEPENDENT = 'Harrow stays independent.';
+      const LATER = 'Harrow is for sale.';
       type World = Awaited<ReturnType<typeof world>>;
+      type Reason = 'changed' | 'never-right';
+      const REASONS: Reason[] = ['changed', 'never-right'];
       const chat = (w: World): AgentContext => w.h.ctx({ conversationId: 'conv-later' });
-      /** The agent corrects it in a chat, with its own tool. */
-      const fixInChat = async (w: World, value: string, now: string): Promise<void> => {
-        const found = String(await w.h.bus.call(MEMORY_RECALL_TOOL_HOOK, chat(w), { input: { query: value } }));
-        const recallId = /recall[^:]*: *"?([\w-]+)/i.exec(found)![1]!;
-        await aMoment();
-        const input = { recallId, id: await w.idOf(value), value: now, reason: 'changed' };
-        expect(await w.h.bus.call(MEMORY_FIX_TOOL_HOOK, chat(w), { input })).toMatchObject({ ok: true });
-      };
       let bobHasLeft = false;
       const harrow = async (...more: Memory[]): Promise<World> => {
         bobHasLeft = false;
@@ -1220,63 +1214,192 @@ describe('a name from what a person corrected', () => {
           },
         });
         w.know(INDEPENDENT, { page: CUSTOMER, thing: 'Harrow' });
+        w.know(LATER, { page: CUSTOMER, thing: 'Harrow' });
         return w;
       };
+      const sorted = async (...more: Memory[]): Promise<World> => {
+        const w = await harrow(...more);
+        await w.sort();
+        return w;
+      };
+      /** Where they work, which has one value at a time. */
+      const job = async (): Promise<World> => {
+        const w = await world([
+          [`${me} | works_at | ${JOB}`, YOU, JOB, { slot: 'works_at' }],
+          [`${me} | note | ${SICK}`, 'private', JOB],
+        ]);
+        await w.sort();
+        for (const value of [NEW_JOB, 'Corvane Systems']) w.know(value, { page: YOU, thing: value });
+        return w;
+      };
+      const note = async (w: World, value: string): Promise<void> => {
+        await aMoment();
+        await tellAgent(w.h, chat(w), { about: 'user', relation: 'works_at', value });
+      };
+      const learn = async (w: World, value: string): Promise<void> => void (await w.add([`${me} | works_at | ${value}`, YOU, value, { slot: 'works_at' }]));
+      type Case = [what: string, now: string, replaced: () => Promise<World>, stays?: string[]];
 
-      it.each<[string, string, () => Promise<World>, string[]?]>([
+      it.each<Case>([
+        ...REASONS.flatMap((reason): Case[] => [
+          [
+            `one line, by the agent, ${reason}`,
+            INDEPENDENT,
+            async () => {
+              const w = await sorted();
+              await fixInChat(w.h, 'a takeover', INDEPENDENT, reason);
+              return w;
+            },
+          ],
+          [
+            `two lines, by the agent, ${reason}`,
+            INDEPENDENT,
+            async () => {
+              const w = await sorted(['harrow | price | 20k for the takeover', CUSTOMER, 'Harrow takeover']);
+              w.know('There is no price.', { page: CUSTOMER, thing: 'Harrow' });
+              await fixInChat(w.h, 'a takeover', INDEPENDENT, reason);
+              await fixInChat(w.h, '20k for the takeover', 'There is no price.', reason);
+              return w;
+            },
+          ],
+          [
+            `all but the line of somebody whom nobody can name, by the agent, ${reason}`,
+            INDEPENDENT,
+            async () => {
+              const w = await sorted([`user:${BOB} | covers | the account`, CUSTOMER, 'Harrow takeover', { owner: BOB }]);
+              bobHasLeft = true;
+              await fixInChat(w.h, 'a takeover', INDEPENDENT, reason);
+              return w;
+            },
+            ['the account'],
+          ],
+          ...REASONS.map(
+            (second): Case => [
+              `one line, by the agent, ${reason} and then ${second}`,
+              LATER,
+              async () => {
+                const w = await sorted();
+                await fixInChat(w.h, 'a takeover', INDEPENDENT, reason);
+                await fixInChat(w.h, INDEPENDENT, LATER, second);
+                return w;
+              },
+            ],
+          ),
+          [
+            `one line, by the agent, ${reason}, and then by a person`,
+            LATER,
+            async () => {
+              const w = await sorted();
+              await fixInChat(w.h, 'a takeover', INDEPENDENT, reason);
+              await w.correct([INDEPENDENT], LATER);
+              return w;
+            },
+          ],
+          [
+            `one line, by a person and then the agent, ${reason}`,
+            LATER,
+            async () => {
+              const w = await sorted();
+              await w.correct(['a takeover'], INDEPENDENT);
+              await fixInChat(w.h, INDEPENDENT, LATER, reason);
+              return w;
+            },
+          ],
+          [
+            `one line, by the agent while a later pass is running, ${reason}`,
+            INDEPENDENT,
+            async () => {
+              const w = await sorted();
+              await w.add(...FELLSIDE);
+              w.say = during('home', async () => void (await fixInChat(w.h, 'a takeover', INDEPENDENT, reason)));
+              await w.sort();
+              w.say = undefined;
+              return w;
+            },
+          ],
+        ]),
         [
-          'one line, by the agent',
-          'Harrow',
+          'one line, by the agent while the first pass is sorting it',
+          INDEPENDENT,
           async () => {
             const w = await harrow();
+            w.say = during('group', async () => void (await fixInChat(w.h, 'a takeover', INDEPENDENT, 'changed')));
             await w.sort();
-            await fixInChat(w, 'a takeover', INDEPENDENT);
+            w.say = undefined;
             return w;
           },
-        ],
-        [
-          'two lines, by the agent',
-          'Harrow',
-          async () => {
-            const w = await harrow(['harrow | price | 20k for the takeover', CUSTOMER, 'Harrow takeover']);
-            await w.sort();
-            w.know('There is no price.', { page: CUSTOMER, thing: 'Harrow' });
-            await fixInChat(w, 'a takeover', INDEPENDENT);
-            await fixInChat(w, '20k for the takeover', 'There is no price.');
-            return w;
-          },
-        ],
-        [
-          'all but the line of somebody whom nobody can name, by the agent',
-          'Harrow',
-          async () => {
-            const w = await harrow([`user:${BOB} | covers | the account`, CUSTOMER, 'Harrow takeover', { owner: BOB }]);
-            await w.sort();
-            bobHasLeft = true;
-            await fixInChat(w, 'a takeover', INDEPENDENT);
-            return w;
-          },
-          // It shows, under the old name.
-          ['the account'],
         ],
         [
           'the job, when the agent notes a new one',
           NEW_JOB,
           async () => {
-            const w = await world([
-              [`${me} | works_at | ${JOB}`, YOU, JOB, { slot: 'works_at' }],
-              [`${me} | note | ${SICK}`, 'private', JOB],
-            ]);
-            await w.sort();
-            w.know(NEW_JOB, { page: YOU, thing: NEW_JOB });
-            await aMoment();
-            await tellAgent(w.h, chat(w), { about: 'user', relation: 'works_at', value: NEW_JOB });
+            const w = await job();
+            await note(w, NEW_JOB);
+            return w;
+          },
+        ],
+        [
+          'the job, when the agent notes a new one twice',
+          'Corvane Systems',
+          async () => {
+            const w = await job();
+            await note(w, NEW_JOB);
+            await note(w, 'Corvane Systems');
+            return w;
+          },
+        ],
+        ...REASONS.map(
+          (reason): Case => [
+            `the job, when the agent notes a new one and corrects that, ${reason}`,
+            'Corvane Systems',
+            async () => {
+              const w = await job();
+              await note(w, NEW_JOB);
+              await fixInChat(w.h, NEW_JOB, 'Corvane Systems', reason);
+              return w;
+            },
+          ],
+        ),
+        [
+          'the job, when a chat has learned a new one',
+          NEW_JOB,
+          async () => {
+            const w = await job();
+            await learn(w, NEW_JOB);
+            return w;
+          },
+        ],
+        [
+          'the job, when chats have learned a new one twice',
+          'Corvane Systems',
+          async () => {
+            const w = await job();
+            await learn(w, NEW_JOB);
+            await learn(w, 'Corvane Systems');
+            return w;
+          },
+        ],
+        [
+          'one line in the dialog',
+          INDEPENDENT,
+          async () => {
+            const w = await sorted();
+            await w.correct(['a takeover'], INDEPENDENT);
+            return w;
+          },
+        ],
+        [
+          'one line in the dialog, twice',
+          LATER,
+          async () => {
+            const w = await sorted();
+            await w.correct(['a takeover'], INDEPENDENT);
+            await w.correct([INDEPENDENT], LATER);
             return w;
           },
         ],
         [
           'one line in the dialog, while the first pass is sorting it',
-          'Harrow',
+          INDEPENDENT,
           async () => {
             const w = await harrow();
             w.say = during('group', async () => void (await w.correct(['a takeover'], INDEPENDENT)));
@@ -1285,16 +1408,17 @@ describe('a name from what a person corrected', () => {
             return w;
           },
         ],
-      ])('%s', async (_what, heading, corrected, stays = []) => {
-        const w = await corrected();
+      ])('%s', async (_what, now, replaced, stays = []) => {
+        const w = await replaced();
         // Once somebody asks, the model says that it is about the new one.
-        w.know(SICK, { page: 'private', thing: heading });
+        w.know(SICK, { page: 'private', thing: now.startsWith('Harrow') ? 'Harrow' : now });
         while ((await w.sort()).more);
         await isQuiet(w);
         const [before, places, shows] = [await inUse(w), await w.places(), (await pages(w)).topics];
         expect(before).toContain(SICK);
-        const ids = await forgetAll(w, heading);
-        expect(await inUse(w)).toEqual(stays);
+        const ids = await forgetAll(w, places[now]!);
+        const others = before.filter((value) => ['March', 'Maria'].includes(value));
+        expect(await inUse(w)).toEqual([...others, ...stays]);
         const { forgotten } = await pages(w);
         // All of it is listed, and the private one without its words.
         expect(forgotten.flatMap((one) => one.ids).sort()).toEqual([...ids].sort());
@@ -1303,6 +1427,132 @@ describe('a name from what a person corrected', () => {
         await w.h.bus.call('memory:unforget', w.ctx, { ids });
         expect([await inUse(w), await w.places(), (await pages(w)).topics]).toEqual([before, places, shows]);
         expect((await pages(w)).forgotten).toEqual([]);
+      });
+
+      // Of one that was never right, the heading goes with the fix: its name can't come from that.
+      it('and after the Undo of a changed one that heading is still there', async () => {
+        const w = await sorted(
+          ['harrow | stage | the deal', CUSTOMER, 'Harrow takeover'],
+          [`user:${BOB} | covers | the account`, CUSTOMER, 'Harrow takeover', { owner: BOB }],
+        );
+        bobHasLeft = true;
+        w.know('the deal', { page: CUSTOMER, thing: 'Harrow deal' });
+        await w.correct(['a takeover'], INDEPENDENT);
+        while ((await w.sort()).more);
+        const names = async (): Promise<string[]> => (await pages(w)).topics.flatMap(({ things }) => things.map(({ name }) => name)).sort();
+        const before = await names();
+        expect(before).toEqual(['Harrow', 'Harrow deal', 'Harrow takeover']);
+        w.know(LATER, { page: CUSTOMER, thing: 'Harrow sale' });
+        const undo = await fixInChat(w.h, 'the deal', LATER, 'changed');
+        while ((await w.sort()).more);
+        await w.h.uncorrect(undo);
+        while ((await w.sort()).more);
+        expect(await names()).toEqual(before);
+      });
+
+      // The new one can be under one heading only, and the name of the other can still stand. What is private there waits for good.
+      it.each([
+        ['in the dialog', 'first'],
+        ['in the dialog', 'last'],
+        ['by a note in their slot', 'first'],
+        ['by a note in their slot', 'last'],
+      ])('lines under two headings at once, %s, with the new one under the %s', async (how, where) => {
+        bobHasLeft = false;
+        const w = await world([], {
+          agent: { shared: true, members: new Set([ALICE, BOB]) },
+          authUser: (id) => {
+            if (id === BOB && bobHasLeft) throw new Error('no such account');
+            return isNamed(id);
+          },
+        });
+        w.know('the talks', { page: CUSTOMER, thing: 'Plans' });
+        // What was learned doesn't close what the agent said, so both are in use.
+        if (how === 'in the dialog') await w.add(['harrow | stage | the talks', CUSTOMER, 'Plans'], ['harrow | price | the offer', CUSTOMER, 'Money']);
+        else {
+          await note(w, 'the talks');
+          await aMoment();
+          const learned = { about: me, relation: 'works_at', slot: 'works_at', value: 'the offer', when: new Date().toISOString(), ownerUserId: ALICE };
+          await engineRecord(w.h.bus, w.ctx, [learned]);
+          w.know('the offer', { page: CUSTOMER, thing: 'Money' });
+        }
+        await w.add([`user:${BOB} | note | ${ILL}`, 'private', 'Plans', { owner: BOB }], [`user:${BOB} | allergy | nuts`, 'private', 'Money', { owner: BOB }]);
+        while ((await w.sort()).more);
+        bobHasLeft = true;
+        expect(await w.places()).toEqual({ 'the talks': 'Plans', 'the offer': 'Money', [ILL]: 'Plans: aside', nuts: 'Money: aside' });
+        // The dialog puts it under the first, and a pass under the last.
+        if ((where === 'first') === (how === 'in the dialog')) await w.edit((now) => ({ ...now, things: [...now.things].reverse() }));
+        w.know('the contract', { page: CUSTOMER, thing: 'Harrow contract' });
+        if (how === 'in the dialog') await w.correct(['the talks', 'the offer'], 'the contract');
+        else await note(w, 'the contract');
+        while ((await w.sort()).more);
+        await isQuiet(w);
+        const [before, places] = [await inUse(w), await w.places()];
+        expect(before).toEqual([ILL, 'nuts', 'the contract']);
+        const ids = await forgetAll(w, places['the contract']!);
+        expect(await inUse(w)).toEqual([]);
+        await w.h.bus.call('memory:unforget', w.ctx, { ids });
+        expect([await inUse(w), await w.places()]).toEqual([before, places]);
+      });
+
+      // Two headings know of it then, and what is private is under the last.
+      it('the value of a slot that had left a heading which still shows: the next one doesn’t go back there', async () => {
+        bobHasLeft = false;
+        const w = await world(
+          [
+            [`${me} | works_at | the talks`, CUSTOMER, 'Harrow talks', { slot: 'works_at' }],
+            [`user:${BOB} | covers | the account`, CUSTOMER, 'Harrow talks', { owner: BOB }],
+          ],
+          {
+            agent: { shared: true, members: new Set([ALICE, BOB]) },
+            authUser: (id) => {
+              if (id === BOB && bobHasLeft) throw new Error('no such account');
+              return isNamed(id);
+            },
+          },
+        );
+        await w.sort();
+        bobHasLeft = true;
+        w.know('the offer', { page: CUSTOMER, thing: 'Harrow offer' });
+        await note(w, 'the offer');
+        while ((await w.sort()).more);
+        await w.add([`${me} | note | ${SICK}`, 'private', 'Harrow offer']);
+        while ((await w.sort()).more);
+        expect(await w.places()).toMatchObject({ 'the account': 'Harrow talks', 'the offer': 'Harrow offer', [SICK]: 'Harrow offer: aside' });
+        // In whatever order they are.
+        await w.edit((now) => ({ ...now, things: [...now.things].reverse() }));
+        w.know('the contract', { page: CUSTOMER, thing: 'Harrow contract' });
+        w.know(SICK, { page: 'private', thing: 'Harrow contract' });
+        await note(w, 'the contract');
+        while ((await w.sort()).more);
+        await forgetAll(w, 'Harrow contract');
+        expect(await inUse(w)).toEqual(['the account']);
+      });
+
+      // The first heading stays for a line that no pass can move, and only it knows what has left it. What is private
+      // there waits for good: it is about somebody whom nobody can name.
+      it.each(REASONS)('one line that had left a heading which still shows, by the agent, %s', async (reason) => {
+        const w = await sorted(
+          ['harrow | stage | the deal', CUSTOMER, 'Harrow takeover'],
+          [`user:${BOB} | covers | the account`, CUSTOMER, 'Harrow takeover', { owner: BOB }],
+          [`user:${BOB} | note | ${ILL}`, 'private', 'Harrow takeover', { owner: BOB }],
+        );
+        bobHasLeft = true;
+        w.know('the deal', { page: CUSTOMER, thing: 'Harrow deal' });
+        w.know(SICK, { page: 'private', thing: 'Harrow sale' });
+        await w.correct(['a takeover'], INDEPENDENT);
+        while ((await w.sort()).more);
+        expect(await w.places()).toMatchObject({ 'the deal': 'Harrow deal', 'the account': 'Harrow takeover' });
+        w.know(LATER, { page: CUSTOMER, thing: 'Harrow sale' });
+        await fixInChat(w.h, 'the deal', LATER, reason);
+        while ((await w.sort()).more);
+        await isQuiet(w);
+        const places = await w.places();
+        expect(places[LATER]).toBe('Harrow sale');
+        const before = await inUse(w);
+        const ids = await forgetAll(w, 'Harrow sale');
+        expect(await inUse(w)).toEqual([INDEPENDENT, 'the account'].sort());
+        await w.h.bus.call('memory:unforget', w.ctx, { ids });
+        expect([await inUse(w), await w.places()]).toEqual([before, places]);
       });
     });
 
@@ -1316,7 +1566,9 @@ describe('a name from what a person corrected', () => {
       expect(await inUse(w)).toEqual(['Priya', 'a merger', ILL]);
     });
 
-    it('also when it waits for good, and all that was there has been corrected since', async () => {
+    type How = 'dialog' | 'changed' | 'never-right';
+    const HOW: How[] = ['dialog', 'changed', 'never-right'];
+    it.each(HOW.flatMap((first) => HOW.map((second): [How, How] => [first, second])))('also when it waits for good, and all that was there has been corrected since: %s, then %s', async (...how) => {
       let hasLeft = false;
       const w = await waiting((id) => {
         if (id === BOB && hasLeft) throw new Error('no such account');
@@ -1327,11 +1579,17 @@ describe('a name from what a person corrected', () => {
       await w.correct(['a takeover'], 'a merger');
       while ((await w.sort()).more);
       expect(await w.places()).toMatchObject({ [ILL]: ': aside', 'a merger': 'Harrow merger' });
-      w.know('no deal', { page: CUSTOMER, thing: 'Harrow' });
-      await w.correct(['a merger'], 'no deal');
-      while ((await w.sort()).more);
-      // Nothing there was in the first one.
-      expect(await w.places()).toEqual({ [ILL]: ': aside', 'no deal': 'Harrow', Priya: 'Priya' });
+      let last = 'a merger';
+      for (const [at, value] of ['no deal', 'a sale'].entries()) {
+        // Each under a heading of its own: nothing there was in the first one.
+        w.know(value, { page: CUSTOMER, thing: at === 0 ? 'Harrow without a deal' : 'Harrow' });
+        const by = how[at]!;
+        if (by === 'dialog') await w.correct([last], value);
+        else await fixInChat(w.h, last, value, by);
+        last = value;
+        while ((await w.sort()).more);
+      }
+      expect(await w.places()).toEqual({ [ILL]: ': aside', 'a sale': 'Harrow', Priya: 'Priya' });
       await forgetAll(w, 'Harrow');
       expect(await inUse(w)).toEqual(['Priya']);
     });

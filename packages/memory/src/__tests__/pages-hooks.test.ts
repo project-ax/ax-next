@@ -2,14 +2,12 @@ import { PluginError, type AgentContext } from '@ax/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { buildFactsExport, type ExportFact } from '../export-render.js';
-import { MEMORY_FIX_TOOL_HOOK } from '../change-tools.js';
 import { scanFacts } from '../facts-scan.js';
 import { MEMORY_NOTE_TOOL_HOOK } from '../note-tool.js';
 import { changePagesDoc, pageRows, readPagesDoc, without, type PagesDoc } from '../pages-doc.js';
 import { sortPages } from '../pages-sort.js';
 import type { PagesConfig } from '../pages-worker.js';
-import { MEMORY_RECALL_TOOL_HOOK } from '../recall-tool.js';
-import { MEMORIES_IN_A_SENTENCE_MAX, type MemoryCorrectOutput, type MemoryForgetThingOutput, type MemoryPagesOutput } from '../types.js';
+import { MEMORIES_IN_A_SENTENCE_MAX, type MemoryCorrectOutput, type MemoryForgetThingOutput, type MemoryPagesOutput, type MemoryUncorrectInput } from '../types.js';
 import {
   ALICE,
   aMoment,
@@ -17,6 +15,7 @@ import {
   DEFAULT_AGENT,
   engineRecord,
   eventsNamed,
+  fixInChat,
   makeMemoryHarness,
   nextMessage,
   undoOf,
@@ -1429,6 +1428,136 @@ describe('correcting on the page', () => {
 });
 
 // It asks after a Forget in the chat. The page is another way to the same memory.
+describe.each(['changed', 'never-right'] as const)('a memory that the agent corrected in a chat, %s', (reason) => {
+  const SEATS: Memory = ['fellside | seats | twelve', CUSTOMER, 'Fellside'];
+
+  it('is in the place of the old one at once, for those who may change it, and never as a sentence', async () => {
+    const w = await agent([...FELLSIDE, SEATS], SHARED);
+    await w.sorted();
+    w.know('Priya', { page: CUSTOMER, thing: 'Fellside' });
+    await fixInChat(w.h, 'Maria', 'Priya', reason);
+    const release = hold();
+    const page = await w.pages();
+    expect(says(page)).toEqual({ Fellside: ['About March.', 'About twelve.', '+ Priya'] });
+    expect(page).toMatchObject({ total: 3, unsorted: 0, forgotten: [] });
+    const bobs = await w.pages(w.bob);
+    expect(says(bobs)).toEqual({ Fellside: ['About March.', 'About twelve.'] });
+    expect(text(bobs)).not.toMatch(/Priya|Maria/);
+    release();
+    await w.sorted();
+    expect(says(await w.pages(w.bob)).Fellside).toContain('About Priya.');
+  });
+
+  it('is for search only when the old one was, and nobody asks about it', async () => {
+    const w = await agent([...FELLSIDE, ['fellside | contact_health | ill', 'private', 'Fellside']]);
+    await w.sorted();
+    await fixInChat(w.h, 'ill', 'off sick', reason);
+    const calls = w.h.anthropicCalls.length;
+    expect(text((await w.sorted()).topics)).not.toContain('off sick');
+    expect(w.h.anthropicCalls).toHaveLength(calls);
+    expect((await w.doc())!.things[0]!.aside).toContain(await w.idOf('off sick'));
+  });
+
+  it('starts no pass: that comes when somebody looks', async () => {
+    const w = await agent(FELLSIDE);
+    await w.sorted();
+    w.know('Priya', { page: CUSTOMER, thing: 'Fellside' });
+    const [passes, calls] = [w.passes(), w.h.anthropicCalls.length];
+    vi.mocked(sortPages).mockClear();
+    await fixInChat(w.h, 'Maria', 'Priya', reason);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(sortPages).not.toHaveBeenCalled();
+    expect([w.passes(), w.h.anthropicCalls.length]).toEqual([passes, calls]);
+    expect(await w.pages()).toMatchObject({ sorting: 'working' });
+    expect(says(await w.sorted())).toEqual({ Fellside: ['About March.', 'About Priya.'] });
+  });
+
+  it('and its Undo: before a pass the page is as it was, with every memory in its place', async () => {
+    const w = await agent([...HARROW, ['harrow | health | ill', 'private', 'Harrow takeover']]);
+    const first = await w.sorted();
+    const { undone, ...before } = (await w.doc())!;
+    const out = await fixInChat(w.h, 'a takeover', 'a merger', reason);
+    expect(await w.h.uncorrect(out)).toEqual({ undone: true });
+    expect(await w.doc()).toEqual({ ...before, undone: [...undone, out.saved[0]!.id] });
+    expect(await w.pages()).toEqual(first);
+  });
+
+  it('and its Undo after a pass: the page and every place are as after one in the dialog', async () => {
+    const after = async (fix: (w: Awaited<ReturnType<typeof agent>>) => Promise<MemoryUncorrectInput>): Promise<unknown[]> => {
+      const w = await agent([...HARROW, ['harrow | health | ill', 'private', 'Harrow takeover']]);
+      await w.sorted();
+      for (const value of ['a merger', 'Priya']) w.know(value, { page: CUSTOMER, thing: 'Harrow' });
+      w.know('ill', { page: 'private', thing: 'Harrow' });
+      const out = await fix(w);
+      const fixed = says(await w.sorted());
+      expect(await w.h.uncorrect(out)).toEqual({ undone: true });
+      const page = await w.sorted();
+      const values = new Map((await w.rows()).map(({ id, value }) => [id, value]));
+      const places = (await w.doc())!.things.map(({ name, sentences, left, unseen, told, aside }) => [
+        name,
+        ...[sentences.flatMap(({ ids }) => ids), left, unseen, told, aside].map((ids) => ids.map((id) => values.get(id))),
+      ]);
+      return [fixed, says(page), page.forgotten, places, await open(w)];
+    };
+    const byAgent = await after((w) => fixInChat(w.h, 'a takeover', 'a merger', reason));
+    expect(byAgent).toEqual(await after(async (w) => undoOf(await w.correct('a takeover', 'a merger'))));
+    expect(byAgent.at(-1)).toEqual(['Priya', 'a takeover', 'ill']);
+  });
+
+  it('goes where the old one is also when a pass was just finding a place for that: "Forget all of" misses nothing private', async () => {
+    const w = await agent([HARROW[0]!, ['harrow | health | ill', 'private', 'Harrow takeover']]);
+    for (const value of ['a merger', 'no deal']) w.know(value, { page: CUSTOMER, thing: 'Harrow' });
+    let isFixed = false;
+    w.say = async ({ step, things }) => {
+      if (step === 'group' && !isFixed) {
+        isFixed = true;
+        await fixInChat(w.h, 'a takeover', 'a merger', reason);
+        await fixInChat(w.h, 'a merger', 'no deal', reason);
+      }
+      // It is about what there is: first the old one, and then the new one.
+      return step === 'aside' ? JSON.stringify({ notes: [{ n: 1, thing: things.length - 1 }] }) : undefined;
+    };
+    expect(says(await w.sorted())).toEqual({ Harrow: ['About no deal.'] });
+    const ids = await w.forgetThing('Harrow');
+    expect(await open(w)).toEqual([]);
+    expect(ids).toContain(await w.idOf('ill'));
+  });
+
+  it.each(['the document can’t be saved', 'the memories can’t be read then'])('stands when %s', async (what) => {
+    const w = await agent(FELLSIDE);
+    await w.sorted();
+    const { bus } = w.h;
+    const call = bus.call.bind(bus);
+    let isSaved = false;
+    const spy = vi.spyOn(bus, 'call').mockImplementation((async (hook: string, ctx: AgentContext, input: { key?: string }) => {
+      if (what.startsWith('the document')) {
+        // Only the pages: the list of the chat is in the same store.
+        if (hook === 'storage:set' && input.key?.startsWith('memory:pages:') === true) throw new Error('no writes');
+      } else if (isSaved && hook === 'memory:facts:scan') {
+        isSaved = false;
+        throw new Error('no reads');
+      }
+      const out = await call(hook, ctx, input);
+      isSaved ||= hook === 'memory:facts:record';
+      return out;
+    }) as typeof bus.call);
+    await fixInChat(w.h, 'Maria', 'Priya', reason);
+    spy.mockRestore();
+    expect(await open(w)).toEqual(['March', 'Priya']);
+    expect(eventsNamed(w.h.logs, 'memory_pages_write_failed')).toHaveLength(1);
+  });
+
+  it('has no place on pages that were made for other readers', async () => {
+    const w = await agent(FELLSIDE, { ...SHARED, agent: { members: new Set([ALICE, BOB]), coOwners: [BOB] } });
+    await w.sorted();
+    hold();
+    w.h.setShared(true);
+    // Theirs: once the agent is Just me again, no pass of Alice's reads it.
+    const out = await fixInChat(w.h, 'Maria', 'Priya', reason, w.h.ctx({ userId: BOB, conversationId: 'conv-later' }));
+    expect(text(await w.doc())).not.toContain(out.saved[0]!.id);
+  });
+});
+
 describe('what the agent does after a change on the page', () => {
   type W = Awaited<ReturnType<typeof agent>>;
   const LIVES: Memory = [`user:${ALICE} | lives_in | Denver`, PERSON, 'Alice', { slot: 'lives_in', provenance: 'human' }];
@@ -1592,21 +1721,11 @@ describe('what the agent does after a change on the page', () => {
       }
     });
 
-    /** The same through `memory_fix`, in the chat. Answers the Undo of it. */
-    async function fixedInChat(w: W): Promise<() => Promise<unknown>> {
-      const found = String(await w.h.bus.call(MEMORY_RECALL_TOOL_HOOK, chat(w), { input: { query: 'Maria' } }));
-      const recallId = /recall[^:]*: *"?([\w-]+)/i.exec(found)![1]!;
-      const input = { recallId, id: await w.idOf('Maria'), value: 'Sam', reason: 'changed' };
-      expect(await w.h.bus.call(MEMORY_FIX_TOOL_HOOK, chat(w), { input })).toMatchObject({ ok: true });
-      const sam = await w.idOf('Sam');
-      return () => w.h.uncorrect({ saved: [{ id: sam, replaced: [input.id] }] });
-    }
-
     it('a fix in the chat does the same, and so does its Undo', async () => {
       const w = await agent(FELLSIDE);
-      const undo = await fixedInChat(w);
+      const undo = await fixInChat(w.h, 'Maria', 'Sam', 'changed');
       expect(await note(w, OLD[0]!)).not.toMatchObject(ASKS);
-      expect(await undo()).toEqual({ undone: true });
+      expect(await w.h.uncorrect(undo)).toEqual({ undone: true });
       expect(await note(w, 'fellside | contact | Sam')).toMatchObject(ASKS);
     });
 
@@ -1624,7 +1743,7 @@ describe('what the agent does after a change on the page', () => {
       const [here, there] = [await agent(FELLSIDE, { llm }), await agent(FELLSIDE, { llm })];
       here.know('Sam', { page: CUSTOMER, thing: 'Fellside' });
       await here.correct('Maria', 'Sam');
-      await fixedInChat(there);
+      await fixInChat(there.h, 'Maria', 'Sam', 'changed');
       for (const w of [here, there]) {
         expect(await open(w)).toEqual(['March', 'Sam']);
         await comesUp(w);

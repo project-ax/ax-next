@@ -9,6 +9,7 @@ import {
   deletePagesDoc,
   emptyPages,
   fileNew,
+  fixed,
   forgotThing,
   isTold,
   newestFirst,
@@ -698,6 +699,62 @@ describe('a correction', () => {
     const rows = open({ replaced: { c: 'n' } }, MORE);
     const merged = written(typed, 'fellside', ['n', 'd'], { sentences: [{ text: 'Merged.', ids: ['n', 'd'] }], left: [], over: false }, rows);
     expect(placesIn(checkedTyped(merged, ['n'], new Set(['n'])))).toMatchObject({ n: ['Fellside: aside'], d: ['Fellside: unseen'] });
+  });
+});
+
+describe('the agent’s fix of one memory', () => {
+  const before: PagesDoc = { ...docOf({ ...thing, unseen: ['u'], told: ['t'], aside: ['p'] }), loose: ['l'] };
+
+  it.each([
+    ['a whole sentence', 'c', 'Fellside: unseen', true],
+    ['half of one', 'b', 'Fellside: unseen', true],
+    ['one in left', 'd', 'Fellside: unseen', true],
+    ['one in unseen', 'u', 'Fellside: unseen', true],
+    ['one in told', 't', 'Fellside: told', true],
+    ['one in aside', 'p', 'Fellside: aside', false],
+    ['one for search only', 'l', 'loose', false],
+  ])('of %s: it goes where the old one is, and is never a sentence', (_what, old, place, isTyped) => {
+    const next = fixed(before, [old], 'n', false);
+    expect(placesIn(next)).toEqual({ ...placesIn(before), n: [place] });
+    expect(next.things[0]!.sentences).toEqual(before.things[0]!.sentences);
+    expect(next.typed).toEqual(isTyped ? ['n'] : []);
+  });
+
+  it('is written once it was checked, and not before', () => {
+    const rows = open({ replaced: { c: 'n' } }, [row('n', 9, 'fellside | contact | Priya')]);
+    const next = fixed(docOf(thing), ['c'], 'n', false);
+    expect(workIn(next, rows)).toEqual({ ...NOTHING, typed: ['n'] });
+    expect(workIn(checkedTyped(next, ['n'], new Set()), rows)).toEqual({ ...NOTHING, toWrite: ['fellside'] });
+  });
+
+  it('of one without a place: where what that had replaced is, the last one first, and never for search only unasked', () => {
+    const other = thingOf({ name: 'Harrow', unseen: ['h'] });
+    const two = { ...before, things: [...before.things, other] };
+    expect(placesIn(fixed(two, ['x', 'h', 'c'], 'n', false))['n']).toEqual(['Harrow: unseen']);
+    expect(placesIn(fixed(two, ['x', 'p'], 'n', false))['n']).toEqual(['Fellside: unseen']);
+    // Then a pass sorts it, like any other new one.
+    for (const olds of [['x'], ['x', 'l']]) expect(fixed(two, olds, 'n', false)).toEqual(two);
+  });
+
+  it.each(['', 'Fellside takeover'])('has left what the old one has left, or what that had replaced (“%s”)', (name) => {
+    const other = thingOf({ id: 'other', name, aside: ['s'], moved: ['c'] });
+    const two = { ...before, things: [...before.things, other] };
+    for (const olds of [['c'], ['d', 'c'], ['x', 'c']]) {
+      const next = fixed(two, olds, 'n', false);
+      expect(next.things[1]).toEqual({ ...other, moved: ['c', 'n'] });
+      expect(placesIn(next)['n']).toEqual(['Fellside: unseen']);
+      // When the rows say so, nobody has to note it.
+      expect(fixed(two, olds, 'n', true).things[1]).toEqual(other);
+      // Its Undo leaves nothing of it.
+      expect(takenBack(next, ['n'])).toEqual({ ...two, undone: ['n'] });
+    }
+  });
+
+  it('is never filed twice, nor after its Undo', () => {
+    const next = fixed(before, ['c'], 'n', false);
+    expect(fixed(next, ['d'], 'n', false)).toEqual(next);
+    const undone = takenBack(next, ['n']);
+    expect(fixed(undone, ['c'], 'n', false)).toEqual(undone);
   });
 });
 

@@ -74,7 +74,7 @@ export interface PagesDoc {
   things: PageThing[];
   /** Search only, and about none of the things. */
   loose: string[];
-  /** Saved from the dialog, not checked yet. Each has a place too. */
+  /** A correction by a person or the agent, not checked yet. Each has a place too. */
   typed: string[];
   /** Saved from the dialog and taken back. */
   undone: string[];
@@ -650,6 +650,31 @@ export function corrected(
   }
   const list = thing.left.includes(first) || thing.told.includes(first) ? 'left' : 'unseen';
   return { ...inThing(doc, thing.id, (one) => ({ ...one, [list]: [...one[list], ...saved] })), typed };
+}
+
+/**
+ * The agent saved `saved` instead of the first of `olds`. The others are what that one
+ * had replaced, the last one first: it can have no place yet. What the agent saves is a
+ * value ("Lisbon") and not a sentence, so it waits to be written, as any new memory does.
+ *
+ * `isLinked`: the rows say that it replaced the old one. They don't when that was never
+ * right, and no later step can tell. So then it has left what they have left (`moved`).
+ * Not always: an Undo takes the name from a thing that it has left.
+ */
+export function fixed(doc: PagesDoc, olds: readonly string[], saved: string, isLinked: boolean): PagesDoc {
+  // A pass can have filed it already, or somebody has taken it back.
+  if (placesIn(doc).includes(saved) || doc.undone.includes(saved)) return doc;
+  const old = olds[0]!;
+  if (doc.loose.includes(old)) return { ...doc, loose: [...doc.loose, saved] };
+  const homeOf = (id: string): PageThing[] => doc.things.filter((thing) => allIn(thing).includes(id));
+  const home = olds.flatMap(homeOf)[0];
+  const isAside = home?.aside.includes(old) === true;
+  const list = isAside ? 'aside' : home?.told.includes(old) === true ? 'told' : 'unseen';
+  const things = doc.things.map((thing) => {
+    if (thing === home) return { ...thing, [list]: [...thing[list], saved] };
+    return !isLinked && thing.moved.some((id) => olds.includes(id)) ? { ...thing, moved: [...thing.moved, saved] } : thing;
+  });
+  return { ...doc, things, typed: home === undefined || isAside ? doc.typed : [...doc.typed, saved] };
 }
 
 /**

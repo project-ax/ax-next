@@ -19,8 +19,11 @@ import {
 import { createMemoryFactsSqlitePlugin } from '@ax/memory-facts-sqlite';
 
 import { AGENTS_RESOLVE_HOOK } from '../access.js';
+import { MEMORY_FIX_TOOL_HOOK, type FixInput } from '../change-tools.js';
+import { scanFacts } from '../facts-scan.js';
 import { MEMORY_NOTE_TOOL_HOOK, type MemoryNoteResult } from '../note-tool.js';
 import { createMemoryPlugin, type MemoryPluginConfig } from '../plugin.js';
+import { MEMORY_RECALL_TOOL_HOOK } from '../recall-tool.js';
 import type {
   MemoryCorrectInput,
   MemoryCorrectOutput,
@@ -590,6 +593,28 @@ export async function fixWithReason(
   await h.bus.call('memory:facts:supersede', c, { ids: [old], neverTrue: true });
   const { id } = await h.remember({ about, relation, value }, c);
   return { id, undo: { saved: [{ id, replaced: [old] }] } };
+}
+
+/**
+ * Somebody tells the agent in a chat that this memory is wrong, and it corrects it
+ * with its own tools. Answers what the Undo of that is sent.
+ */
+export async function fixInChat(
+  h: Pick<MemoryHarness, 'bus' | 'ctx'>,
+  old: string,
+  value: string,
+  reason: FixInput['reason'],
+  ctx: AgentContext = h.ctx({ conversationId: 'conv-later' }),
+): Promise<MemoryUncorrectInput> {
+  const { id } = (await scanFacts(h.bus, ctx, {})).find((row) => row.value === old && row.until === undefined)!;
+  const found = String(await h.bus.call(MEMORY_RECALL_TOOL_HOOK, ctx, { input: { query: old } }));
+  const recallId = /recall[^:]*: *"?([\w-]+)/i.exec(found)?.[1];
+  // Not in the millisecond in which it was saved: the store can't tell then which came first.
+  await aMoment();
+  const out = await h.bus.call(MEMORY_FIX_TOOL_HOOK, ctx, { input: { recallId, id, value, reason } });
+  if ((out as { ok?: unknown }).ok !== true) throw new Error(`memory_fix refused: ${JSON.stringify(out)}`);
+  const saved = (await scanFacts(h.bus, ctx, {})).find((row) => row.value === value && row.until === undefined)!;
+  return { saved: [{ id: saved.id, replaced: [id] }] };
 }
 
 /** Find every captured line with this event name. */

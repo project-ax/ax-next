@@ -70,8 +70,14 @@ function newestOf(rows: readonly ExportFact[]): ExportFact {
 /**
  * The agent's fix of one memory, with WHY it was wrong: what `memory_fix` is
  * handed. `trusted` is this plugin's own word and never comes from a payload.
+ *
+ * The caller runs it in the order of corrections (`inCorrectionOrder`).
  */
-export function agentFix(bus: HookBus, onFactsChanged: (ctx: AgentContext) => void): CorrectFn {
+export function agentFix(
+  bus: HookBus,
+  onFactsChanged: (ctx: AgentContext) => void,
+  pages: Pick<PagesChanges, 'fixed'>,
+): CorrectFn {
   return async (ctx, access, input, trusted) => {
     // Everything is validated BEFORE the retract, so a refused call
     // has written nothing.
@@ -84,6 +90,7 @@ export function agentFix(bus: HookBus, onFactsChanged: (ctx: AgentContext) => vo
       throw invalid("reason must be 'changed' or 'never-right'", MEMORY_FIX_TOOL_HOOK);
     }
 
+    let newId: string | undefined;
     try {
       if (reason === 'never-right') {
         // Retract FIRST. `supersede` acts only on ACTIVE rows, and the
@@ -108,7 +115,7 @@ export function agentFix(bus: HookBus, onFactsChanged: (ctx: AgentContext) => vo
       // refusal a retry can't clear is `recordFacts` refusing a person in
       // a shared turn (TASK-1091), and `memory_fix` checks for it before
       // it calls this.
-      const newId = await recordOne(
+      newId = await recordOne(
         bus,
         ctx,
         access,
@@ -157,7 +164,8 @@ export function agentFix(bus: HookBus, onFactsChanged: (ctx: AgentContext) => vo
       return { id: newId };
     } finally {
       // Even when a later step failed: the old memory may be closed
-      // already, and the files must not keep it.
+      // already, and neither the pages nor the files may keep it.
+      if (newId !== undefined) await pages.fixed(ctx, access, id, newId);
       onFactsChanged(ctx);
     }
   };

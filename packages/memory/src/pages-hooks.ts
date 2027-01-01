@@ -11,6 +11,7 @@ import { subjectTexts } from './member-names.js';
 import {
   changePagesDoc,
   corrected,
+  fixed,
   forgotThing,
   newestFirst,
   pageRows,
@@ -26,7 +27,7 @@ import {
   type PageThing,
   type ShownThing,
 } from './pages-doc.js';
-import { allIn, isCalledBy, isOutdated, ownIn } from './pages-names.js';
+import { allIn, isCalledBy, isOutdated, namedAfter, ownIn } from './pages-names.js';
 import { liveLabels, movable, withNames } from './pages-pass.js';
 import { pagesAudience, topicsFor } from './pages-topics.js';
 import type { PagesWorker } from './pages-worker.js';
@@ -62,6 +63,12 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 export interface PagesChanges {
   /** A person said `text` instead of the memories in `old`. Somebody waits for its check. */
   corrected(ctx: AgentContext, old: readonly string[], saved: readonly string[], text: string): Promise<void>;
+  /**
+   * The agent saved `saved` instead of `old`. Nobody waits for it: it is sorted when any new memory would be.
+   *
+   * Only this says so when the old one was never right: then nothing on the two rows links them.
+   */
+  fixed(ctx: AgentContext, access: MemoryAccess, old: string, saved: string): Promise<void>;
   /** Only what the store really took back. Any other is still live, and would be new work in every pass. */
   takenBack(ctx: AgentContext, access: MemoryAccess, saved: readonly string[]): Promise<void>;
   /** All that the store opened again, or a live one could be refused in every pass. */
@@ -70,9 +77,12 @@ export interface PagesChanges {
 }
 
 export function createPagesChanges(bus: HookBus, worker: PagesWorker): PagesChanges {
-  const change = async (ctx: AgentContext, to: (doc: PagesDoc | undefined) => PagesDoc | undefined): Promise<void> => {
+  type Change = (doc: PagesDoc | undefined) => PagesDoc | undefined;
+  /** Never rejects: the memories are changed already, and that stands. */
+  const changeWith = async (ctx: AgentContext, prepare: () => Promise<Change>): Promise<void> => {
     if (![STORAGE_GET_HOOK, STORAGE_SET_HOOK].every((hook) => bus.hasService(hook))) return;
     try {
+      const to = await prepare();
       // An Undo can be under way while its agent is deleted, and it makes a document where there is none.
       await changePagesDoc(bus, ctx, ctx.agentId, (doc) => (worker.isGone(ctx.agentId) ? undefined : to(doc)));
     } catch (error) {
@@ -80,10 +90,27 @@ export function createPagesChanges(bus: HookBus, worker: PagesWorker): PagesChan
       ctx.logger.warn('memory_pages_write_failed', { agentId: ctx.agentId, ...faultLogFields(error) });
     }
   };
+  const change = (ctx: AgentContext, to: Change): Promise<void> => changeWith(ctx, async () => to);
   return {
     async corrected(ctx, old, saved, text) {
       await change(ctx, (doc) => doc && corrected(doc, old, saved, text));
       worker.now(ctx);
+    },
+    async fixed(ctx, access, old, saved) {
+      const file = (): Promise<void> =>
+        changeWith(ctx, async () => {
+          const rows = pageRows(await readAllRows(bus, ctx, access));
+          const olds = [old, ...newestFirst([...replacedBy(new Set([old]), rows)], rows)];
+          const isLinked = rows.all.get(old)?.closedBy === saved;
+          // Not on pages for other readers: theirs can be without this row, and a thing with an id that has none is never moved.
+          return (doc) => (doc?.audience === pagesAudience(access) ? fixed(doc, olds, saved, isLinked) : undefined);
+        });
+      // Asked before the first one: a pass can end while that is under way.
+      const over = worker.passOver(ctx.agentId);
+      await file();
+      // And once more after a pass that was under way: it read the old one before this, and can still give it its first
+      // place. No later pass does. Nobody waits for that, and the second time changes nothing that has a place.
+      void over?.then(file);
     },
     // Also when there is no document for these readers yet, or Recently forgotten would list what nobody forgot.
     takenBack: (ctx, access, saved) =>
@@ -233,7 +260,7 @@ function assertReadsAll(ctx: AgentContext, access: MemoryAccess, hookName: strin
   });
 }
 
-/** The memories as someone has them who can't change any: without what a person typed and nobody has checked. */
+/** The memories as someone has them who can't change any: without a correction that nobody has checked. */
 function withoutUnchecked(doc: PagesDoc, rows: PageRows): PageRows {
   const unchecked = new Set(doc.typed);
   return { ...rows, live: new Set([...rows.live].filter((id) => !unchecked.has(id))) };
@@ -290,12 +317,14 @@ function onlyAbout(thing: PageThing, doc: PagesDoc, rows: PageRows): string[] {
  * or with what that replaced. It waits for a pass to say where it belongs, and can
  * wait for good. Nobody would learn that it is still there. In a thing whose name is
  * out of date it waits too: that name goes once one that gave it is forgotten here.
+ * And in one that is on no page: what was there can have been replaced by one that
+ * is filed here, as when that replaced memories under two names.
  */
 function waitingWith(thing: PageThing, doc: PagesDoc, rows: PageRows): string[] {
   const its = new Set(allIn(thing));
   const before = new Set([...its, ...replacedBy(its, rows)]);
-  const isWaiting = (one: PageThing): boolean => one.name === '' || isOutdated(doc, one, rows);
-  return doc.things.flatMap((one) => (one.moved.some((id) => before.has(id)) && isWaiting(one) ? one.aside : []));
+  const isWaiting = (one: PageThing): boolean => one.name === '' || isOutdated(doc, one, rows) || !ownIn(one).some((id) => rows.live.has(id));
+  return doc.things.flatMap((one) => (namedAfter(one).some((id) => before.has(id)) && isWaiting(one) ? one.aside : []));
 }
 
 /** Of these, the ones that are open. Also what another value in the same slot only hides: with that one gone, it would show. */

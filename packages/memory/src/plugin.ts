@@ -1637,7 +1637,7 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
       registerMemoryCorrection(bus, onFactsChanged, allRows, pages);
       registerMemoryPages(bus, worker, pages, forgetRows);
       await registerMemoryForget(bus, allRows);
-      await registerMemoryFix(bus, allRows, agentFix(bus, onFactsChanged), notes, askFirst);
+      await registerMemoryFix(bus, allRows, agentFix(bus, onFactsChanged, pages), notes, askFirst);
 
       bus.subscribe<unknown>('agents:deleted', PLUGIN_NAME, async (ctx, payload) => {
         await forgetDeletedAgent(bus, ctx, payload, worker, exporter);
