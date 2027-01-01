@@ -20,6 +20,20 @@ export const Folder = screen({
   play: openFiles,
 });
 
+// The file takes the list's place in the panel, with a way back.
+export const OneFile = screen({
+  path: `/workspace/agents/${JUNIPER}/files`,
+  heading: 'Files',
+  answers: filesAnswers,
+  play: async (context) => {
+    await openFiles!(context);
+    const page = within(document.body);
+    await userEvent.click(await page.findByRole('button', { name: 'email-draft.md' }));
+    await page.findByText('Hi all,');
+    (document.activeElement as HTMLElement).blur();
+  },
+});
+
 export const Empty = screen({
   path: `/workspace/agents/${JUNIPER}/files`,
   heading: 'Files',

@@ -102,6 +102,14 @@ beforeEach(() => {
 });
 
 describe('AgentOwners — the list', () => {
+  it('is a titled block of its own', () => {
+    renderOwners([VINAY, BOB]);
+    const block = screen.getByRole('region', { name: SHARING_COPY.owners.heading });
+    expect(within(block).getByRole('heading', { name: SHARING_COPY.owners.heading })).toBeTruthy();
+    expect(within(block).getByRole('list', { name: SHARING_COPY.owners.heading })).toBe(ownersList());
+    expect(within(block).getByRole('button', { name: SHARING_COPY.owners.add })).toBeTruthy();
+  });
+
   it('lists the owners with the creator first, marked, and marks you', () => {
     const { unmount } = renderOwners([VINAY, BOB]);
     const [creator, bob] = rows();

@@ -1028,7 +1028,7 @@ describe('clamped labels in the Files tab (TASK-436)', () => {
     // or by anything around it. (The list row is the package's NavItem and the
     // "written by" badge the package's StatusBadge; each clamps its own label,
     // which is that part's contract, not this pane's.)
-    const viewer = name.parentElement as HTMLElement;
+    const viewer = screen.getByRole('region', { name: basename });
     expect(viewer.contains(full!)).toBe(true);
     expect(viewer.querySelector('[title]')).toBeNull();
     for (const line of [name, full!]) {

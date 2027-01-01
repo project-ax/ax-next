@@ -25,6 +25,11 @@ const shown = (el: HTMLSelectElement) => el.selectedOptions[0]?.textContent;
 const optionTexts = (el: HTMLSelectElement) => within(el).getAllByRole('option').map((o) => o.textContent);
 
 describe('Select', () => {
+  it('has the same outline and corners as a TextField', () => {
+    render(<Select label="Model" value="anthropic/claude-opus" onChange={() => {}} options={MODELS} />);
+    expect(select('Model').className.split(' ')).toEqual(expect.arrayContaining(['ax-rounded-md', 'ax-border-line-input']));
+  });
+
   it('a value that matches no option shows itself, never the first option (Review Focus 1)', () => {
     render(<Select label="Model" value="anthropic/old-model" onChange={() => {}} options={MODELS} />);
     const el = select('Model');

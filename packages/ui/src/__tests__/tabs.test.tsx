@@ -173,3 +173,24 @@ describe('Tabs', () => {
     expect(skills!.className).toMatch(/aria-selected:/);
   });
 });
+
+describe('Tabs: no line across', () => {
+  it('the row draws no border; only the current tab is underlined, in the text colour', () => {
+    render(
+      <Tabs
+        label="Views"
+        value="one"
+        onChange={() => {}}
+        tabs={[
+          { value: 'one', label: 'One', panel: 'a' },
+          { value: 'two', label: 'Two', panel: 'b' },
+        ]}
+      />,
+    );
+    const row = screen.getByRole('tablist').parentElement!;
+    expect(row.className).not.toMatch(/ax-border/);
+    const current = screen.getByRole('tab', { name: 'One', selected: true });
+    expect(current.className).toContain('aria-selected:ax-border-fg');
+    expect(current.className).not.toContain('ax-border-action');
+  });
+});

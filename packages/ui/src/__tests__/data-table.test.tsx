@@ -46,6 +46,41 @@ describe('DataTable', () => {
     expect(within(rowEls[1]!).getAllByRole('cell').map((c) => c.textContent)).toEqual(['Alpha', 'first', 'Edit']);
   });
 
+  it('draws no lines, as a table or as stacked rows', () => {
+    table();
+    for (const el of [document.querySelector('table')!, ...document.querySelectorAll('table *')]) {
+      expect((el.getAttribute('class') ?? '').split(/\s+/).filter((c) => /(^|:)ax-(border|divide)-(?!collapse)/.test(c))).toEqual([]);
+    }
+  });
+
+  // The words start, and the last column ends, where the heading above the table does.
+  it('pads between columns, never outside the first and last', () => {
+    table();
+    const sides = (el: Element) =>
+      (el.getAttribute('class') ?? '').split(/\s+/).filter((c) => /(^|:)ax-(p|px|pl|pr)-/.test(c) && !c.startsWith('stacked:'));
+    for (const role of ['columnheader', 'cell']) {
+      const [first, middle, last] = screen.getAllByRole(role);
+      expect(sides(first!)).toEqual(['tabular:ax-pl-none', 'tabular:ax-pr-sm']);
+      expect(sides(middle!)).toEqual(['tabular:ax-pl-sm', 'tabular:ax-pr-sm']);
+      expect(sides(last!)).toEqual(['tabular:ax-pl-sm', 'tabular:ax-pr-none']);
+    }
+    for (const cell of screen.getAllByRole('cell')) expect(cell.className.split(/\s+/)).toContain('stacked:ax-px-none');
+  });
+
+  it('its scroller leaves room for the focus ring of a button at the end of a row', () => {
+    table();
+    const scroller = screen.getByRole('table').parentElement!.className.split(/\s+/);
+    expect(scroller).toEqual(expect.arrayContaining(['ax-box-content', '-ax-mx-xs', 'ax-px-xs']));
+  });
+
+  it('stacked rows are 24px apart', () => {
+    table();
+    const body = document.querySelector('tbody')!.className.split(/\s+/);
+    expect(body).toEqual(expect.arrayContaining(['stacked:ax-flex', 'stacked:ax-flex-col', 'stacked:ax-gap-xl']));
+    // The gap is all there is between two rows: neither pads itself.
+    for (const row of screen.getAllByRole('row').slice(1)) expect(row.className).not.toMatch(/ax-p[ytb]?-/);
+  });
+
   it('hideCaption keeps the name; hideHeader keeps the header for screen readers', () => {
     table({ hideCaption: true });
     expect(screen.getByRole('table', { name: 'Facts' })).toBeTruthy();

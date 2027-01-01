@@ -343,12 +343,12 @@ describe('AgentSettings — phone', () => {
     expect(document.activeElement).toBe(document.body);
   });
 
-  it('keeps every row at least 44px tall', () => {
-    // jsdom has no layout; this pins the touch-target class on the row box (ListRow's min-h-touch).
+  it('keeps every row at least 48px tall', () => {
+    // jsdom has no layout; this pins the phone height on the row box (ListRow's), 4px over a touch target.
     render(<Harness stacked />);
     const list = screen.getByRole('list', { name: 'Settings sections' });
     for (const row of within(list).getAllByRole('button')) {
-      expect(row.closest('li')!.firstElementChild!.className).toContain('ax-min-h-touch');
+      expect(row.closest('li')!.firstElementChild!).toHaveClass('ax-min-h-row-touch');
     }
   });
 });

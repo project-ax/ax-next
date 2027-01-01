@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { Info } from 'lucide-react';
 import { createRef, useRef, useState, type ReactElement, type RefObject } from 'react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { Button, IconButton, Popover, StatusBadge, Text, TextField, type PopoverCloseReason } from '../index.js';
+import { Button, Composer, IconButton, Popover, StatusBadge, Text, TextField, type PopoverCloseReason } from '../index.js';
 
 afterEach(cleanup);
 
@@ -35,6 +35,27 @@ function renderLinear() {
 const trigger = (): HTMLElement => screen.getByRole('button', { name: NAME });
 
 describe('Popover', () => {
+  // A message box cuts off a button that is too long for it. That is about its own row, not a popover opened from there.
+  it('opened from a message box, its buttons keep their whole words', () => {
+    render(
+      <Composer
+        label="Message Quill"
+        value=""
+        onChange={() => {}}
+        onSend={() => {}}
+        tools={
+          <Popover summary={<Text inline>{NAME}</Text>}>
+            <Button>Look again</Button>
+          </Popover>
+        }
+      />,
+    );
+    fireEvent.click(trigger());
+    const button = screen.getByRole('button', { name: 'Look again' });
+    expect(classesOf(button)).toContain('ax-shrink-0');
+    expect(button.children).toHaveLength(0);
+  });
+
   it('closed: one button named by its summary, and nothing else rendered', () => {
     renderLinear();
     expect(screen.getAllByRole('button')).toHaveLength(1);

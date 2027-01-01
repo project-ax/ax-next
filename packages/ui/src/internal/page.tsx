@@ -5,6 +5,7 @@ import { Heading } from '../components/Heading.js';
 import { IconButton } from '../components/IconButton.js';
 import { Text } from '../components/Text.js';
 import { Inline } from '../layout/Inline.js';
+import { ColumnGapContext } from './column-gap.js';
 import { COLUMN, useGutter } from './column.js';
 import { cx } from './cx.js';
 import { FOCUSABLE } from './focusable.js';
@@ -37,6 +38,8 @@ const BODY = 'ax-flex ax-flex-col ax-gap-section ax-pb-section';
 // not sticky: the sticky header's height is measured, and the preset cannot express an offset it does not know).
 const ROW = 'ax-flex ax-items-start ax-gap-xl';
 const NAV_COLUMN = 'ax-w-sidebar ax-shrink-0';
+// Its items reach 8px past the column on both sides and pad as much, so their icons start where the page's title does.
+const NAV_ITEMS = '-ax-mx-sm';
 
 /** The page's own scope: the nesting guard, and the context that makes a page inside it throw. */
 function PageScope({ name, children }: { name: string; children: ReactNode }) {
@@ -133,7 +136,11 @@ function ScrollFrame({ nav, children, ...header }: Omit<PageFrameProps, 'name'>)
         <div className={COLUMN}>
           <PageHeader {...header} sticky={!compact} headerRef={headerRef} />
           <div className={ROW}>
-            {present(nav) ? <div className={NAV_COLUMN}>{nav}</div> : null}
+            {present(nav) ? (
+              <div className={NAV_COLUMN}>
+                <div className={NAV_ITEMS}>{nav}</div>
+              </div>
+            ) : null}
             <div className={cx(BODY, 'ax-min-w-none ax-flex-1')}>
               <PageBody>{children}</PageBody>
             </div>
@@ -192,15 +199,19 @@ export interface WorkspaceFrameProps extends PageHeaderProps {
 // content (a long code line), pushing the header's controls and the footer's right edge off a phone screen.
 const WORKSPACE = 'ax-flex ax-flex-1 ax-min-h-none ax-min-w-none';
 const WORKSPACE_COLUMN = 'ax-flex ax-flex-1 ax-flex-col ax-min-h-none ax-min-w-none';
-// A bounded flex column with a left border (border-l, as the vertical Divider) that never shrinks; its content scrolls itself.
-const ASIDE = 'ax-flex ax-flex-col ax-min-h-none ax-shrink-0 ax-overflow-hidden ax-box-border ax-border-0 ax-border-l ax-border-solid ax-border-line-border';
+// High contrast drops fills and shadows, which is all that marks a side panel's edge, so it gets a line there only.
+const ASIDE_EDGE = 'ax-border-0 ax-border-solid forced-colors:ax-border-l';
+// A bounded flex column on the rail's tint that never shrinks; its content scrolls itself.
+const ASIDE = cx('ax-flex ax-flex-col ax-min-h-none ax-shrink-0 ax-overflow-hidden ax-box-border ax-bg-canvas', ASIDE_EDGE);
 const ASIDE_WIDTH = { default: 'ax-w-narrow', wide: 'ax-w-1/2 ax-min-w-form' } as const;
 // The sheet: the right edge, full height, a bounded flex column (as the column aside) whose content scrolls itself.
 // `max-w-sheet-wide`: neither width is ever wider than the viewport less xl, so a strip of the page always shows beside
 // the sheet to tap outside it (the narrow width alone would cover a 360px phone).
-const SHEET =
-  'ax-fixed ax-inset-y-none ax-right-none ax-z-50 ax-flex ax-flex-col ax-max-w-sheet-wide ax-overflow-hidden ax-box-border ' +
-  'ax-border-0 ax-border-l ax-border-solid ax-border-line-border ax-bg-surface ax-shadow-overlay focus:ax-outline-none';
+const SHEET = cx(
+  'ax-fixed ax-inset-y-none ax-right-none ax-z-50 ax-flex ax-flex-col ax-max-w-sheet-wide ax-overflow-hidden ax-box-border',
+  'ax-bg-surface ax-shadow-overlay focus:ax-outline-none',
+  ASIDE_EDGE,
+);
 const SHEET_WIDTH = { default: 'ax-w-narrow', wide: 'ax-w-sheet-wide' } as const;
 // Close sits over the content's top-right corner, after it in the DOM: focus on open lands in the content, not on
 // Close (whose tooltip would pop and take the first Escape). A titled aside's heading row leaves that corner free; an
@@ -210,9 +221,9 @@ const SHEET_CLOSE = 'ax-absolute ax-right-sm ax-top-sm';
 const ASIDE_CONTENT =
   'ax-flex ax-min-h-none ax-flex-1 ax-flex-col ax-gap-sm ax-overflow-y-auto ax-box-border ax-px-md ax-pb-xl';
 // A titled panel's heading row: never shrinks or scrolls, at least a touch target tall, so the sheet's Close
-// (over its right end) sits inside it.
+// (over its right end) sits inside it. Its side padding is the content box's, so the title starts where the content does.
 const ASIDE_BAND =
-  'ax-flex ax-shrink-0 ax-items-center ax-justify-between ax-gap-sm ax-box-border ax-min-h-touch ax-px-lg ax-py-sm';
+  'ax-flex ax-shrink-0 ax-items-center ax-justify-between ax-gap-sm ax-box-border ax-min-h-touch ax-px-md ax-py-sm';
 // The room the sheet's Close takes at the end of a titled panel's heading row.
 const CLOSE_ROOM = 'ax-h-touch ax-w-touch ax-shrink-0';
 
@@ -221,7 +232,9 @@ function AsideBody({ aside, clearClose }: { aside: WorkspaceAside; clearClose: b
   if (!aside.title) {
     return (
       <div className={cx(ASIDE_CONTENT, 'ax-pt-sm')}>
-        <PageBody>{aside.content}</PageBody>
+        <PageBody>
+          <ColumnGapContext.Provider value="sm">{aside.content}</ColumnGapContext.Provider>
+        </PageBody>
       </div>
     );
   }
@@ -241,7 +254,9 @@ function AsideBody({ aside, clearClose }: { aside: WorkspaceAside; clearClose: b
         {clearClose ? <span aria-hidden="true" className={CLOSE_ROOM} /> : null}
       </div>
       <div className={ASIDE_CONTENT}>
-        <HeadingLevelContext.Provider value={3}>{aside.content}</HeadingLevelContext.Provider>
+        <HeadingLevelContext.Provider value={3}>
+          <ColumnGapContext.Provider value="sm">{aside.content}</ColumnGapContext.Provider>
+        </HeadingLevelContext.Provider>
       </div>
     </>
   );

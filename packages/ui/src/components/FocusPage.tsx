@@ -1,4 +1,5 @@
 import type { ReactElement, ReactNode } from 'react';
+import { ColumnGapContext } from '../internal/column-gap.js';
 import { FullScreenFrame } from '../internal/full-screen.js';
 import { HeadingLevelContext } from '../internal/heading-level.js';
 import { Heading } from './Heading.js';
@@ -40,7 +41,9 @@ export function FocusPage({ title, description, brand, step, children }: FocusPa
         </div>
         {children ? (
           <HeadingLevelContext.Provider value={2}>
-            <div className={BODY}>{children}</div>
+            <div className={BODY}>
+              <ColumnGapContext.Provider value="lg">{children}</ColumnGapContext.Provider>
+            </div>
           </HeadingLevelContext.Provider>
         ) : null}
       </div>

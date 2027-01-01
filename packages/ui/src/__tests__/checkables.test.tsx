@@ -129,6 +129,20 @@ describe('Checkbox and Switch', () => {
     expect(box('Active hours').hasAttribute('aria-disabled')).toBe(false);
   });
 
+  // Which ones that dims, and how much, is measured in stories.spec.ts.
+  it('a disabled switch dims, and so does a checkbox or a radio that is not checked', () => {
+    render(
+      <>
+        <Checkbox label="Remember me" checked onChange={() => {}} disabled />
+        <RadioGroup label="Kind" value="once" onChange={() => {}} options={KINDS} disabled />
+        <Switch label="Active hours" checked onChange={() => {}} disabled />
+      </>,
+    );
+    const dims = (el: Element) => el.className.split(' ').filter((c) => c.includes('ax-opacity'));
+    for (const el of [box('Remember me'), ...screen.getAllByRole('radio')]) expect(dims(el)).toEqual(['disabled-unchecked:ax-opacity-50']);
+    expect(dims(box('Active hours'))).toEqual(['disabled:ax-opacity-50']);
+  });
+
   it('a disabled checkbox or switch ignores a change (jsdom still toggles a disabled checkbox on click)', () => {
     const onBox = vi.fn();
     const onSwitch = vi.fn();
@@ -269,6 +283,34 @@ describe('RadioGroup', () => {
     expect(onChange).toHaveBeenCalledWith('schedule');
     // The option's description still describes its radio.
     expect(description(radio('Once'))).toBe('Runs one time.');
+  });
+
+  // As ToggleGroup: the fill, the weight and, in high contrast, which drops the fill, the outline.
+  it('segmented: the picked option is a stronger fill and medium weight, the others plain words', () => {
+    render(<RadioGroup label="Kind of task" value="once" onChange={() => {}} options={KINDS} appearance="segmented" />);
+    const cls = radio('Once').nextElementSibling!.className.split(' ');
+    expect(cls).toEqual(
+      expect.arrayContaining([
+        ...['ax-bg-transparent', 'ax-text-fg', 'hover:ax-bg-fill', 'ax-border-solid', 'ax-border-transparent'],
+        ...['peer-checked:ax-bg-fill-hover', 'peer-checked:ax-text-body-strong'],
+        ...['forced-colors:ax-border-system-canvas', 'forced-colors:peer-checked:ax-border-2', 'forced-colors:peer-checked:ax-border-system-text'],
+      ]),
+    );
+    expect(cls.filter((c) => /accent|ax-border-line/.test(c))).toEqual([]);
+  });
+
+  // Muted words on a fill are under 4.5:1 in dark, so they are muted only while there is none behind them.
+  it('segmented: a description is not muted on a fill', () => {
+    const options = [
+      { value: 'a', label: 'A', description: 'The first.' },
+      { value: 'b', label: 'B', description: 'The second.' },
+    ] as const;
+    render(<RadioGroup label="Which" value="a" onChange={() => {}} options={options} appearance="segmented" />);
+    const cls = (words: string) => screen.getByText(words).parentElement!.className.split(' ');
+    expect(cls('The first.')).toContain('ax-text-fg');
+    expect(cls('The first.')).not.toContain('ax-text-fg-muted');
+    expect(cls('The second.')).toEqual(expect.arrayContaining(['ax-text-fg-muted', 'group-hover:ax-text-fg']));
+    expect(radio('B').closest('label')!.className.split(' ')).toContain('ax-group');
   });
 
   it('option labels are inert, isolated text, and descriptions describe their radio (Review Focus 4)', () => {

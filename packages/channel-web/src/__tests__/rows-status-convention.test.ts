@@ -1,12 +1,12 @@
 // @vitest-environment node
 /**
  * Rows and status, one way (S4, rules 8, 10, 11): rows come from `List` /
- * `ListRow` (which own the dividers), a waiting-on-you item is the warning
+ * `ListRow` (told apart by space, never by lines), a waiting-on-you item is the warning
  * diamond from `StatusMark`, and a moment in time is a `Timestamp`.
  *
  * This is the wall that keeps the old hand-rolled versions from creeping back:
  *   - `rounded-full bg-warning`  a hand-rolled waiting dot
- *   - `divide-y` / `last:border-b-0`  a row drawing its own divider
+ *   - `divide-y` / `last:border-b-0`  a line between rows
  *   - `toLocale(Date|Time)?String(`  a moment formatted by hand
  *
  * Comments are stripped before scanning. Tests are skipped (S8-1 deleted the
@@ -76,7 +76,7 @@ describe('rows and status', () => {
     expect(offenders(WAITING_DOT, {})).toEqual([]);
   });
 
-  it('has no row drawing its own divider: List owns them', () => {
+  it('draws no line between rows', () => {
     expect(offenders(OWN_DIVIDER, DIVIDER_KEEPERS)).toEqual([]);
   });
 

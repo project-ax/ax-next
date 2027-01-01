@@ -11,9 +11,12 @@ export interface ProgressProps {
   valueText?: string;
 }
 
+// Behind the bar is a light layer of the text colour, so it shows on whatever the bar sits on (a FileTile has a fill of
+// its own). It is on the element, which every browser paints. Chrome and Safari then paint their track over it, grey by
+// default, so that one is see-through: a second layer would be twice as dark.
 const BAR =
-  'ax-block ax-h-xs ax-w-full ax-appearance-none ax-overflow-hidden ax-rounded-full ax-border-0 ax-bg-muted ' +
-  'progress-track:ax-bg-muted progress-fill:ax-rounded-full progress-fill:ax-bg-accent';
+  'ax-block ax-h-xs ax-w-full ax-appearance-none ax-overflow-hidden ax-rounded-full ax-border-0 ax-bg-fill ' +
+  'progress-track:ax-bg-transparent progress-fill:ax-rounded-full progress-fill:ax-bg-accent';
 
 function ceiling(max: number | undefined): number {
   return max !== undefined && Number.isFinite(max) && max > 0 ? max : 100;

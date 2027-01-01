@@ -379,6 +379,12 @@ describe('Combobox', () => {
     expect(document.querySelector('img')).toBeNull();
   });
 
+  it('the trigger has the same outline and corners as a TextField', () => {
+    render(<Combobox {...base} />);
+    const cls = screen.getByRole('combobox', { name: 'Model' }).className.split(' ');
+    expect(cls).toEqual(expect.arrayContaining(['ax-rounded-md', 'ax-border', 'ax-border-solid', 'ax-border-line-input']));
+  });
+
   it('the custom choice is isolated text too, and typed markup stays text', async () => {
     render(<Combobox {...base} custom={(q) => `Add “${q}”`} />);
     await open();

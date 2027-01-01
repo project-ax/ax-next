@@ -51,7 +51,7 @@ const ACTION_BOX = 'ax-box-border ax-flex ax-h-control-sm ax-w-control-sm ax-shr
 
 const LINK =
   ACTION_BOX +
-  ' ax-rounded-md ax-text-fg-muted ax-no-underline hover:ax-bg-muted hover:ax-text-fg ' +
+  ' ax-rounded-md ax-text-fg-muted ax-no-underline hover:ax-bg-fill hover:ax-text-fg ' +
   FOCUS_RING;
 
 const TEXT: Record<'clamped' | 'full', string> = {

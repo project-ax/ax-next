@@ -25,7 +25,7 @@ const { JSDOM } = createRequire(import.meta.url)('jsdom') as {
   JSDOM: new (html: string, options: Record<string, unknown>) => JsdomInstance;
 };
 
-const FONTS_CSS = "@font-face{font-family:'Inter';src:url(data:font/woff;base64,AA==)}";
+const FONTS_CSS = "@font-face{font-family:'Libre Franklin';src:url(data:font/woff2;base64,AA==)}";
 const PAGE =
   '<!doctype html><html data-theme="light" data-max-height="1200"><head>' +
   `<style id="ax-fonts">${FONTS_CSS}</style>` +
@@ -323,7 +323,7 @@ describe('frame runtime', () => {
     const bg = (i: number) => data.datasets[i]!.backgroundColor as (ctx: object) => string;
     expect(bg(0)({ datasetIndex: 0, dataIndex: 0 })).toBe('hsl(242.71 63.03% 58.63%)');
     expect(bg(1)({ datasetIndex: 1, dataIndex: 0 })).toBe('hsl(173 80% 29%)');
-    expect(Chart.defaults.font.family).toMatch(/^Inter,/);
+    expect(Chart.defaults.font.family).toMatch(/^"Libre Franklin",/);
     expect(Chart.defaults.font.size).toBe(12);
   });
 

@@ -55,7 +55,7 @@ const STATUS_TONE: ReadonlyMap<UsageStatus, StatusTone> = new Map<UsageStatus, S
   ['ok', 'neutral'],
   ['near-limit', 'warning'],
   ['at-limit', 'danger'],
-  ['suspended', 'danger'],
+  ['suspended', 'neutral'],
 ]);
 
 /**

@@ -231,14 +231,14 @@ describe('AsyncState', () => {
     expect([count('rows'), count('lines'), count('block')]).toEqual([3, 3, 1]);
   });
 
-  it('skeleton bars use the muted fill (surface-raised is invisible on the light page)', () => {
+  it('skeleton bars use the see-through fill (the muted grey is invisible in the light side panel)', () => {
     for (const shape of ['rows', 'lines', 'block'] as const) {
       const { container, unmount } = render(<AsyncState status="loading" skeleton={shape} loadingLabel="l" />);
       const bars = container.querySelectorAll('.ax-animate-pulse');
       expect(bars.length).toBeGreaterThan(0);
       for (const b of bars) {
-        expect(b.classList.contains('ax-bg-muted')).toBe(true);
-        expect(b.classList.contains('ax-bg-surface-raised')).toBe(false);
+        expect(b.classList.contains('ax-bg-fill')).toBe(true);
+        expect(b.classList.contains('ax-bg-muted')).toBe(false);
       }
       unmount();
     }

@@ -19,14 +19,14 @@ describe('Button tone="danger"', () => {
     expect(cls).not.toContain('ax-text-fg');
   });
 
-  it('secondary: the raised box with red words', () => {
+  it('secondary: the button fill with red words, and a soft red hover', () => {
     render(
       <Button intent="secondary" tone="danger">
         Remove
       </Button>,
     );
     const cls = screen.getByRole('button', { name: 'Remove' }).className.split(/\s+/);
-    for (const c of ['ax-border-line-border', 'ax-bg-surface-raised', 'ax-text-status-danger']) expect(cls).toContain(c);
+    for (const c of ['ax-border-transparent', 'ax-bg-fill', 'ax-text-status-danger', 'hover:ax-bg-status-danger-soft']) expect(cls).toContain(c);
   });
 
   it('disabled: native disabled and dimmed', () => {

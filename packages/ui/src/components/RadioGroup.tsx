@@ -5,7 +5,6 @@ import { preventEnter, RADIO } from '../internal/checkable.js';
 import { FieldFrame, TEXT } from '../internal/FieldFrame.js';
 import type { FieldBaseProps } from '../internal/FieldFrame.js';
 import { FieldsetFrame } from '../internal/FieldsetFrame.js';
-import { Text } from './Text.js';
 
 export interface RadioOption<V extends string> {
   value: V;
@@ -40,19 +39,21 @@ const LIST = 'ax-flex ax-min-w-none ax-flex-col ax-gap-sm';
 const SEGMENTS = 'ax-flex ax-min-w-none ax-flex-wrap ax-gap-xs';
 // The label wraps its radio: a click anywhere on the option picks it. Relative, so the visually hidden radio stays
 // inside the option (no scroll jump on focus).
-const SEGMENT_LABEL = 'ax-relative ax-flex ax-min-w-none ax-max-w-full';
-// The look follows the radio's own state (peer-*), so it never drifts from it: checked is the accent-soft fill with an
-// accent border and text, focus is the ring, disabled dims. Forced colours repaint the fill and both borders alike, so
-// there the checked option's border is 2px and Highlight.
+const SEGMENT_LABEL = 'ax-group ax-relative ax-flex ax-min-w-none ax-max-w-full';
+// The look follows the radio's own state (peer-*), so it never drifts from it. It is ToggleGroup's: off is plain words,
+// checked a fill and medium weight, focus the ring, disabled dims. High contrast drops fills, so there the checked
+// option has a border, as ToggleGroup's does, and the others hide theirs.
 const SEGMENT =
-  'ax-box-border ax-flex ax-min-w-none ax-items-center ax-gap-sm ax-rounded-md ax-border ax-border-solid ax-border-line-border ' +
-  'ax-bg-surface-raised ax-px-md ax-py-xs ax-min-h-touch md:ax-min-h-control-sm ax-cursor-pointer ax-font-sans ax-text-body ax-text-fg ' +
-  'ax-transition-colors ax-duration-fast hover:ax-bg-muted ' +
-  'peer-checked:ax-border-accent peer-checked:ax-bg-accent-soft peer-checked:ax-text-accent ' +
-  'forced-colors:peer-checked:ax-border-2 forced-colors:peer-checked:ax-border-system-highlight ' +
+  'ax-box-border ax-flex ax-min-w-none ax-items-center ax-gap-sm ax-rounded-md ax-border ax-border-solid ax-border-transparent ' +
+  'ax-bg-transparent ax-px-md ax-py-xs ax-min-h-touch md:ax-min-h-control-sm ax-cursor-pointer ax-font-sans ax-text-body ax-text-fg ' +
+  'ax-transition-colors ax-duration-fast hover:ax-bg-fill ' +
+  'peer-checked:ax-bg-fill-hover peer-checked:ax-text-body-strong ' +
+  'forced-colors:ax-border-system-canvas forced-colors:peer-checked:ax-border-2 forced-colors:peer-checked:ax-border-system-text ' +
   'peer-focus-visible:ax-outline peer-focus-visible:ax-outline-2 peer-focus-visible:ax-outline-offset-2 peer-focus-visible:ax-outline-line-ring ' +
   'peer-disabled:ax-cursor-not-allowed peer-disabled:ax-opacity-50';
 const SEGMENT_TEXT = 'ax-flex ax-min-w-none ax-flex-col';
+// Muted words are too faint on a fill, so an option's description is muted only while its option has none.
+const SEGMENT_DESCRIPTION = { on: 'ax-text-caption ax-text-fg', off: 'ax-text-caption ax-text-fg-muted group-hover:ax-text-fg' } as const;
 const GLYPH = 'ax-h-lg ax-w-lg ax-shrink-0';
 
 /**
@@ -132,9 +133,9 @@ export function RadioGroup<V extends string>({
                       {o.label}
                     </bdi>
                     {o.description ? (
-                      <Text role="caption" inline id={descriptionId}>
+                      <span id={descriptionId} className={SEGMENT_DESCRIPTION[i === checkedIndex ? 'on' : 'off']}>
                         <bdi className={TEXT}>{o.description}</bdi>
-                      </Text>
+                      </span>
                     ) : null}
                   </span>
                 </span>

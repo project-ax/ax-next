@@ -51,6 +51,14 @@ describe('Progress', () => {
     expect(bar().position).toBe(0);
   });
 
+  // Chrome and Safari paint the element and, over it, its track; Firefox has no track. Two see-through layers would be
+  // twice as dark in the first two, so only the element has the fill.
+  it('has one see-through layer behind the bar in every browser', () => {
+    render(<Progress label="Upload" value={40} />);
+    const fills = bar().className.split(' ').filter((c) => /^(progress-track:)?ax-bg-/.test(c));
+    expect(fills).toEqual(['ax-bg-fill', 'progress-track:ax-bg-transparent']);
+  });
+
   it('sets aria-valuetext from valueText', () => {
     const { rerender } = render(<Progress label="Storage used" value={2} max={5} valueText="2 GB of 5 GB used" />);
     expect(bar().getAttribute('aria-valuetext')).toBe('2 GB of 5 GB used');

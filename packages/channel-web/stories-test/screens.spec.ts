@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
+import { settled } from './settled';
 
 interface IndexEntry {
   id: string;
@@ -30,26 +31,6 @@ const VIEWS = [
   { name: 'desktop', width: 1440, height: 900, theme: 'light' },
   { name: 'desktop-dark', width: 1440, height: 900, theme: 'dark' },
 ] as const;
-
-/** Longer than the longest pause a form takes before it looks something up (500ms). */
-const QUIET_MS = 700;
-
-/** Waits until the heading shows, the play function is done, and no request has started or finished for a moment. */
-async function settled(page: Page): Promise<void> {
-  await page.waitForFunction(() => window.__axScreen !== undefined);
-  const heading = await page.evaluate(() => window.__axScreen!.heading);
-  await page.getByRole('heading', { name: heading, exact: true, includeHidden: true }).first().waitFor({ state: 'attached' });
-  await page.waitForFunction(() => window.__axScreen!.waiting === 0 && !window.__axScreen!.playing);
-  expect(await page.evaluate(() => window.__axScreen!.playFailure), 'the story could not finish its clicks').toBeNull();
-  await page.evaluate(() => {
-    window.__axScreen!.lastRequestAt = performance.now();
-  });
-  await page.waitForFunction(
-    (quiet) => window.__axScreen!.waiting === 0 && performance.now() - window.__axScreen!.lastRequestAt > quiet,
-    QUIET_MS,
-  );
-  await page.evaluate(() => document.fonts.ready);
-}
 
 /** The app scrolls inside its frame, so a full-page shot stops at the fold. Grow the window until the page fits. */
 async function showWholePage(page: Page, width: number, height: number): Promise<void> {
@@ -105,6 +86,114 @@ test('tables fit at the widths between the screenshots', async ({ page }) => {
   }
 });
 
+// With no boxes around things, the eye runs down their edges: a few pixels show.
+test('things on the task page line up', async ({ page }) => {
+  const middle = async (el: Locator) => {
+    const box = (await el.boundingBox())!;
+    return box.y + box.height / 2;
+  };
+  for (const [width, height] of [[390, 844], [1440, 900]] as const) {
+    await page.setViewportSize({ width, height });
+    await page.goto('/iframe.html?id=workspace-tasks--one-task&viewMode=story');
+    await settled(page);
+    const steps = page.getByRole('region', { name: 'Steps · 3 of 5 done' });
+    // The icon and the count are one line of words.
+    const title = steps.getByRole('heading');
+    expect.soft((await title.boundingBox())!.height, `the steps' title at ${width}`).toBeLessThan(30);
+    await expect(steps.getByRole('listitem')).toHaveCount(5);
+    for (const step of await steps.getByRole('listitem').all()) {
+      const [box, menu] = [await middle(step.getByRole('checkbox')), await middle(step.getByRole('button'))];
+      expect.soft(Math.abs(box - menu), `a step's box and its menu at ${width}`).toBeLessThanOrEqual(3);
+    }
+    if (width < 768) continue;
+    // The paragraph the quote is in: the quote itself is as wide as its words, and a space at the end of a line sticks out.
+    const said = (await page.getByRole('paragraph').filter({ hasText: 'The email is written and the list is checked.' }).boundingBox())!;
+    expect.soft((await title.boundingBox())!.x - (said.x + said.width), 'room between the columns').toBeGreaterThanOrEqual(32);
+    // The sidebar's own column: the person at the bottom starts where the icons above do.
+    const sidebar = page.getByRole('complementary', { name: 'Sidebar' });
+    const icon = (await sidebar.getByRole('button', { name: 'Skills' }).locator('svg').boundingBox())!;
+    const person = (await sidebar.getByRole('button', { name: /Sam Rivera/ }).locator('> *').first().boundingBox())!;
+    expect.soft(Math.abs(icon.x - person.x), 'the person and the icons above').toBeLessThanOrEqual(1);
+  }
+});
+
+// A row's second line and the message box's text are cut where their room ends, and a picture of that looks meant.
+test('a memory under a reply shows its whole second line', async ({ page }) => {
+  for (const id of ['workspace-under-a-reply--some-memories', 'workspace-under-a-reply--used-and-changed']) {
+    for (const width of [390, 768, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(`/iframe.html?id=${id}&viewMode=story`);
+      await settled(page);
+      const noted = page.getByRole('list', { name: 'Memories used' }).getByText(/^Noted by the agent · /);
+      const lines = await noted.evaluateAll((all) => all.map((line) => ({ words: line.textContent, cut: line.scrollWidth - line.clientWidth })));
+      expect.soft(lines.length, `${id} at ${width}`).toBeGreaterThan(0);
+      expect.soft(lines.filter((line) => line.cut > 0), `${id} at ${width}`).toEqual([]);
+    }
+  }
+});
+
+// The room a row's words keep is one number for the whole app (`row-words`, in @project-ax/ui). With a slightly larger one,
+// the routine that is off would drop its switch under its words, alone among the others.
+test('every routine on a phone keeps its switch beside its words', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/iframe.html?id=settings--routines&viewMode=story');
+  await settled(page);
+  const places: string[] = [];
+  for (const name of ['Monday plan', /^Read new customer reviews/, 'Overdue invoice check', 'Match a new payment']) {
+    const row = page.getByRole('listitem').filter({ hasText: name });
+    const words = (await row.getByText(name).first().boundingBox())!;
+    const toggle = (await row.getByRole('switch').boundingBox())!;
+    places.push(toggle.x >= words.x + words.width ? 'beside' : 'under');
+  }
+  expect(places).toEqual(['beside', 'beside', 'beside', 'beside']);
+});
+
+test("Today's message box on a phone has its text on a line of its own, and a chat's hasn't", async ({ page }) => {
+  // How far the text and Send start below the plus's end: under 0, they are beside it.
+  const under = async (id: string, width: number, name: string) => {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto(`/iframe.html?id=${id}&viewMode=story`);
+    await settled(page);
+    const box = page.getByRole('group', { name });
+    const plus = (await box.getByRole('button', { name: 'Add to your message' }).boundingBox())!;
+    const [text, send] = [(await box.getByRole('textbox').boundingBox())!, (await box.getByRole('button', { name: 'Send' }).boundingBox())!];
+    return { text: text.y - (plus.y + plus.height), send: send.y - (plus.y + plus.height) };
+  };
+  const today = await under('workspace-today--empty', 390, 'Message an agent');
+  expect.soft(today.text, 'the text on Today').toBeGreaterThanOrEqual(0);
+  expect.soft(today.send, 'Send on Today').toBeGreaterThanOrEqual(0);
+  // With only a plus before it, the text has room beside it, on the narrowest phone too.
+  const chat = await under('workspace-under-a-reply--finished', 320, 'Message Juniper');
+  expect.soft(chat.text, 'the text in a chat').toBeLessThan(0);
+  expect.soft(chat.send, 'Send in a chat').toBeLessThan(0);
+});
+
+// A screen that takes a list's place has its own way back, over its title.
+test("a way back's arrow starts where the title under it does", async ({ page }) => {
+  const screens = [
+    { id: 'agent-settings--connector-details', back: 'Connectors', title: 'Calendar' },
+    { id: 'agent-settings--add-connector', back: 'Connectors', title: 'Add a connector' },
+    { id: 'workspace-files--one-file', back: 'Back', title: 'email-draft.md' },
+  ];
+  for (const { id, back, title } of screens) {
+    for (const width of [390, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(`/iframe.html?id=${id}&viewMode=story`);
+      await settled(page);
+      // The settings menu beside the screen has a row of the same name, before it.
+      const button = page.getByRole('button', { name: back, exact: true }).last();
+      // An icon's box is wider than what is drawn in it.
+      const arrow = await button
+        .locator('svg')
+        .evaluate((svg) => Math.min(...[...svg.children].map((shape) => shape.getBoundingClientRect().left)));
+      const words = (await page.getByRole('heading', { name: title }).boundingBox())!;
+      expect.soft(Math.abs(arrow - words.x), `${id} at ${width}`).toBeLessThanOrEqual(4);
+      const above = (await button.boundingBox())!;
+      expect.soft(words.y - (above.y + above.height), `${id} at ${width}: the title under it`).toBeGreaterThanOrEqual(0);
+    }
+  }
+});
+
 // The screenshots show the whole page at once, so they can't show that something is under the message box.
 test('what has the keyboard on Today is in full view above the message box', async ({ page }) => {
   const id = 'workspace-skill-sharing--today-compare-again';
@@ -124,6 +213,11 @@ test('what has the keyboard on Today is in full view above the message box', asy
   }
 });
 
+// A passing message closes itself after TOAST_MS (`DEFAULT_DURATION_MS` in @project-ax/ui's Toast), and a slow machine takes
+// its picture after that. In these stories that one timeout never fires. Playwright's clock would stop every other timer too.
+const KEEPS_ITS_TOAST = ['workspace-skill-sharing--asked-for-it'];
+const TOAST_MS = 5000;
+
 for (const { id } of stories) {
   for (const { name, width, height, theme } of VIEWS) {
     test(`${id} (${name})`, async ({ page, baseURL }) => {
@@ -139,6 +233,14 @@ for (const { id } of stories) {
       });
 
       await page.setViewportSize({ width, height });
+      if (KEEPS_ITS_TOAST.includes(id)) {
+        await page.addInitScript((held) => {
+          const later = window.setTimeout.bind(window);
+          // 0 is no timer's number, so clearing it does nothing.
+          window.setTimeout = ((run: TimerHandler, ms?: number, ...args: unknown[]) =>
+            ms === held ? 0 : later(run, ms, ...args)) as typeof window.setTimeout;
+        }, TOAST_MS);
+      }
       await page.goto(`/iframe.html?id=${id}&globals=theme:${theme}&viewMode=story`);
       // Before the checks: axe can't judge contrast below the fold.
       await showWholePage(page, width, height);

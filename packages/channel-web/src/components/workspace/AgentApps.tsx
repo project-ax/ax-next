@@ -17,7 +17,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppWindow, Plus } from 'lucide-react';
 import type { AgentAppsRead, AppLink, LinkCodeResponse } from '@ax/apps-bridge-contract';
-import { AsyncState, Button as AxButton, Card, EmptyState, List, Notice, Section, Stack } from '@project-ax/ui';
+import { AsyncState, Button as AxButton, Card, EmptyState, List, Notice, Section } from '@project-ax/ui';
 import {
   agentAppsErrorCopy,
   agentAppsStale,
@@ -162,7 +162,7 @@ function AppsBody({
   }
 
   return (
-    <Stack gap="xl">
+    <>
       {notice !== null && <Notice tone="danger">{notice}</Notice>}
 
       <Section
@@ -251,6 +251,6 @@ function AppsBody({
         // Closed either way: a refusal's sentence shows on the page, not behind the dialog.
         onConfirm={(link) => run(link.appId, () => unlinkApp(agentId, link.appId))}
       />
-    </Stack>
+    </>
   );
 }

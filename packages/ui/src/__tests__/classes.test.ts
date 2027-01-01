@@ -31,7 +31,8 @@ describe('component classes are compiled into ui.css', () => {
       const text = readFileSync(file, 'utf8');
       const tokens = new Set<string>();
       for (const lit of text.match(/(['"`])(?:(?!\1).)*\1/g) ?? []) {
-        for (const m of lit.match(/\b(?:[a-z-]+:)*ax-[\w-]+/g) ?? []) tokens.add(m);
+        // A negative margin (`-ax-mx-md`) keeps its minus: ui.css has a rule of its own for it.
+        for (const m of lit.match(/(?<![\w-])(?:[a-z-]+:)*-?ax-[\w-]+/g) ?? []) tokens.add(m);
       }
       for (const cls of tokens) expect(css, cls).toMatch(selectorRe(cls));
     });

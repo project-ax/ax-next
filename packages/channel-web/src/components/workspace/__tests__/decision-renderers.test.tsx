@@ -709,7 +709,7 @@ describe('TASK-906 — both renderers show a proposed task as text', () => {
     }
   });
 
-  // The box shows up to fourteen lines and then scrolls, and on systems that hide
+  // The box shows up to sixteen lines and then scrolls, and on systems that hide
   // scrollbars nothing else says there is more. A field the box can't show
   // whole says so under it, in both renderers. Two signals, either enough: the
   // browser's own layout (the box's content taller than the box), and an
@@ -735,8 +735,8 @@ describe('TASK-906 — both renderers show a proposed task as text', () => {
     /** CJK ideographs, which take two columns each. Built from code points so the source holds none. */
     const ideographs = (n: number) => Array.from({ length: n }, (_, i) => String.fromCodePoint(0x4e00 + (i % 200))).join('');
 
-    it('pins the box: fourteen lines of 28 columns', () => {
-      expect([DECISION_TASK_VISIBLE_LINES, DECISION_TASK_LINE_COLUMNS]).toEqual([14, 28]);
+    it('pins the box: sixteen lines of 34 columns', () => {
+      expect([DECISION_TASK_VISIBLE_LINES, DECISION_TASK_LINE_COLUMNS]).toEqual([16, 34]);
     });
 
     it('counts its lines from the cap it borrows and the body line height, both read from the package', () => {
@@ -769,7 +769,7 @@ describe('TASK-906 — both renderers show a proposed task as text', () => {
       }
     });
 
-    it('counts wrapped lines: a line of 29 columns takes two', () => {
+    it('counts wrapped lines: a line of 35 columns takes two', () => {
       const wrapped = withFields(
         Array(Math.ceil((V + 1) / 2)).fill('y'.repeat(C + 1)).join('\n'),
         Array(Math.floor(V / 2)).fill('y'.repeat(C + 1)).join('\n'),
@@ -778,7 +778,7 @@ describe('TASK-906 — both renderers show a proposed task as text', () => {
     });
 
     it('counts a wide character as two columns: CJK fills the box at half the characters', () => {
-      // 197 ideographs are 394 columns, fifteen lines; 197 narrow characters are eight.
+      // 273 ideographs are 546 columns, seventeen lines; 273 narrow characters are nine.
       const cjk = withFields(ideographs((V * C) / 2 + 1), 'z'.repeat((V * C) / 2 + 1));
       for (const text of [queueText(cjk), cardText(cjk)]) expect(noteCount(text)).toBe(1);
       // The review's case: one line of 700 ideographs.

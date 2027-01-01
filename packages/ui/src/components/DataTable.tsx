@@ -43,7 +43,9 @@ export interface DataTableProps<R> {
 // absolutely positioned screen-reader-only caption and headers: without it they escape its clip and push the page wide.
 const ROOM = { narrow: 'ax-room-narrow', wide: 'ax-room-wide' };
 // Full width written out: a measured box takes no width from its content, so an aligned Stack would shrink it to nothing.
-const SCROLLER = 'ax-relative ax-w-full ax-min-w-none ax-max-w-full ax-overflow-x-auto';
+// It clips what sticks out, and the outer cells pad nothing, so it reaches 4px past the column and pads as much: the focus
+// ring of a button at the end of a row needs that.
+const SCROLLER = 'ax-relative ax-box-content -ax-mx-xs ax-w-full ax-min-w-none ax-max-w-full ax-overflow-x-auto ax-px-xs';
 const TABLE = 'stacked:ax-block ax-w-full ax-border-collapse ax-text-left ax-font-sans ax-text-body ax-text-fg';
 const CAPTION = 'stacked:ax-block ax-pb-sm ax-text-left ax-font-sans ax-text-body-strong ax-text-fg';
 const TEXT = 'ax-min-w-none ax-break-words';
@@ -51,14 +53,17 @@ const TEXT = 'ax-min-w-none ax-break-words';
 // there instead of widening the table. Other columns keep their words whole (a short date or ID is never split) and the
 // container scrolls sideways if they cannot fit.
 const GROW = 'tabular:ax-w-full ax-break-anywhere';
-const HEAD =
-  'ax-break-words ax-align-top ax-px-sm ax-py-sm ax-border-0 ax-border-b ax-border-solid ax-border-line-border ' +
-  'ax-text-meta ax-font-normal ax-text-fg-muted';
-// The row draws the divider while it is a block, the cells once they are cells.
-const ROW = 'stacked:ax-block stacked:ax-py-sm stacked:ax-border-0 stacked:ax-border-b ax-border-solid ax-border-line-border tabular:ax-border-0';
+const HEAD = 'ax-break-words ax-align-top ax-py-sm ax-text-meta ax-font-normal ax-text-fg-muted';
+// No lines: columns and rows are told apart by space, and stacked rows by 24px between them.
+const BODY = 'stacked:ax-flex stacked:ax-flex-col stacked:ax-gap-xl';
+const ROW = 'stacked:ax-block';
 const CELL =
-  'ax-break-words ax-align-top ax-px-sm ax-border-solid ax-border-line-border ' +
-  'stacked:ax-flex stacked:ax-items-baseline stacked:ax-gap-sm stacked:ax-py-xs stacked:ax-border-0 tabular:ax-py-sm tabular:ax-border-0 tabular:ax-border-b';
+  'ax-break-words ax-align-top ' +
+  'stacked:ax-flex stacked:ax-items-baseline stacked:ax-gap-sm stacked:ax-px-none stacked:ax-py-xs tabular:ax-py-sm';
+// 16px between columns, and none before the first or after the last: the table starts and ends where the heading above
+// does. A stacked row's lines pad no sides at all.
+const start = (i: number): string => (i === 0 ? 'tabular:ax-pl-none' : 'tabular:ax-pl-sm');
+const end = (i: number, count: number): string => (i === count - 1 ? 'tabular:ax-pr-none' : 'tabular:ax-pr-sm');
 
 const labelled = <R,>(c: DataTableColumn<R>, i: number): boolean => i > 0 && !c.hideHeader && !c.grow;
 
@@ -79,8 +84,8 @@ export function DataTable<R>({ caption, hideCaption, stack = 'narrow', columns, 
           </caption>
           <thead role="rowgroup" className="stacked:ax-sr-only">
             <tr role="row">
-              {columns.map((c) => (
-                <th key={c.key} role="columnheader" scope="col" className={`${HEAD} ${c.align === 'end' ? 'ax-text-right' : 'ax-text-left'}${c.grow ? ` ${GROW}` : ''}`}>
+              {columns.map((c, i) => (
+                <th key={c.key} role="columnheader" scope="col" className={cx(HEAD, start(i), end(i, columns.length), c.align === 'end' ? 'ax-text-right' : 'ax-text-left', c.grow && GROW)}>
                   {c.hideHeader ? (
                     <span className="ax-sr-only">
                       <bdi className={TEXT}>{c.header}</bdi>
@@ -92,7 +97,7 @@ export function DataTable<R>({ caption, hideCaption, stack = 'narrow', columns, 
               ))}
             </tr>
           </thead>
-          <tbody role="rowgroup" className="stacked:ax-block">
+          <tbody role="rowgroup" className={BODY}>
             {rows.map((row) => (
               <tr key={rowKey(row)} role="row" className={ROW}>
                 {columns.map((c, i) => (
@@ -102,6 +107,8 @@ export function DataTable<R>({ caption, hideCaption, stack = 'narrow', columns, 
                     data-label={labelled(c, i) ? c.header : undefined}
                     className={cx(
                       CELL,
+                      start(i),
+                      end(i, columns.length),
                       labelled(c, i) && 'ax-cell-label',
                       c.align === 'end' && 'tabular:ax-text-right',
                       c.grow ? GROW : !c.wrap && 'tabular:ax-whitespace-nowrap',

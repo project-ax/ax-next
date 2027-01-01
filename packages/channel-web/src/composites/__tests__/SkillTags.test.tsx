@@ -19,6 +19,15 @@ describe('SkillTags', () => {
     for (const title of TITLES) expect(remove(title)).toBeEnabled();
   });
 
+  // An outline means you can type there.
+  it('marks a tag with a fill, not an outline', () => {
+    render(<Tags />);
+    for (const tag of screen.getAllByRole('listitem')) {
+      expect(tag.className).toMatch(/(^| )ax-bg-muted/);
+      expect(tag.className).not.toMatch(/ax-(ring|border)/);
+    }
+  });
+
   it('keeps the keyboard among the tags for as long as there are any', () => {
     const onLastRemoved = vi.fn();
     render(<Tags onLastRemoved={onLastRemoved} />);

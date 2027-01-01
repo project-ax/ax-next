@@ -370,13 +370,16 @@ describe('UsageTab — who used what', () => {
     expect(within(rowOf('Casey Lee')).getByText('Paused')).toBeInTheDocument();
   });
 
-  it('weights the status tones: close to limit warns, at limit and paused are danger (rule 8)', async () => {
+  it('weights the status tones: close to limit warns, at limit is danger, paused is grey, OK has no badge (rule 8)', async () => {
     await renderLoaded();
     closeUsageDetails();
-    const fill = (who: string, label: string) => within(rowOf(who)).getByText(label).parentElement!;
-    expect(fill('Riley Park', 'Close to limit')).toHaveClass('ax-bg-status-warning-soft');
-    expect(fill('jo@example.co', 'At limit')).toHaveClass('ax-bg-status-danger-soft');
-    expect(fill('Casey Lee', 'Paused')).toHaveClass('ax-bg-status-danger-soft');
+    const badge = (who: string, label: string) => within(rowOf(who)).getByText(label).parentElement!;
+    expect(badge('Riley Park', 'Close to limit')).toHaveClass('ax-bg-status-warning-soft');
+    expect(badge('jo@example.co', 'At limit')).toHaveClass('ax-bg-status-danger-soft');
+    // Grey is the neutral tone, as on a paused task: no fill, and the mark stays.
+    expect(badge('Casey Lee', 'Paused').className).not.toMatch(/status-(danger|warning)/);
+    expect(badge('Casey Lee', 'Paused').querySelector('[data-tone]')).toHaveAttribute('data-tone', 'neutral');
+    expect(within(rowOf('Sam Chen')).queryByText('OK')).toBeNull();
   });
 
   it("shows why someone is paused, so the next admin doesn't have to ask", async () => {

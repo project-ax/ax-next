@@ -63,3 +63,24 @@ the `workPolicyNote()` and `communicationNote()` functions.
 implementations, and the hook and permission systems. Those are Rust, and the
 runner-side evaluation that led here is written up in
 `docs/plans/2026-08-18-provider-agnostic-runner-design.md`.
+
+---
+
+## Libre Franklin (OFL-1.1)
+
+**Upstream:** [`googlefonts/Libre-Franklin`](https://github.com/googlefonts/Libre-Franklin),
+taken from the npm package `@fontsource-variable/libre-franklin`, version 6.0.2.
+
+**License:** SIL Open Font License 1.1, `Copyright 2020 The Libre Franklin Project Authors`.
+The licence text is vendored at
+[`packages/channel-web/public/fonts/libre-franklin-LICENSE.txt`](packages/channel-web/public/fonts/libre-franklin-LICENSE.txt),
+and ships next to the fonts in the built app.
+
+**Where it lives here:** `packages/channel-web/public/fonts/libre-franklin-{latin,latin-ext,vietnamese,cyrillic}.woff2`
+(the app), and a copy of the Latin file in
+`packages/channel-web/src/components/workspace/visual/fonts/` (inlined into chat
+visuals).
+
+**What we took:** the four upright variable files above, plus the licence.
+
+**What we changed:** the file names only. The bytes are as downloaded.

@@ -41,12 +41,30 @@ describe('StatusBadge', () => {
     return f;
   };
 
-  it('tone classes follow the ladder: success fill === neutral fill, warning fill !== success fill', () => {
-    expect(badgeFill('success')).toBeTruthy();
-    expect(badgeFill('success')).toBe(badgeFill('neutral'));
-    expect(badgeFill('warning')).not.toBe(badgeFill('success'));
-    expect(badgeFill('danger')).not.toBe(badgeFill('warning'));
-    expect(badgeFill('info')).not.toBe(badgeFill('success'));
+  it('only warning and danger have a fill, each its own', () => {
+    for (const tone of ['neutral', 'info', 'success'] as const) expect(badgeFill(tone), tone).toBeUndefined();
+    expect(badgeFill('warning')).toBe('ax-bg-status-warning-soft');
+    expect(badgeFill('danger')).toBe('ax-bg-status-danger-soft');
+  });
+
+  it('a quiet badge is muted words', () => {
+    for (const tone of ['neutral', 'info', 'success'] as const) {
+      const { container, unmount } = render(<StatusBadge tone={tone}>x</StatusBadge>);
+      expect(container.firstElementChild!.className.split(' '), tone).toContain('ax-text-fg-muted');
+      unmount();
+    }
+  });
+
+  // With no fill to pad, its words line up with what is above and below. The room at the end is for what follows it.
+  it.each(['sm', 'md'] as const)('a quiet %s badge starts at its edge; one with a fill pads both sides', (size) => {
+    const sides = (tone: StatusTone) => {
+      const { container, unmount } = render(<StatusBadge tone={tone} size={size}>x</StatusBadge>);
+      const found = container.firstElementChild!.className.split(' ').filter((c) => /^ax-p[xselr]-/.test(c));
+      unmount();
+      return found;
+    };
+    for (const tone of ['neutral', 'info', 'success'] as const) expect(sides(tone), tone).toEqual(['ax-pe-xs']);
+    for (const tone of ['warning', 'danger'] as const) expect(sides(tone), tone).toEqual([size === 'sm' ? 'ax-px-sm' : 'ax-px-md']);
   });
 
   it('dot renders a StatusMark of the same tone, and none by default', () => {

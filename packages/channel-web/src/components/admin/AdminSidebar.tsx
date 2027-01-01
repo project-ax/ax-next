@@ -1,7 +1,6 @@
 // packages/channel-web/src/components/admin/AdminSidebar.tsx
-import { ArrowLeft } from 'lucide-react';
 import { useState } from 'react';
-import { Button, NavItem, NavSection, Sidebar } from '@project-ax/ui';
+import { NavItem, NavSection, Sidebar } from '@project-ax/ui';
 
 export type AdminTabId =
   // User tabs (every user) — the agent-centric Settings surface: Sites ·
@@ -103,10 +102,7 @@ export function AdminSidebar({ activeTab, isAdmin, onTabChange, onBack, backLabe
     setExpanded(adminActive);
   }
   return (
-    <Sidebar
-      label="Settings"
-      header={<Button intent="quiet" icon={ArrowLeft} aria-label={`Back to ${backLabel}`} onClick={onBack}>{backLabel}</Button>}
-    >
+    <Sidebar label="Settings" back={{ label: backLabel, onBack }}>
       <NavSection label="Settings">
         <NavItems items={USER_NAV} activeTab={activeTab} onTabChange={onTabChange} />
       </NavSection>

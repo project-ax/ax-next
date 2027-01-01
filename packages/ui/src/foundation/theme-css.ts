@@ -1,6 +1,6 @@
 import {
-  accent, action, bg, breakpoint, brand, ease, elevation, fieldTextTouch, font, fg, line, motion, radius, space, status, text,
-  width,
+  accent, action, bg, breakpoint, brand, ease, elevation, fieldTextTouch, fill, font, fg, line, motion, radius, scrim, space, status,
+  text, textPhone, width,
 } from './tokens.js';
 
 type Theme = 'light' | 'dark';
@@ -8,7 +8,7 @@ type Theme = 'light' | 'dark';
 /**
  * One `--ax-*` custom property theme.css declares: where it comes from in tokens.ts (`group` is the export, `key` the
  * name a prop takes, `part` which of a token's several values), its name without `--ax-`, and its value (per theme
- * for a colour or an elevation). The skill's tokens.md reads these, so its CSS names are the ones written here.
+ * for a colour, a fill opacity or an elevation). The skill's tokens.md reads these, so its CSS names are the ones written here.
  */
 export interface ThemeVariable {
   group: string;
@@ -38,11 +38,13 @@ function colors(t: Theme): Entry[] {
   for (const [k, v] of Object.entries(action[t])) out.push(entry('action', k, k === 'base' ? 'action' : `action-${k}`, v));
   for (const [k, v] of Object.entries(line[t])) out.push(entry('line', k, `line-${k}`, v));
   out.push(entry('brand', 'base', 'brand', brand[t].base));
+  out.push(entry('scrim', 'base', 'scrim', scrim[t].base));
   for (const [tone, themes] of Object.entries(status)) {
     for (const [k, v] of Object.entries(themes[t])) {
       out.push(entry('status', tone, k === 'base' ? `status-${tone}` : `status-${tone}-${k}`, v, k));
     }
   }
+  for (const [k, v] of Object.entries(fill[t])) out.push(entry('fill', k, k === 'base' ? 'fill' : `fill-${k}`, v));
   for (const [k, v] of Object.entries(elevation[t])) out.push(entry('elevation', k, `elevation-${k}`, v));
   return out;
 }
@@ -83,6 +85,11 @@ function decls(entries: readonly (readonly [string, string])[], indent: string):
 const pairs = (entries: Entry[]): [string, string][] => entries.map((e) => [e.name, e.value]);
 
 export function renderThemeCss(): string {
+  const phone: [string, string][] = Object.entries(textPhone).flatMap(([role, r]) => [
+    [`text-${role}-size`, r.size],
+    [`text-${role}-line`, r.line],
+  ]);
+
   // Every timed motion token drops to 0ms for people who ask for less motion.
   const reducedMotion: [string, string][] = Object.entries(motion)
     .filter(([, v]) => v !== '0ms')
@@ -112,6 +119,13 @@ export function renderThemeCss(): string {
     `@media (min-width: ${breakpoint.md}) {`,
     '  :root {',
     decls([['text-body-touch-size', 'var(--ax-text-body-size)']], '    '),
+    '  }',
+    '}',
+    '',
+    // Below md, the type a phone reads a size up.
+    `@media (max-width: ${parseFloat(breakpoint.md) - 0.02}px) {`,
+    '  :root {',
+    decls(phone, '    '),
     '  }',
     '}',
     '',

@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { PageFrame } from '../internal/page.js';
-import type { PageBack, PageHeaderProps } from '../internal/PageHeader.js';
+import type { PageBack } from '../internal/BackLink.js';
+import type { PageHeaderProps } from '../internal/PageHeader.js';
 
 export interface DetailPageProps extends Omit<PageHeaderProps, 'back'> {
   /** Where this thing lives: a detail page is always reached from somewhere, so back is required. */

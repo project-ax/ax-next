@@ -19,7 +19,7 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import { UserPlus, X } from 'lucide-react';
-import { Button, IconButton, Inline, List, ListRow, Notice, Stack, StatusBadge, Text } from '@project-ax/ui';
+import { Button, IconButton, Inline, List, ListRow, Notice, Section, StatusBadge, Text } from '@project-ax/ui';
 import type { SharingView } from '@ax/agents';
 import { OWNERS_MAX } from '@/lib/agent-sharing';
 import { setOwners, sharingErrorMessage } from '@/lib/agent-sharing-api';
@@ -68,8 +68,7 @@ export function AgentOwners({ agentId, agentName, owners, onSaved }: AgentOwners
   };
 
   return (
-    <Stack gap="sm">
-      <Text role="body-strong">{SHARING_COPY.owners.heading}</Text>
+    <Section title={SHARING_COPY.owners.heading}>
       <List label={SHARING_COPY.owners.heading}>
         {owners.map((o) => {
           const name = personLabel(o.displayName);
@@ -133,6 +132,6 @@ export function AgentOwners({ agentId, agentName, owners, onSaved }: AgentOwners
         onSaved={onSaved}
         onClose={() => setAdding(false)}
       />
-    </Stack>
+    </Section>
   );
 }

@@ -86,6 +86,18 @@ describe('Timeline', () => {
     expect(onNavigate).toHaveBeenCalledTimes(1);
   });
 
+  it('the link is highlighted as an icon button is', () => {
+    render(
+      <Timeline label="Updates">
+        <TimelineEntry mark={<StatusMark tone="success" />} time={FIVE_MIN} now={NOW} action={{ label: 'See it', href: '/x' }}>
+          Done
+        </TimelineEntry>
+      </Timeline>,
+    );
+    const link = classes(screen.getByRole('link', { name: 'See it' }));
+    expect(link).toEqual(expect.arrayContaining(['ax-text-fg-muted', 'hover:ax-bg-fill', 'hover:ax-text-fg']));
+  });
+
   it('focusing the link shows its label in a tooltip (not just on mouse hover)', async () => {
     render(
       <Timeline label="Updates">

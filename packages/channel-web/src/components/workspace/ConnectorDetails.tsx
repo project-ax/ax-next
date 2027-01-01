@@ -27,7 +27,7 @@
  * fenced); the rail is too narrow to set it apart as "their words".
  */
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ChevronLeft, KeyRound, LogIn, Trash2 } from 'lucide-react';
+import { KeyRound, LogIn, Trash2 } from 'lucide-react';
 import {
   AsyncState,
   Button,
@@ -185,61 +185,54 @@ export function ConnectorDetails({
     onHealthStale?.();
   }, [data, row.health, onHealthStale]);
   return (
-    <Stack gap="sm">
-      <Inline>
-        <Button intent="quiet" size="sm" icon={ChevronLeft} onClick={onBack}>
-          Connectors
-        </Button>
-      </Inline>
-      <Section title={row.name} action={menu} titleRef={detailsTitle}>
-        {row.health === 'needs-sign-in' ? (
-          <SetupLine setup={row.setup} onSetUp={onSetUp} />
-        ) : (
+    <Section title={row.name} back={{ label: 'Connectors', onBack }} action={menu} titleRef={detailsTitle}>
+      {row.health === 'needs-sign-in' ? (
+        <SetupLine setup={row.setup} onSetUp={onSetUp} />
+      ) : (
+        <Stack gap="xs">
+          <ConnectionLine data={data} health={row.health} />
+          <SignedInLine signedIn={row.signedIn} />
+        </Stack>
+      )}
+      {unsupported && <ConnectorsUnsupported name={agentName} />}
+      <ToolPermissions agentName={agentName} row={row} state={state} />
+      {(grants.length > 0 || grantsFailed) && (
+        <Section title="Access you approved" titleRef={grantsTitle}>
           <Stack gap="xs">
-            <ConnectionLine data={data} health={row.health} />
-            <SignedInLine signedIn={row.signedIn} />
+            {grantsFailed && (
+              <AsyncState
+                status="error"
+                skeleton="lines"
+                loadingLabel="Reading the access you approved…"
+                error={{
+                  message: readFailureCopy('failed', `the access you approved for ${row.name}`),
+                  ...(onRetryGrants !== undefined ? { onRetry: onRetryGrants } : {}),
+                }}
+              />
+            )}
+            {grants.map((g, i) => (
+              <GrantLine
+                key={`${g.source}#${String(i)}`}
+                row={g}
+                busy={revoking.has(g.source)}
+                onRevoke={onRevoke}
+                landOn={grantLanding}
+              />
+            ))}
           </Stack>
-        )}
-        {unsupported && <ConnectorsUnsupported name={agentName} />}
-        <ToolPermissions agentName={agentName} row={row} state={state} />
-        {(grants.length > 0 || grantsFailed) && (
-          <Section title="Access you approved" titleRef={grantsTitle}>
-            <Stack gap="xs">
-              {grantsFailed && (
-                <AsyncState
-                  status="error"
-                  skeleton="lines"
-                  loadingLabel="Reading the access you approved…"
-                  error={{
-                    message: readFailureCopy('failed', `the access you approved for ${row.name}`),
-                    ...(onRetryGrants !== undefined ? { onRetry: onRetryGrants } : {}),
-                  }}
-                />
-              )}
-              {grants.map((g, i) => (
-                <GrantLine
-                  key={`${g.source}#${String(i)}`}
-                  row={g}
-                  busy={revoking.has(g.source)}
-                  onRevoke={onRevoke}
-                  landOn={grantLanding}
-                />
-              ))}
-            </Stack>
-          </Section>
-        )}
-        {row.removable && (
-          <>
-            <Divider />
-            <Inline justify="end">
-              <Button intent="quiet" size="sm" icon={Trash2} tone="danger" onClick={onRemove} disabled={busy}>
-                Remove
-              </Button>
-            </Inline>
-          </>
-        )}
-      </Section>
-    </Stack>
+        </Section>
+      )}
+      {row.removable && (
+        <>
+          <Divider />
+          <Inline justify="end">
+            <Button intent="quiet" size="sm" icon={Trash2} tone="danger" onClick={onRemove} disabled={busy}>
+              Remove
+            </Button>
+          </Inline>
+        </>
+      )}
+    </Section>
   );
 }
 

@@ -1,9 +1,8 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
-import { ArrowLeft, Bot, CalendarCheck, EllipsisVertical, FileText, ListTodo, MessageSquarePlus, Plug, Search, Share2 } from 'lucide-react';
+import { Bot, CalendarCheck, EllipsisVertical, FileText, ListTodo, MessageSquarePlus, Plug, Search, Share2 } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { Grid } from '../layout/Grid.js';
 import { AppShell } from './AppShell.js';
-import { Button } from './Button.js';
 import { Card } from './Card.js';
 import { IconButton } from './IconButton.js';
 import { NavItem, NavSection } from './Nav.js';
@@ -72,14 +71,7 @@ function SettingsDemo({ initiallyOpen }: { initiallyOpen: boolean }) {
   return (
     <Frame
       sidebar={
-        <Sidebar
-          label="Settings"
-          header={
-            <Button intent="quiet" icon={ArrowLeft} aria-label="Back to workspace">
-              Workspace
-            </Button>
-          }
-        >
+        <Sidebar label="Settings" back={{ label: 'Workspace', onBack: () => {} }}>
           <NavSection label="Your settings" hideLabel>
             {['Skills', 'Sites', 'Agents'].map(item)}
           </NavSection>

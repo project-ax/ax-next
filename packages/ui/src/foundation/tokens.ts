@@ -1,100 +1,123 @@
-// Design tokens: the single source for @project-ax/ui. Starting values are channel-web's index.css.
+// Design tokens: the single source for @project-ax/ui.
 // Colors are bare HSL triplets (no `hsl()`), so Tailwind opacity modifiers keep working.
 
+// `canvas` is the rail, lists and side panels. `hover` and `selected` are a row under the pointer and the row you're on.
 export const bg = {
   light: {
-    canvas: '216.00 17.24% 94.31%',
-    surface: '220.00 42.86% 98.63%',
-    'surface-raised': '0.00 0.00% 100.00%',
-    overlay: '0.00 0.00% 100.00%',
-    muted: '216.00 17.24% 94.31%',
+    canvas: '150 16% 97.6%',
+    surface: '0 0% 100%',
+    'surface-raised': '0 0% 100%',
+    overlay: '0 0% 100%',
+    muted: '155 16% 96.5%',
+    hover: '155 14% 94.5%',
+    selected: '155 18% 91.5%',
   },
   dark: {
-    canvas: '230.00 15.00% 7.84%',
-    surface: '226.67 15.25% 11.57%',
-    'surface-raised': '226.15 14.94% 17.06%',
-    overlay: '226.15 14.94% 17.06%',
-    muted: '226.15 14.94% 17.06%',
+    canvas: '165 14% 6.3%',
+    surface: '165 12% 8%',
+    'surface-raised': '165 12% 8%',
+    overlay: '160 9% 16%',
+    muted: '160 10% 11.5%',
+    hover: '160 9% 12%',
+    selected: '160 12% 15.5%',
   },
 } as const;
 
 export const fg = {
   light: {
-    default: '201.82 8.27% 26.08%',
-    muted: '201.18 8% 41%',
-    subtle: '217.89 7.69% 51.57%',
-    inverse: '0.00 0.00% 100.00%',
-    link: '242.71 63.03% 58.63%',
+    default: '165 22% 10%',
+    muted: '165 7% 38%',
+    subtle: '165 6% 50%',
+    inverse: '0 0% 100%',
+    link: '164 62% 23%',
   },
   dark: {
-    default: '220.00 13.04% 90.98%',
-    muted: '219.00 11.90% 67.06%',
-    subtle: '221.74 10.31% 56.27%',
-    inverse: '200.00 11.54% 10.20%',
-    link: '245.33 100.00% 82.35%',
+    default: '150 10% 90%',
+    muted: '155 6% 62%',
+    subtle: '155 5% 50%',
+    inverse: '165 40% 8%',
+    link: '158 46% 70%',
   },
 } as const;
 
 export const accent = {
   light: {
-    base: '242.71 63.03% 58.63%',
-    soft: '243.75 100.00% 96.86%',
-    hover: '243.26 53.09% 52.35%',
-    fg: '0.00 0.00% 100.00%',
+    base: '164 62% 23%',
+    soft: '155 18% 91.5%',
+    fg: '0 0% 100%',
   },
   dark: {
-    base: '245.33 100.00% 82.35%',
-    soft: '246.92 25.49% 20.00%',
-    hover: '245.54 100.00% 87.25%',
-    fg: '200.00 11.54% 10.20%',
+    base: '158 46% 70%',
+    soft: '160 12% 15.5%',
+    fg: '165 40% 8%',
   },
 } as const;
 
 export const action = {
-  light: { base: '200.00 11.54% 10.20%', hover: '204.00 9.43% 20.78%' },
-  dark: { base: '228.00 17.24% 94.31%', hover: '0.00 0.00% 100.00%' },
+  light: { base: '164 62% 21%', hover: '164 66% 16%' },
+  dark: { base: '158 42% 68%', hover: '158 48% 76%' },
 } as const;
 
+// `input` outlines a text field, so it reaches 3:1; `message` is the message box's fainter outline. `overlay` is a line
+// inside a menu, whose dark background is as light as `border`.
 export const line = {
   light: {
-    border: '220.00 18.37% 90.39%',
-    soft: '222.86 18.92% 92.75%',
-    input: '245.14 100.00% 93.14%',
-    ring: '242.71 63.03% 58.63%',
+    border: '160 10% 90%',
+    soft: '160 10% 93%',
+    input: '160 8% 54%',
+    message: '160 8% 78%',
+    overlay: '160 10% 90%',
+    ring: '164 55% 34%',
   },
   dark: {
-    border: '225.00 13.11% 23.92%',
-    soft: '227.14 13.73% 20.00%',
-    input: '250.00 18.99% 30.98%',
-    ring: '245.33 100.00% 82.35%',
+    border: '160 8% 17%',
+    soft: '160 8% 14%',
+    input: '160 8% 44%',
+    message: '160 7% 29%',
+    overlay: '160 8% 23%',
+    ring: '158 45% 58%',
   },
 } as const;
 
+// The product's name beside its logo: the normal text colour, so it goes with a logo of any colour.
 export const brand = {
-  light: { base: '244.09 57.14% 30.20%' },
-  dark: { base: '248.11 100.00% 92.75%' },
+  light: { base: '165 22% 10%' },
+  dark: { base: '150 10% 90%' },
+} as const;
+
+// How strongly the text colour is laid over what's behind a filled button (the `fill` background), at rest and under the
+// pointer. An opacity, not a colour, so one button works on any background.
+export const fill = {
+  light: { base: '0.06', hover: '0.11' },
+  dark: { base: '0.09', hover: '0.15' },
+} as const;
+
+// What the page behind a dialog, a drawer or a sheet is darkened with. The opacity is part of the value: there is one use.
+export const scrim = {
+  light: { base: '165 22% 10% / 0.32' },
+  dark: { base: '165 30% 3% / 0.6' },
+} as const;
+
+const neutralTone = {
+  light: { base: fg.light.muted, soft: bg.light.muted, fg: fg.light.inverse },
+  dark: { base: fg.dark.muted, soft: bg.dark.muted, fg: fg.dark.inverse },
 } as const;
 
 export const status = {
-  neutral: {
-    light: { base: fg.light.muted, soft: bg.light.muted, fg: fg.light.inverse },
-    dark: { base: fg.dark.muted, soft: bg.dark.muted, fg: fg.dark.inverse },
-  },
-  info: {
-    light: { base: accent.light.base, soft: accent.light.soft, fg: accent.light.fg },
-    dark: { base: accent.dark.base, soft: accent.dark.soft, fg: accent.dark.fg },
-  },
+  neutral: neutralTone,
+  // Info has no colour of its own.
+  info: neutralTone,
   success: {
     light: { base: '152 55% 28%', soft: '152 45% 94%', fg: '0 0% 100%' },
-    dark: { base: '152 50% 62%', soft: '152 35% 16%', fg: '223 45% 12%' },
+    dark: { base: '152 50% 62%', soft: '152 35% 16%', fg: '165 40% 8%' },
   },
   warning: {
-    light: { base: '15 85% 36%', soft: '15 100% 94%', fg: '0 0% 100%' },
-    dark: { base: '15 100% 70%', soft: '15 50% 18%', fg: '223 45% 12%' },
+    light: { base: '36 95% 27%', soft: '43 95% 87%', fg: '0 0% 100%' },
+    dark: { base: '42 90% 62%', soft: '40 55% 15%', fg: '165 40% 8%' },
   },
   danger: {
-    light: { base: '0 60% 49%', soft: '0 60% 96%', hover: '0 60% 45%', fg: '0 0% 100%' },
-    dark: { base: '4 86% 66%', soft: '4 60% 16%', hover: '4 86% 68%', fg: '223 45% 12%' },
+    light: { base: '354 70% 43%', soft: '354 80% 96%', hover: '354 72% 37%', fg: '0 0% 100%' },
+    dark: { base: '354 88% 74%', soft: '354 42% 18%', hover: '354 90% 80%', fg: '165 40% 8%' },
   },
 } as const;
 
@@ -110,22 +133,21 @@ export const space = {
 
 export const radius = {
   none: '0',
-  sm: '7px',
-  md: '9px',
-  lg: '16px',
+  sm: '4px',
+  md: '6px',
+  lg: '10px',
   full: '9999px',
 } as const;
 
+// Only menus and dialogs have a shadow (`overlay`).
 export const elevation = {
   light: {
     flat: 'none',
-    raised: '0 7px 18px hsl(222 18% 72% / 0.08)',
-    overlay: '0 12px 40px -8px hsl(220 18% 40% / 0.18), 0 2px 6px hsl(220 18% 40% / 0.04)',
+    overlay: '0 4px 20px hsl(165 22% 6% / 0.18)',
   },
   dark: {
     flat: 'none',
-    raised: '0 7px 18px hsl(0 0% 0% / 0.22)',
-    overlay: '0 12px 40px -8px hsl(0 0% 0% / 0.5), 0 2px 6px hsl(0 0% 0% / 0.22)',
+    overlay: '0 4px 20px hsl(0 0% 0% / 0.5)',
   },
 } as const;
 
@@ -147,27 +169,37 @@ export const width = {
 // Where layouts change: compact below md. The preset's screens are these.
 export const breakpoint = { md: '768px', lg: '1024px' } as const;
 
-// A text field's text below md (Composer's textarea): iOS Safari zooms the page into a focused field whose text is
+// The text of anything you type or pick in, below md: iOS Safari zooms the page into a focused field whose text is
 // under 16px, and the app keeps maximum-scale off so people can still zoom. From md it is the body size. theme.css
 // sets --ax-text-body-touch-size to this, then to the body size inside an md media query.
 export const fieldTextTouch = '16px';
 
 export const font = {
-  sans: '"Inter", ui-sans-serif, system-ui, -apple-system, sans-serif',
+  sans: '"Libre Franklin", ui-sans-serif, system-ui, -apple-system, sans-serif',
   mono: '"IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace',
 } as const;
 
 export const text = {
-  display: { size: '30px', line: '41px', weight: 600, font: 'sans' },
-  title: { size: '22px', line: '28px', weight: 600, font: 'sans' },
-  heading: { size: '17px', line: '24px', weight: 600, font: 'sans' },
-  subheading: { size: '14px', line: '20px', weight: 500, font: 'sans' },
-  body: { size: '15px', line: '22px', weight: 400, font: 'sans' },
-  'body-strong': { size: '15px', line: '22px', weight: 500, font: 'sans' },
-  meta: { size: '13px', line: '18px', weight: 400, font: 'sans' },
+  display: { size: '24px', line: '32px', weight: 650, font: 'sans' },
+  title: { size: '18px', line: '24px', weight: 650, font: 'sans' },
+  heading: { size: '15px', line: '20px', weight: 600, font: 'sans' },
+  subheading: { size: '13px', line: '18px', weight: 500, font: 'sans' },
+  body: { size: '13px', line: '20px', weight: 400, font: 'sans' },
+  'body-strong': { size: '13px', line: '20px', weight: 500, font: 'sans' },
+  meta: { size: '12px', line: '18px', weight: 400, font: 'sans' },
   caption: { size: '12px', line: '16px', weight: 400, font: 'sans' },
-  code: { size: '13px', line: '20px', weight: 400, font: 'mono' },
-} as const satisfies Record<string, { size: string; line: string; weight: 400 | 500 | 600; font: 'sans' | 'mono' }>;
+  code: { size: '12px', line: '18px', weight: 400, font: 'mono' },
+} as const satisfies Record<string, { size: string; line: string; weight: 400 | 500 | 600 | 650; font: 'sans' | 'mono' }>;
+
+// Below md (a phone) these roles are a size up, to read at arm's length. The others stay as they are.
+export const textPhone: Partial<Record<keyof typeof text, { size: string; line: string }>> = {
+  heading: { size: '16px', line: '22px' },
+  subheading: { size: '14px', line: '20px' },
+  body: { size: '14px', line: '20px' },
+  'body-strong': { size: '14px', line: '20px' },
+  meta: { size: '13px', line: '18px' },
+  code: { size: '13px', line: '20px' },
+};
 
 export type BgToken = keyof typeof bg.light;
 export type FgToken = keyof typeof fg.light;

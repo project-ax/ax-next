@@ -21,7 +21,88 @@ function holder(container: HTMLElement, text: string): HTMLElement {
 // instant sits mid-day UTC so the date is the same in every zone.
 const AT = '2025-10-23T19:13:00.000Z';
 
+// With no picture and no box, left and right are all there is to see. A screen reader gets words instead.
+describe('who is speaking', () => {
+  it('says who is speaking, for someone who cannot see left from right', () => {
+    render(
+      <>
+        <Message from="person" text="Any news?" />
+        <Message from="agent" author="Fern">
+          Two things.
+        </Message>
+      </>,
+    );
+    const you = screen.getByText('You said:');
+    // Heard, not seen, and not taken along when someone copies a stretch of chat.
+    expect(classes(you)).toEqual(['ax-sr-only', 'ax-select-none']);
+    const fern = screen.getByText('Fern');
+    // A name someone wrote, inside a sentence: isolated, and a text node.
+    expect(fern.tagName).toBe('BDI');
+    const said = fern.closest('.ax-sr-only');
+    expect(said?.textContent).toBe('Fern said:');
+    // Said before what they said.
+    expect(you.compareDocumentPosition(screen.getByText('Any news?')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(said!.compareDocumentPosition(screen.getByText('Two things.')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("puts no words in the agent's mouth: with no author, nobody is said to be speaking", () => {
+    const { container } = render(
+      <Message from="agent" author={null} time="2026-09-20T16:12:00.000Z">
+        Thinking…
+      </Message>,
+    );
+    expect(container.querySelector('.ax-sr-only')).toBeNull();
+    expect(container.textContent).not.toContain('said');
+    // The rest of the turn is drawn as ever.
+    expect(container.querySelector('time')).not.toBeNull();
+  });
+
+  it('says it before the files too, and never for a turn with nothing in it', () => {
+    const { rerender } = render(<Message from="person" text="" attachments={<span data-testid="chip">notes.txt</span>} />);
+    const you = screen.getByText('You said:');
+    expect(you.compareDocumentPosition(screen.getByTestId('chip')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    rerender(<Message from="person" text="" />);
+    expect(screen.queryByText('You said:')).toBeNull();
+  });
+
+  // Hidden words are positioned. Without a positioned turn around them they'd hang off a box outside the thread's
+  // scroller, which would then not clip them, and a long chat would make the page itself scroll.
+  it('keeps the hidden words inside their turn', () => {
+    const { container } = render(
+      <>
+        <Message from="person" text="Any news?" />
+        <Message from="agent" author="Fern">
+          Two things.
+        </Message>
+      </>,
+    );
+    for (const turn of container.children) expect(classes(turn)).toContain('ax-relative');
+  });
+
+  it('a hostile agent name stays text', () => {
+    const name = '<img src=x onerror=alert(1)>';
+    const { container } = render(
+      <Message from="agent" author={name}>
+        Hi
+      </Message>,
+    );
+    expect(container.querySelector('img')).toBeNull();
+    expect(screen.getByText(name).tagName).toBe('BDI');
+  });
+});
+
 describe('Message from a person', () => {
+  it('draws the words in a soft bubble: see-through grey, round corners, at most 80% wide, at the end', () => {
+    const { container } = render(<Message from="person" text="Any news?" />);
+    const bubble = holder(container, 'Any news?');
+    // `fill` is laid over what's behind it, so the bubble still shows while the turn is highlighted. Words on it take the
+    // default colour: muted ones would be too faint there.
+    expect(classes(bubble)).toEqual(expect.arrayContaining(['ax-bg-fill', 'ax-rounded-lg', 'ax-max-w-bubble', 'ax-text-fg']));
+    expect(classes(bubble).filter((c) => c.startsWith('ax-bg-'))).toEqual(['ax-bg-fill']);
+    expect(classes(bubble)).not.toContain('ax-text-fg-muted');
+    expect(classes(bubble.parentElement)).toContain('ax-items-end');
+  });
+
   it('renders person text as a text node, never markup', () => {
     const text = '**b** <img src=x> [link](javascript:alert(1)) <script>alert(1)</script>';
     const { container } = render(<Message from="person" text={text} />);
@@ -68,7 +149,7 @@ describe('Message from a person', () => {
     // The attachment-only turn keeps its file and draws no empty box under it.
     expect(screen.getByTestId('chip')).toBeTruthy();
     expect(container.querySelector('[dir="auto"]')).toBeNull();
-    expect(container.querySelector('.ax-bg-accent-soft')).toBeNull();
+    expect(container.querySelector('.ax-bg-fill')).toBeNull();
   });
 
   it('puts the attachments above the words, under the same width cap, aligned to the end', () => {
@@ -95,7 +176,8 @@ describe('Message from a person', () => {
     for (const attachments of [undefined, null, false, []] as const) {
       const { container, unmount } = render(<Message from="person" text="hi" attachments={attachments} />);
       const column = holder(container, 'hi').parentElement!;
-      expect(column.children, String(attachments)).toHaveLength(1);
+      // Who is speaking, then the words.
+      expect(Array.from(column.children, (c) => c.textContent), String(attachments)).toEqual(['You said:', 'hi']);
       unmount();
     }
   });
@@ -109,9 +191,10 @@ describe('Message from a person', () => {
       const { container, unmount } = render(<Message from="person" text="hi" attachments={attachments} />);
       const column = holder(container, 'hi').parentElement!;
       // The strip is there (empty), above the words: the caller flattens before passing, or accepts the box.
-      expect(column.children, name).toHaveLength(2);
-      expect(classes(column.firstElementChild)).toContain('ax-max-w-bubble');
-      expect(column.firstElementChild?.childNodes, name).toHaveLength(0);
+      expect(column.children, name).toHaveLength(3);
+      const strip = column.children[1];
+      expect(classes(strip)).toContain('ax-max-w-bubble');
+      expect(strip?.childNodes, name).toHaveLength(0);
       unmount();
     }
   });
@@ -121,7 +204,7 @@ describe('Message from a person', () => {
     // Nothing at all inside: no strip, no bubble. The column itself stays (it is the turn's box in the thread).
     expect(container.children).toHaveLength(1);
     expect(container.firstElementChild?.outerHTML).toBe(
-      '<div class="ax-flex ax-flex-col ax-items-end ax-gap-xs"></div>',
+      '<div class="ax-relative ax-flex ax-flex-col ax-items-end ax-gap-xs"></div>',
     );
   });
 
@@ -133,26 +216,32 @@ describe('Message from a person', () => {
 });
 
 describe('Message from the agent', () => {
-  it('draws the author’s avatar, decoratively, then the body holding the children', () => {
+  it('draws no picture, no initials and no name: the content starts at the left edge', () => {
     const { container } = render(
       <Message from="agent" author="Quill" time={AT}>
         <p data-testid="reply">Done.</p>
         <p data-testid="more">Anything else?</p>
       </Message>,
     );
-    const avatar = container.querySelector('[aria-hidden="true"]');
-    expect(avatar?.textContent).toBe('Q');
+    expect(container.querySelector('[aria-hidden="true"]')).toBeNull();
+    // The name is there to hear, not to see.
+    expect(screen.getByText('Quill').closest('.ax-sr-only')).not.toBeNull();
     const reply = screen.getByTestId('reply');
     const body = reply.parentElement!;
     expect(screen.getByTestId('more').parentElement).toBe(body);
     // The body can shrink, so wide content (a table, a code block) scrolls inside it instead of widening the row.
     expect(classes(body)).toEqual(expect.arrayContaining(['ax-min-w-none', 'ax-flex', 'ax-flex-col', 'ax-gap-md']));
-    expect(avatar!.compareDocumentPosition(reply) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // Nothing beside the content: the turn is one column, and nothing in it is pushed in from the start.
+    const turn = container.firstElementChild!;
+    expect(classes(turn)).toEqual(expect.arrayContaining(['ax-flex', 'ax-flex-col']));
+    for (let el: Element | null = body; el !== null && el !== container; el = el.parentElement) {
+      expect(classes(el).filter((c) => /(^|:)-?ax-(p|px|ps|pl|m|mx|ms|ml)-/.test(c)), el.outerHTML.slice(0, 80)).toEqual([]);
+    }
   });
 
   // For a caller that has to know whether focus is inside the turn: an approval in the thread hands focus back as it
   // goes.
-  it('ref reaches the turn root, which holds the avatar and the content', () => {
+  it('ref reaches the turn root, which holds the content and the clock', () => {
     const ref = createRef<HTMLDivElement>();
     const { container } = render(
       <Message from="agent" author="Quill" time={AT} ref={ref}>
@@ -161,7 +250,6 @@ describe('Message from the agent', () => {
     );
     expect(ref.current).toBe(container.firstElementChild);
     expect(ref.current!.contains(screen.getByTestId('reply'))).toBe(true);
-    expect(ref.current!.contains(container.querySelector('[aria-hidden="true"]'))).toBe(true);
     expect(ref.current!.contains(container.querySelector('time'))).toBe(true);
     // A handle, not a stop or a landmark: the root gains no tabindex, role or name.
     for (const attr of ['tabindex', 'role', 'aria-label']) expect(ref.current!.hasAttribute(attr), attr).toBe(false);

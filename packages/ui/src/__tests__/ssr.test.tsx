@@ -412,12 +412,12 @@ describe('SSR', () => {
     }
   });
 
-  it('Composer renders no inline style: default, spacious, busy, Stop, stopping, a reason, with an error', () => {
+  it('Composer renders no inline style: default, with attach and tools, busy, Stop, stopping, a reason, with an error', () => {
     const base = { label: 'Message Quill', value: '', onChange: () => {}, onSend: () => {} };
     const attach = { accept: 'image/*', multiple: true, onFiles: () => {} };
     const out = [
       renderToString(<Composer {...base} />),
-      renderToString(<Composer {...base} hideLabel spacious attach={attach} tools={<span>Auto</span>} leading={<span>*</span>} />),
+      renderToString(<Composer {...base} hideLabel attach={attach} tools={<Button>Auto</Button>} />),
       renderToString(<Composer {...base} value={'one\ntwo'} busy sendDisabled />),
       renderToString(<Composer {...base} disabled attach={attach} onStop={() => {}} />),
       renderToString(<Composer {...base} onStop={() => {}} stopping />),

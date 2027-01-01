@@ -2,6 +2,8 @@ import * as RadixPopover from '@radix-ui/react-popover';
 import { useId, useRef, type ReactElement, type ReactNode, type RefObject } from 'react';
 import { cx } from '../internal/cx.js';
 import { FOCUS_RING } from '../internal/focus.js';
+import { OVERLAY_PANEL } from '../internal/overlay.js';
+import { TightRowContext } from '../internal/tight-row.js';
 
 export type PopoverProps = SummaryPopoverProps | AnchoredPopoverProps;
 
@@ -75,9 +77,10 @@ const SUMMARY = 'ax-min-w-none ax-underline ax-decoration-dotted ax-underline-of
 // Menu's overlay, with more room inside: capped in height (preset maxHeight.popover) and in width at the narrow width or
 // the room Radix measured, whichever is smaller (preset maxWidth.popover), so it fits a 320px screen. Whatever it holds
 // wraps anywhere: a long unbroken run (a name, a token) wraps inside the box instead of being cut off at its edge.
-const CONTENT =
-  'ax-z-50 ax-box-border ax-max-h-popover ax-max-w-popover ax-overflow-y-auto ax-overflow-x-hidden ax-rounded-md ax-border ax-border-solid ' +
-  'ax-border-line-border ax-bg-overlay ax-p-md ax-shadow-overlay ax-font-sans ax-text-fg ax-break-anywhere focus:ax-outline-none';
+const CONTENT = cx(
+  OVERLAY_PANEL,
+  'ax-z-50 ax-box-border ax-max-h-popover ax-max-w-popover ax-overflow-y-auto ax-overflow-x-hidden ax-p-md ax-font-sans ax-text-fg ax-break-anywhere focus:ax-outline-none',
+);
 
 // The anchored form holds a small form, so it keeps one width while its contents change: the narrow width, still capped
 // by maxWidth.popover so it fits a 320px screen.
@@ -132,7 +135,7 @@ function SummaryPopover({ summary, 'aria-label': ariaLabel, children }: SummaryP
       </RadixPopover.Trigger>
       <RadixPopover.Portal>
         <RadixPopover.Content align="start" sideOffset={4} aria-labelledby={triggerId} className={CONTENT}>
-          {children}
+          <TightRowContext.Provider value={false}>{children}</TightRowContext.Provider>
         </RadixPopover.Content>
       </RadixPopover.Portal>
     </RadixPopover.Root>
@@ -192,7 +195,7 @@ function AnchoredPopover({
             else note('outside');
           }}
         >
-          {children}
+          <TightRowContext.Provider value={false}>{children}</TightRowContext.Provider>
         </RadixPopover.Content>
       </RadixPopover.Portal>
     </RadixPopover.Root>

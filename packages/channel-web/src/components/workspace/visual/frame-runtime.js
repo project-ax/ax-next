@@ -132,7 +132,7 @@ window.axVisualRuntime = function axVisualRuntime(win, host) {
     '--chart-5',
   ];
   var TOKEN_VALUE = /^(?:\d+(?:\.\d+)?(?:deg)?\s+\d+(?:\.\d+)?%\s+\d+(?:\.\d+)?%|\d+(?:\.\d+)?(?:rem|px))$/;
-  var FONT_FAMILY = 'Inter, -apple-system, BlinkMacSystemFont, system-ui, sans-serif';
+  var FONT_FAMILY = '"Libre Franklin", -apple-system, BlinkMacSystemFont, system-ui, sans-serif';
   var PER_POINT_TYPES = { pie: true, doughnut: true, polarArea: true };
   var FRAME_FALLBACK_MS = 100;
   // Body children that draw nothing: a body holding only these rendered nothing.

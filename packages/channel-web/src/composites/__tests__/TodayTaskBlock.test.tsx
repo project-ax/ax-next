@@ -113,6 +113,16 @@ describe('TodayTaskBlock', () => {
     expect(reply.compareDocumentPosition(approval) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
+  // jsdom lays nothing out. The approvals are a List, which reaches 12px past its column: the outer box is the block's own
+  // side padding, so the rows end where the block does, and the inner one is the indent of the lines above.
+  it('indents its approvals as far as its other lines', () => {
+    renderBlock({ approvals: <p>an approval</p> });
+    const indent = screen.getByText('an approval').parentElement!;
+    expect(indent).toHaveClass('ax-pl-xl');
+    expect(indent.parentElement).toHaveClass('ax-px-md');
+    expect(screen.getByText('Want me to draft a reply to #4410?').closest('p')).toHaveClass('ax-pl-xl');
+  });
+
   it('a long unbroken name, body, held ask or action line never holds the block wider than the screen', () => {
     // jsdom lays nothing out: this pins that no flex row between each line and the list item holds it at its
     // min-content width (`rowItemsThatWontShrink` says why), so a 120-character token wraps (or, the name, truncates)

@@ -1,6 +1,7 @@
 import { useId } from 'react';
 import type { ReactNode } from 'react';
 import { Text } from '../components/Text.js';
+import { ColumnGapContext } from './column-gap.js';
 import { ERROR, LABEL, TEXT, useBlankTextGuard } from './FieldFrame.js';
 
 export interface FieldsetFrameProps {
@@ -65,7 +66,7 @@ export function FieldsetFrame({
         <bdi className={TEXT}>{legend}</bdi>
       </legend>
       <div className={BODY}>
-        {children}
+        <ColumnGapContext.Provider value="sm">{children}</ColumnGapContext.Provider>
         {description ? (
           <Text role="caption" id={descriptionId}>
             <bdi className={TEXT}>{description}</bdi>

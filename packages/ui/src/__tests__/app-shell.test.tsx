@@ -240,3 +240,34 @@ describe('AppShell', () => {
     expect(compact).not.toContain('<nav');
   });
 });
+
+describe('AppShell: flat panels', () => {
+  const tokens = (el: Element) => (el.getAttribute('class') ?? '').split(/\s+/);
+
+  it('the panels are flat and touch: no gap, padding, corners or shadow', () => {
+    const { container } = render(<Shell />);
+    for (const el of [container.firstElementChild!, screen.getByRole('main'), screen.getByRole('complementary')]) {
+      expect(el.className).not.toMatch(/ax-(gap|rounded|shadow)-/);
+    }
+    expect(tokens(container.firstElementChild!).filter((c) => /^ax-p[xytblr]?-/.test(c))).toEqual([]);
+  });
+
+  it('desktop: the rail tint behind, the page its own colour', () => {
+    const { container } = render(<Shell />);
+    expect(tokens(container.firstElementChild!)).toContain('ax-bg-canvas');
+    expect(tokens(screen.getByRole('main'))).toContain('ax-bg-surface');
+  });
+
+  it('compact: the frame is the page colour, not the tint', () => {
+    render(<Shell compact />);
+    const frame = screen.getByRole('main').parentElement!;
+    expect(tokens(frame)).toContain('ax-bg-surface');
+    expect(tokens(frame)).not.toContain('ax-bg-canvas');
+  });
+
+  it('the drawer is the page colour and keeps the menu shadow', () => {
+    render(<Shell compact navOpen />);
+    const drawer = screen.getByRole('dialog', { name: 'Navigation' });
+    expect(tokens(drawer)).toEqual(expect.arrayContaining(['ax-bg-surface', 'ax-shadow-overlay']));
+  });
+});

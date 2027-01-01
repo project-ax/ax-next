@@ -61,13 +61,14 @@ describe('TurnAnchor', () => {
     anchor.setAttribute('data-highlight', 'flash');
     const classes = anchor.className.split(/\s+/);
     for (const c of [
-      'highlight:ax-bg-status-warning-soft',
-      'highlight:ax-ring-1',
-      'highlight:ax-ring-status-warning',
+      'highlight:ax-bg-selected',
+      'ax-rounded-md',
       'motion-safe:ax-transition-colors',
     ]) {
       expect(classes, c).toContain(c);
     }
+    // The warning colours say something is wrong. Nothing is, here.
+    expect(anchor.className).not.toMatch(/warning|ring/);
   });
 
   it('bleeds the highlight past the row without moving the row', () => {
@@ -78,8 +79,8 @@ describe('TurnAnchor', () => {
     );
     const classes = screen.getByTestId('a').className.split(/\s+/);
     // The same pair on each side: the box grows by the padding and the margin takes it back.
-    expect(classes).toContain('-ax-mx-sm');
-    expect(classes).toContain('ax-px-sm');
+    expect(classes).toContain('-ax-mx-md');
+    expect(classes).toContain('ax-px-md');
   });
 });
 

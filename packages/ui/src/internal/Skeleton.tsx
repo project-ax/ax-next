@@ -2,7 +2,8 @@ import { cx } from './cx.js';
 
 export type SkeletonShape = 'rows' | 'lines' | 'block';
 
-const BAR = 'ax-bg-muted ax-rounded-md ax-animate-pulse motion-reduce:ax-animate-none';
+// Laid over what is behind it, so it shows on a page, in the side panel and in a dialog alike.
+const BAR = 'ax-bg-fill ax-rounded-md ax-animate-pulse motion-reduce:ax-animate-none';
 
 // Placeholder shaped like the content it stands in for (rule 7). Decorative: AsyncState supplies the accessible label.
 export function Skeleton({ shape }: { shape: SkeletonShape }) {

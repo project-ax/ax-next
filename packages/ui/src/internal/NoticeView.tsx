@@ -7,10 +7,16 @@ import { cx } from './cx.js';
 import { LANDING_RING } from './landing.js';
 
 const TONE: Record<NoticeTone, string> = {
-  info: 'ax-bg-status-info-soft ax-text-status-info',
-  warning: 'ax-bg-status-warning-soft ax-text-status-warning',
-  danger: 'ax-bg-status-danger-soft ax-text-status-danger',
-  success: 'ax-bg-status-success-soft ax-text-status-success',
+  info: 'ax-text-status-info',
+  warning: 'ax-text-status-warning',
+  danger: 'ax-text-status-danger',
+  success: 'ax-text-status-success',
+};
+const TINT: Record<NoticeTone, string> = {
+  info: 'ax-rounded-md ax-bg-status-info-soft',
+  warning: 'ax-rounded-md ax-bg-status-warning-soft',
+  danger: 'ax-rounded-md ax-bg-status-danger-soft',
+  success: 'ax-rounded-md ax-bg-status-success-soft',
 };
 
 const ICON: Record<NoticeTone, LucideIcon> = {
@@ -20,17 +26,21 @@ const ICON: Record<NoticeTone, LucideIcon> = {
   success: CircleCheck,
 };
 
-export type NoticeViewProps = NoticeProps & { role?: 'alert' | 'status' };
+export type NoticeViewProps = NoticeProps & {
+  role?: 'alert' | 'status';
+  /** No fill of its own: a toast, whose box is the overlay's. */
+  bare?: boolean;
+};
 
 // The Notice look without a built-in live-region role: Notice sets one per tone, Toast leaves it to its region.
-export function NoticeView({ tone, title, children, action, onDismiss, role, id: rootId, tabIndex, ref }: NoticeViewProps) {
+export function NoticeView({ tone, title, children, action, onDismiss, role, bare, id: rootId, tabIndex, ref }: NoticeViewProps) {
   const Icon = ICON[tone];
   const id = useId();
   const titleId = `${id}-title`;
   const bodyId = `${id}-body`;
   const describedBy = [title ? titleId : null, children ? bodyId : null].filter(Boolean).join(' ');
   return (
-    <div ref={ref} id={rootId} tabIndex={tabIndex} role={role} className={cx('ax-flex ax-items-start ax-gap-md ax-rounded-md ax-p-md', TONE[tone], tabIndex === -1 && LANDING_RING)}>
+    <div ref={ref} id={rootId} tabIndex={tabIndex} role={role} className={cx('ax-flex ax-items-start ax-gap-md ax-p-md', TONE[tone], !bare && TINT[tone], tabIndex === -1 && LANDING_RING)}>
       <Icon aria-hidden="true" className="ax-h-lg ax-w-lg ax-shrink-0 ax-mt-xs" />
       {/* The column doesn't stretch its items (the action button hugs its label), so the words cap themselves at it:
           otherwise a long unbroken token holds them, and the page, at the token's full width. */}

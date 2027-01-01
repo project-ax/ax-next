@@ -19,12 +19,11 @@ export const MARK_COLOR: Record<StatusTone, string> = {
   danger: 'ax-text-status-danger',
 };
 
-// Emphasis ladder: danger > warning > info > neutral >= success. Neutral and success share the plain raised fill
-// (muted text, coloured mark), so a success is never louder than a warning.
+// Only what needs somebody has a fill: danger and warning. The rest is the mark and muted words.
 export const BADGE_TONE: Record<StatusTone, string> = {
   danger: 'ax-bg-status-danger-soft ax-text-status-danger',
   warning: 'ax-bg-status-warning-soft ax-text-status-warning',
-  info: 'ax-bg-status-info-soft ax-text-status-info',
-  neutral: 'ax-bg-surface-raised ax-text-fg-muted',
-  success: 'ax-bg-surface-raised ax-text-fg-muted',
+  info: 'ax-text-fg-muted',
+  neutral: 'ax-text-fg-muted',
+  success: 'ax-text-fg-muted',
 };

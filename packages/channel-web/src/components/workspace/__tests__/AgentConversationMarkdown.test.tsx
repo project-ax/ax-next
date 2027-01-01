@@ -93,10 +93,10 @@ describe('the agent bubble renders markdown', () => {
     // Counted inside the reply's words (the package Markdown's root, which
     // carries its wrap escape): the turn's clock under them is a paragraph of
     // its own since S7-4 (the package Message draws it as caption text).
-    expect(container.querySelectorAll('.ax-break-anywhere')).toHaveLength(1);
-    const words = container.querySelector('.ax-break-anywhere');
-    expect(words).not.toBeNull();
-    expect(words?.querySelectorAll('p')).toHaveLength(1);
+    // Looked for in the conversation: the message box under it wraps its controls' words the same way.
+    const said = screen.getByRole('region', { name: 'Conversation with Quill' }).querySelectorAll('.ax-break-anywhere');
+    expect(said).toHaveLength(1);
+    expect(said[0]?.querySelectorAll('p')).toHaveLength(1);
 
     // The negative half, which is the half that fails against `main`: the
     // syntax must be GONE, not merely accompanied by markup. A renderer that

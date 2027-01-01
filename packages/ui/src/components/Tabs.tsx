@@ -17,9 +17,7 @@ export interface TabsProps<V extends string> {
 
 const ROOT = 'ax-flex ax-min-w-none ax-flex-col ax-gap-md';
 // The tab row wraps: the action drops below the tabs on a phone rather than scrolling the page sideways.
-const HEADER =
-  'ax-flex ax-min-w-none ax-flex-wrap ax-items-end ax-justify-between ax-gap-sm ' +
-  'ax-border-0 ax-border-b ax-border-solid ax-border-line-border';
+const HEADER = 'ax-flex ax-min-w-none ax-flex-wrap ax-items-end ax-justify-between ax-gap-sm';
 // Roving focus parks focus on the list for a moment on the way to the selected tab; the class hides that, in place of
 // the inline outline Radix would write.
 const LIST = 'ax-flex ax-min-w-none ax-flex-1 ax-flex-wrap ax-gap-xs focus:ax-outline-none';
@@ -28,7 +26,7 @@ const TAB =
   'ax-relative ax-box-border ax-inline-flex ax-min-w-none ax-max-w-full ax-items-center ax-min-h-touch md:ax-min-h-control-sm ' +
   'ax-cursor-pointer ax-rounded-none ax-border-0 ax-border-b-2 ax-border-solid ax-border-transparent ax-bg-transparent ax-px-sm ax-py-xs ' +
   'ax-text-left ax-font-sans ax-text-body ax-text-fg-muted ax-transition-colors ax-duration-fast hover:ax-text-fg ' +
-  'aria-selected:ax-border-action aria-selected:ax-text-fg ' +
+  'aria-selected:ax-border-fg aria-selected:ax-text-fg ' +
   FOCUS_RING;
 // Every package-rendered string: isolated (bdi) and allowed to wrap.
 const TEXT = 'ax-block ax-min-w-none ax-break-words';

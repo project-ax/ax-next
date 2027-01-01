@@ -19,6 +19,12 @@ const fake: VisualAssets = { fontFaceCss: '/*f*/', librarySources: ['/*lib*/'], 
 const parse = (doc: string) => new DOMParser().parseFromString(doc, 'text/html');
 
 describe('buildVisualDocument', () => {
+  it("sets the body in the app's font", () => {
+    const d = parse(buildVisualDocument({ html: '<p>hi</p>', mode: 'light', tokens: {} }, fake));
+    const css = d.getElementById('ax-base')!.textContent!;
+    expect(/(?:^|})body\{[^}]*font:[^;}]*?px\/[\d.]+ ([^;}]+)/.exec(css)?.[1]).toMatch(/^'Libre Franklin',/);
+  });
+
   it('puts the CSP meta first in head with the exact policy', () => {
     const d = parse(buildVisualDocument({ html: '<p>hi</p>', mode: 'light', tokens: {} }, fake));
     const first = d.head.firstElementChild!;

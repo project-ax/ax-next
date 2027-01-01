@@ -1,31 +1,44 @@
 import * as Dialog from '@radix-ui/react-dialog';
-import { PanelLeft, X } from 'lucide-react';
+import { ArrowLeft, PanelLeft, X } from 'lucide-react';
 import { useContext, type ReactNode } from 'react';
+import { BackLink, type PageBack } from '../internal/BackLink.js';
 import { cx } from '../internal/cx.js';
 import { ShellContext } from '../internal/shell.js';
 import { SidebarContext, type SidebarState } from '../internal/sidebar.js';
 import { IconButton } from './IconButton.js';
 
-export interface SidebarProps {
-  // Names the nav landmark: "Workspace", "Settings". The aside around it is always "Sidebar".
+export type SidebarProps = {
+  /** Names the nav landmark: "Workspace", "Settings". The aside around it is always "Sidebar". */
   label: string;
-  // Above the nav, outside it: a brand mark, a back button. Not rendered while collapsed.
-  header?: ReactNode;
-  // Below the nav, outside it: the account menu. Still rendered while collapsed, so pass its compact form then.
+  /** Below the nav, outside it: the account menu. Still rendered while collapsed, so pass its compact form then. */
   footer?: ReactNode;
-  // The icon rail: 56px wide, header hidden, nav content centred. Ignored in AppShell's drawer.
+  /** The icon rail: 56px wide, header hidden, nav content centred. Ignored in AppShell's drawer. */
   collapsed?: boolean;
-  // Renders the Hide/Show sidebar toggle in the header row; called with the next state. Not rendered in the drawer.
+  /** Renders the Hide/Show sidebar toggle in the header row; called with the next state. Not rendered in the drawer. */
   onCollapsedChange?: ((collapsed: boolean) => void) | undefined;
-  // The nav content.
+  /** The nav content. */
   children: ReactNode;
-}
+} & (
+  | {
+      /** Above the nav, outside it: a brand mark. Not rendered while collapsed. */
+      header?: ReactNode;
+      back?: never;
+    }
+  | {
+      /**
+       * Where this menu leads back to ("Workspace", from Settings). It takes the header's place, so pass one or the
+       * other; its arrow lines up with the words of the items below.
+       */
+      back: PageBack;
+      header?: never;
+    }
+);
 
-// A panel like Card's, on the page's surface fill. Full height of its parent; the column never shrinks.
+// The rail: a flat tint beside the page. Full height of its parent; the column never shrinks.
 const PANEL =
-  'ax-box-border ax-flex ax-h-full ax-shrink-0 ax-flex-col ax-overflow-hidden ax-bg-surface ax-rounded-lg ax-shadow-raised ax-text-fg ax-font-sans';
+  'ax-box-border ax-flex ax-h-full ax-shrink-0 ax-flex-col ax-overflow-hidden ax-bg-canvas ax-text-fg ax-font-sans';
 
-// In AppShell's drawer: the dialog is the panel, so no aside, radius or shadow; the sidebar fills the drawer.
+// In AppShell's drawer: the dialog is the panel, so no aside and no fill of its own; the sidebar fills the drawer.
 const IN_DRAWER = 'ax-box-border ax-flex ax-h-full ax-w-full ax-flex-col ax-overflow-hidden ax-text-fg ax-font-sans';
 
 const WIDTH = {
@@ -33,14 +46,16 @@ const WIDTH = {
   collapsed: 'ax-w-sidebar-collapsed',
 } as const;
 
+// What the header holds starts where the items' icons do, 16px in.
 const HEADER_ROW = {
-  expanded: 'ax-flex ax-shrink-0 ax-items-center ax-gap-sm ax-p-md',
+  expanded: 'ax-flex ax-shrink-0 ax-items-center ax-gap-sm ax-py-md ax-pl-lg ax-pr-md',
   collapsed: 'ax-flex ax-shrink-0 ax-items-center ax-justify-center ax-py-md',
 } as const;
 
-// The sidebar owns the slots' padding, so a caller passes bare content. In the rail the footer's content is centred.
+// The sidebar owns the slots' padding, so a caller passes bare content. The footer holds a control padded like the nav's
+// items, so its side padding is the nav's. In the rail the footer's content is centred.
 const FOOTER = {
-  expanded: 'ax-shrink-0 ax-p-md',
+  expanded: 'ax-shrink-0 ax-px-sm ax-py-md',
   collapsed: 'ax-flex ax-shrink-0 ax-justify-center ax-py-md',
 } as const;
 
@@ -71,7 +86,8 @@ const STATE: Record<'expanded' | 'collapsed', SidebarState> = {
  * - Inside AppShell's drawer (below md) the dialog holds it: no aside (an aside may not sit inside a dialog), no panel
  *   look, always expanded, and the header row's control is Close instead of the toggle.
  */
-export function Sidebar({ label, header, footer, collapsed = false, onCollapsedChange, children }: SidebarProps) {
+export function Sidebar({ label, header: slot, back, footer, collapsed = false, onCollapsedChange, children }: SidebarProps) {
+  const header = back ? <BackLink back={back} icon={ArrowLeft} size="md" /> : slot;
   const inDrawer = useContext(ShellContext)?.inDrawer ?? false;
   if (inDrawer) {
     return (
