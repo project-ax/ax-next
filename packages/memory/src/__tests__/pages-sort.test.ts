@@ -957,6 +957,223 @@ describe('a name from what a person corrected', () => {
     expect(write.user).toContain(`, for ${launch.slice(0, 10)} tanager: launch date: February 26, 2027`);
   });
 
+  describe('"Forget all of" a new one takes what is for search only and waits for its thing', () => {
+    const ILL = 'ill since May';
+    const isNamed = (id: string) => ({ id, displayName: id === ALICE ? 'Alice' : 'Bob' });
+    /** The takeover has become a merger under "Harrow", Priya has her own heading, and Bob's private memory waits. */
+    const waiting = async (authUser: (id: string) => unknown = isNamed) => {
+      const w = await world(
+        [
+          ['harrow | plan | a takeover', CUSTOMER, 'Harrow takeover'],
+          ['harrow | contact | Priya', CUSTOMER, 'Harrow takeover'],
+          [`user:${BOB} | note | ${ILL}`, 'private', 'Harrow takeover', { owner: BOB }],
+        ],
+        { agent: { shared: true, members: new Set([ALICE, BOB]) }, authUser },
+      );
+      await w.sort();
+      w.know('a merger', { page: CUSTOMER, thing: 'Harrow' });
+      w.know('Priya', { page: CUSTOMER, thing: 'Priya' });
+      return w;
+    };
+    const stop = (w: Awaited<ReturnType<typeof world>>): void => {
+      w.say = ({ step }) => {
+        if (step === 'aside') throw TIMES;
+        return undefined;
+      };
+    };
+    const pages = (w: Awaited<ReturnType<typeof world>>) => w.h.bus.call<Record<string, never>, MemoryPagesOutput>('memory:pages', w.ctx, {});
+    const forgetAll = async (w: Awaited<ReturnType<typeof world>>, name: string): Promise<string[]> => {
+      const { topics } = await pages(w);
+      const { id } = topics.flatMap(({ things }) => things).find((one) => one.name === name)!;
+      return (await w.h.bus.call<{ thing: string }, { ids: string[] }>('memory:forget-thing', w.ctx, { thing: id })).ids;
+    };
+    const inUse = async (w: Awaited<ReturnType<typeof world>>): Promise<string[]> => {
+      const { all, live } = await w.rows();
+      return [...live].map((id) => all.get(id)!.value).sort();
+    };
+
+    it('whatever it is about, with a line of its own, and one Undo right after', async () => {
+      const w = await waiting();
+      await w.correct(['a takeover'], 'a merger');
+      stop(w);
+      await expect(w.sort()).rejects.toThrow();
+      expect(await w.places()).toMatchObject({ [ILL]: ': aside' });
+      const ids = await forgetAll(w, 'Harrow');
+      expect(await inUse(w)).toEqual(['Priya']);
+      const { forgotten } = await pages(w);
+      // It may belong to the other heading, so nobody has to guess that it went.
+      expect(forgotten.map(({ thing, memory, ids: its }) => ({ thing, memory, its: its.length }))).toEqual(
+        expect.arrayContaining([
+          { thing: 'Harrow', memory: undefined, its: 1 },
+          { thing: undefined, memory: undefined, its: 1 },
+        ]),
+      );
+      expect(forgotten).toHaveLength(2);
+      await w.h.bus.call('memory:unforget', w.ctx, { ids });
+      expect(await inUse(w)).toEqual(['Priya', 'a merger', ILL]);
+      expect((await pages(w)).forgotten).toEqual([]);
+    });
+
+    it('in the line of the thing when it is plainly about that one', async () => {
+      const w = await waiting();
+      w.know('Priya', { page: CUSTOMER, thing: 'Harrow' });
+      await w.add(['harrow | rumour | Carol is ill', 'private', 'Harrow takeover']);
+      await w.sort();
+      await w.correct(['a takeover'], 'a merger');
+      stop(w);
+      await expect(w.sort()).rejects.toThrow();
+      await forgetAll(w, 'Harrow');
+      expect(await inUse(w)).toEqual([]);
+      expect((await pages(w)).forgotten.map(({ thing, ids }) => [thing, ids.length])).toEqual(
+        expect.arrayContaining([
+          ['Harrow', 3],
+          [undefined, 1],
+        ]),
+      );
+    });
+
+    it('and what it had replaced stays gone', async () => {
+      const w = await waiting();
+      await w.add([`user:${BOB} | works_at | the clinic, as a patient`, 'private', 'Harrow takeover', { slot: 'works_at', owner: BOB }]);
+      await w.sort();
+      w.know('At the clinic in Leeds, as a patient.', { page: 'private' });
+      await w.correct(['the clinic, as a patient'], 'At the clinic in Leeds, as a patient.');
+      await w.correct(['a takeover'], 'a merger');
+      stop(w);
+      await expect(w.sort()).rejects.toThrow();
+      await forgetAll(w, 'Harrow');
+      expect(await inUse(w)).toEqual(['Priya']);
+    });
+
+    /** Bob has left, so what is about Bob can't leave the old heading. */
+    const halfMoved = async () => {
+      let hasLeft = false;
+      const w = await waiting((id) => {
+        if (id === BOB && hasLeft) throw new Error('no such account');
+        return isNamed(id);
+      });
+      await w.add([`user:${BOB} | covers | the account`, CUSTOMER, 'Harrow takeover', { owner: BOB }]);
+      await w.sort();
+      hasLeft = true;
+      const out = await w.correct(['a takeover'], 'a merger');
+      while ((await w.sort()).more);
+      expect(await w.places()).toMatchObject({ 'the account': 'Harrow takeover', Priya: 'Priya', [ILL]: 'Harrow takeover: aside' });
+      return { w, out };
+    };
+
+    it('from the old one that still shows, because that goes with it', async () => {
+      const { w } = await halfMoved();
+      await forgetAll(w, 'Harrow');
+      expect(await inUse(w)).toEqual(['Priya', 'the account']);
+      const { topics, forgotten } = await pages(w);
+      expect(topics.flatMap(({ things }) => things.map(({ name }) => name))).toEqual(['Priya']);
+      expect(forgotten.map(({ thing }) => thing).sort()).toEqual(['Harrow', undefined]);
+    });
+
+    it('not from one whose name is right again', async () => {
+      const { w, out } = await halfMoved();
+      await w.undo(out);
+      await forgetAll(w, 'Priya');
+      expect(await inUse(w)).toEqual(['a takeover', ILL, 'the account']);
+    });
+
+    it('from each that has something of the old one', async () => {
+      const w = await waiting();
+      await w.correct(['a takeover'], 'a merger');
+      stop(w);
+      await expect(w.sort()).rejects.toThrow();
+      await forgetAll(w, 'Priya');
+      expect(await inUse(w)).toEqual(['a merger']);
+    });
+
+    it('not one that waits for something else', async () => {
+      const w = await waiting();
+      await w.add(['fellside | plan | a new porch', CUSTOMER, 'Fellside']);
+      await w.correct(['a takeover'], 'a merger');
+      stop(w);
+      await expect(w.sort()).rejects.toThrow();
+      await forgetAll(w, 'Fellside');
+      expect(await inUse(w)).toEqual(['Priya', 'a merger', ILL]);
+    });
+
+    it('also when it waits for good, and all that was there has been corrected since', async () => {
+      let hasLeft = false;
+      const w = await waiting((id) => {
+        if (id === BOB && hasLeft) throw new Error('no such account');
+        return isNamed(id);
+      });
+      hasLeft = true;
+      w.know('a merger', { page: CUSTOMER, thing: 'Harrow merger' });
+      await w.correct(['a takeover'], 'a merger');
+      while ((await w.sort()).more);
+      expect(await w.places()).toMatchObject({ [ILL]: ': aside', 'a merger': 'Harrow merger' });
+      w.know('no deal', { page: CUSTOMER, thing: 'Harrow' });
+      await w.correct(['a merger'], 'no deal');
+      while ((await w.sort()).more);
+      // Nothing there was in the first one.
+      expect(await w.places()).toEqual({ [ILL]: ': aside', 'no deal': 'Harrow', Priya: 'Priya' });
+      await forgetAll(w, 'Harrow');
+      expect(await inUse(w)).toEqual(['Priya']);
+    });
+  });
+
+  it('goes when the correction that says the word is private elsewhere', async () => {
+    const both = 'Pellworth Fairs';
+    const w = await world([
+      ...FELLSIDE,
+      [`${me} | works_at | ${JOB}`, YOU, both, { slot: 'works_at' }],
+      [`${me} | commute | by bike`, YOU, both],
+      [`${me} | runs | the fairs in May`, YOU, 'Fairs'],
+    ]);
+    await w.sort();
+    w.know('by bike', { page: YOU, thing: 'Getting around' });
+    const { saved } = await w.correct([JOB], 'Pellworth Labs made you ill.');
+    // Moved there before it was found to be private.
+    await w.edit((now) => ({
+      ...now,
+      typed: [],
+      things: now.things.map((one) =>
+        one.name === 'Fairs'
+          ? { ...one, aside: [saved[0]!.id] }
+          : one.name === both
+            ? { ...one, sentences: one.sentences.filter(({ ids }) => ids[0] !== saved[0]!.id), moved: [saved[0]!.id] }
+            : one,
+      ),
+    }));
+    while ((await w.sort()).more);
+    expect(Object.keys(await w.page()).sort()).toEqual(['Fairs', 'Fellside', 'Getting around']);
+  });
+
+  it('that could go only when the pass was half through goes with the next, and nothing is written for it', async () => {
+    const w = await atWork();
+    // One sentence on both, so the other one waits to be written again.
+    const ids = [await w.idOf(JOB), await w.idOf('by bike')];
+    await w.edit((now) => ({ ...now, things: now.things.map((one) => (one.name === JOB ? { ...one, sentences: [{ text: 'You cycle to work.', ids }] } : one)) }));
+    await w.correct([JOB], NEW_JOB);
+    await w.add(['quill | launch | in May', PROJECT, 'Quill']);
+    let other: MemoryCorrectOutput | undefined;
+    w.say = async ({ step }) => {
+      if (step === 'check' && other === undefined) other = await w.correct(['by bike'], 'You take the tram.');
+      if (step === 'topic') await w.undo(other!);
+      return undefined;
+    };
+    const calls = w.calls();
+    expect(await w.sort()).toMatchObject({ more: true });
+    expect(await names(w)).toContain(JOB);
+    expect(w.asked(calls).filter(({ step }) => step === 'write').flatMap(({ things }) => things)).toEqual(['Quill']);
+    w.say = undefined;
+    expect(await w.sort()).toMatchObject({ more: false });
+    expect(await names(w)).toEqual(['Fellside', 'Quill', 'Brindle and Moss', 'Getting around']);
+    await isQuiet(w);
+  });
+
+  it('stays after a chat has learned something newer: nobody said that it was wrong', async () => {
+    const w = await atWork();
+    await w.add([`${me} | works_at | Corvane Systems`, YOU, JOB, { slot: 'works_at' }]);
+    await w.sort();
+    expect(await w.page()).toMatchObject({ [JOB]: ['About by bike.', 'About Corvane Systems.'] });
+  });
+
   describe('and Undo', () => {
     it('before the pass, everything is as it was', async () => {
       const w = await atWork();

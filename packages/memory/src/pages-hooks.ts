@@ -26,7 +26,7 @@ import {
   type PageThing,
   type ShownThing,
 } from './pages-doc.js';
-import { allIn, isCalledBy, ownIn } from './pages-names.js';
+import { allIn, isCalledBy, isOutdated, ownIn } from './pages-names.js';
 import { liveLabels, movable, withNames } from './pages-pass.js';
 import { pagesAudience, topicsFor } from './pages-topics.js';
 import type { PagesWorker } from './pages-worker.js';
@@ -212,10 +212,13 @@ export function registerMemoryPages(bus: HookBus, worker: PagesWorker, changes: 
     if (thing === undefined || shown(thing, rows) === undefined) {
       throw notInUse(MEMORY_FORGET_THING_HOOK, 'thing must be one that is on the page');
     }
-    const open = openIn(doc, thing, rows);
-    const ids = await forgetRows(ctx, access, [...open], replacedBy(open, rows));
+    const its = openIn([...allIn(thing), ...onlyAbout(thing, doc, rows)], rows);
+    const waiting = new Set([...openIn(waitingWith(thing, doc, rows), rows)].filter((one) => !its.has(one)));
+    // First, and not in the entry of the thing: if it belongs to another one, its own line in Recently forgotten says that it went.
+    const others = waiting.size === 0 ? [] : await forgetRows(ctx, access, [...waiting], replacedBy(waiting, rows));
+    const ids = await forgetRows(ctx, access, [...its], replacedBy(its, rows));
     if (ids.length > 0) await changes.forgotThing(ctx, id, ids);
-    return { ids };
+    return { ids: [...others, ...ids] };
   });
 }
 
@@ -282,10 +285,23 @@ function onlyAbout(thing: PageThing, doc: PagesDoc, rows: PageRows): string[] {
   return [...rows.live].filter((id) => its.has(rows.all.get(id)!.about));
 }
 
-/** What is open in a thing, or would be sorted into it. Also what another value in its slot only hides: with that one gone, it would show. */
-function openIn(doc: PagesDoc, thing: PageThing, rows: PageRows): Set<string> {
+/**
+ * What is for search only, and was in one thing with some of what is in this one now,
+ * or with what that replaced. It waits for a pass to say where it belongs, and can
+ * wait for good. Nobody would learn that it is still there. In a thing whose name is
+ * out of date it waits too: that name goes once one that gave it is forgotten here.
+ */
+function waitingWith(thing: PageThing, doc: PagesDoc, rows: PageRows): string[] {
+  const its = new Set(allIn(thing));
+  const before = new Set([...its, ...replacedBy(its, rows)]);
+  const isWaiting = (one: PageThing): boolean => one.name === '' || isOutdated(doc, one, rows);
+  return doc.things.flatMap((one) => (one.moved.some((id) => before.has(id)) && isWaiting(one) ? one.aside : []));
+}
+
+/** Of these, the ones that are open. Also what another value in the same slot only hides: with that one gone, it would show. */
+function openIn(ids: readonly string[], rows: PageRows): Set<string> {
   const open = [...rows.all.values()].filter((row) => row.until === undefined);
-  const all = new Set([...allIn(thing), ...onlyAbout(thing, doc, rows)]);
+  const all = new Set(ids);
   const here = open.filter((row) => all.has(row.id));
   const slots = new Set(here.map(slotKey));
   const hidden = open.filter((row) => !rows.live.has(row.id) && slots.has(slotKey(row)));
