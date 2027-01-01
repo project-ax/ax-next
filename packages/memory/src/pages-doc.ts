@@ -513,6 +513,8 @@ export function fileNew(doc: PagesDoc, homes: ReadonlyMap<string, Home>, rows: P
   }));
   const loose = [...doc.loose];
   const outdated = new Set(doc.things.filter((thing) => isOutdated(doc, thing, rows)).map(({ id }) => id));
+  /** In use, or saved after `rows` were read. One that was corrected again, or forgotten, only waits once it is back. */
+  const isWaiting = (id: string): boolean => doc.typed.includes(id) && (rows.live.has(id) || !rows.all.has(id));
   /** Names that may come from a memory that isn't let in. */
   const refused = new Set(
     [...homes].flatMap(([id, home]) => (!isIn(id, home) && home !== 'search' && 'name' in home ? [foldName(home.name)] : [])),
@@ -524,9 +526,9 @@ export function fileNew(doc: PagesDoc, homes: ReadonlyMap<string, Home>, rows: P
     const { name, topic } = home;
     const lost = refused.has(foldName(name));
     const known = things.find((thing) => foldName(thing.name) === foldName(name));
-    // Not while something typed there waits for its check: its Undo needs what it replaced.
-    if (known !== undefined && outdated.has(known.id) && !allIn(known).some((id) => doc.typed.includes(id))) {
-      const replaced = [...ownIn(known), ...known.told].filter((id) => isReplaced(id, doc, rows));
+    if (known !== undefined && outdated.has(known.id)) {
+      // Not while something typed there waits for its check: its Undo needs what it replaced.
+      const replaced = allIn(known).some(isWaiting) ? [] : [...ownIn(known), ...known.told].filter((id) => isReplaced(id, doc, rows));
       Object.assign(known, leaving(known, new Set(replaced)), { moved: [], lost });
       outdated.delete(known.id);
     }
@@ -561,7 +563,7 @@ export function fileNew(doc: PagesDoc, homes: ReadonlyMap<string, Home>, rows: P
     else if (row !== undefined && isTold(row)) thing.told.push(id);
     else thing.unseen.push(id);
   }
-  return { ...doc, things: things.filter((thing) => thing.name !== '' || allIn(thing).length > 0), loose };
+  return typedWithPlace({ ...doc, things: things.filter((thing) => thing.name !== '' || allIn(thing).length > 0), loose });
 }
 
 /** By one that wasn't taken back since these rows were read. */

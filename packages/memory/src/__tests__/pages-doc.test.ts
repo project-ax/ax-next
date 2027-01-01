@@ -418,13 +418,30 @@ describe('what has left a thing because of its name', () => {
     expect(toMoveFrom(fine.things[0]!, now)).toEqual(['b', 'n']);
   });
 
-  it('is forgotten when a model gives it the same name again', () => {
-    const homes = new Map<string, Home>([['m', { name: '“fellside RENEWAL”', topic: 'customers' }]]);
-    const before = of('Fellside renewal');
-    expect(fileNew(before, homes, now).things).toEqual([{ ...before.things[0]!, left: ['b'], unseen: ['m'], moved: [] }]);
-    // Not while a correction there waits for its check: its Undo finds the old one there.
-    const typed = { ...before, things: [{ ...before.things[0]!, left: ['a', 'b', 'n'], moved: [] }], typed: ['n'] };
-    expect(fileNew(typed, homes, now).things).toMatchObject([{ left: ['a', 'b', 'n'], unseen: ['m'] }]);
+  describe('is forgotten when a model gives it the same name again', () => {
+    const SAME = new Map<string, Home>([['m', { name: '“fellside RENEWAL”', topic: 'customers' }]]);
+    const human = (id: string, n: number, says: string): ExportFact => row(id, n, says, { provenance: 'human' });
+    /** `m` comes back to this one. */
+    const from = (left: string[], typed: string[] = []): PagesDoc => ({ ...docOf(thingOf({ id: 'f', name: 'Fellside renewal', left, moved: ['m'] })), typed });
+    const to = (left: string[], typed: string[] = []): PagesDoc => ({ ...docOf(thingOf({ id: 'f', name: 'Fellside renewal', left, unseen: ['m'] })), typed });
+
+    it('and what was replaced leaves', () => {
+      expect(fileNew(from(['a', 'b', 'n']), SAME, now)).toEqual(to(['b', 'n']));
+    });
+
+    it('but what was replaced stays while a correction there waits for its check: its Undo finds the old one there', () => {
+      expect(fileNew(from(['a', 'b', 'n'], ['n']), SAME, now)).toEqual(to(['a', 'b', 'n'], ['n']));
+      // `x` was typed after the rows were read.
+      expect(fileNew(from(['a', 'b', 'n', 'x'], ['x']), SAME, now)).toEqual(to(['a', 'b', 'n', 'x'], ['x']));
+    });
+
+    it('and a correction that was corrected before its check waits for none, until it is back. Then it is new, and checked like that', () => {
+      const all = [...more, human('o', 5, 'fellside | plan | none')];
+      const next = fileNew(from(['a', 'b', 'n', 'o'], ['n']), SAME, rowsOf(all, { replaced: { a: 'n', n: 'o' } }));
+      expect(next).toEqual(to(['b', 'o']));
+      const back = rowsOf(all, { replaced: { a: 'n' }, forgotten: ['o'] });
+      expect(workIn(next, back)).toMatchObject({ fresh: expect.arrayContaining(['n']), typed: [] });
+    });
   });
 });
 

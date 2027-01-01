@@ -298,7 +298,7 @@ function sameWordsIn(pass: Pass, note: ExportFact): string[] {
 /**
  * The notes that replaced one in a thing go to that thing, without a call. Not to one
  * without a name, where nothing shows, and the next pass would sort it again. Nor to
- * one that is still to be moved, unless they are for search only.
+ * one whose name is out of date, unless they are for search only.
  */
 function withReplaced(
   pass: Pass,
@@ -306,9 +306,8 @@ function withReplaced(
   aside?: true,
 ): { homes: Map<string, Home>; others: ExportFact[] } {
   const things = new Map<string, string>();
-  const toMove = aside === undefined ? workIn(pass.doc, pass.rows).toMove : [];
   for (const thing of pass.doc.things) {
-    if (thing.name === '' || toMove.includes(thing.id)) continue;
+    if (thing.name === '' || (aside === undefined && isOutdated(pass.doc, thing, pass.rows))) continue;
     for (const old of allIn(thing)) {
       const by = pass.rows.all.get(old)?.closedBy;
       if (by !== undefined) things.set(by, thing.id);
@@ -417,6 +416,8 @@ async function makeThings(pass: Pass, notes: readonly ExportFact[], homes: Map<s
     const key = foldName(name);
     const known = pass.doc.things.find((thing) => foldName(thing.name) === key);
     if (key === '') homes.set(note.id, 'search');
+    // By its name when that is out of date: then it is a new one (`fileNew`).
+    else if (known !== undefined && isOutdated(pass.doc, known, pass.rows)) homes.set(note.id, { name, topic: known.topic });
     else if (known !== undefined) homes.set(note.id, { thing: known.id });
     else made.set(key, { name: made.get(key)?.name ?? name, notes: [...(made.get(key)?.notes ?? []), note] });
   }

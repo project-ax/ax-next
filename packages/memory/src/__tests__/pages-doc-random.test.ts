@@ -23,6 +23,7 @@ import {
   type PageThing,
   type Written,
 } from '../pages-doc.js';
+import { isOutdated } from '../pages-names.js';
 import type { TopicId } from '../pages-topics.js';
 import { isForgotten, rementionedSlotRows } from '../profile.js';
 import { randomBelow } from './forgotten-pairs.js';
@@ -146,6 +147,8 @@ const tally = {
   stayedAfterAll: 0,
   /** The model found the very name that was out of date, for what is in use. */
   namedAgain: 0,
+  /** The same, while something typed there waited for its check. */
+  namedBeforeCheck: 0,
   /** Something came back to a thing it had left. */
   cameBack: 0,
   /** One that had been let on a page was found private later. */
@@ -648,24 +651,28 @@ function live(seed: number, changes: number, fromHalf = false): void {
       if (old !== undefined) {
         const gone = all(old).filter((id) => !all(t).includes(id) && !(nameless.has(t.id) && old.aside.includes(id)));
         const came = all(t).filter((id) => !all(old).includes(id));
-        const isNew = gone.length > 0 || (old.moved.length > 0 && t.moved.length === 0 && old.moved.some((id) => !came.includes(id)));
         const { sure, maybe: may } = t.name === '' ? { sure: false, maybe: false } : isOld(old, liveNow());
-        const mayBeNew = came.length > 0 && by.length > 0 && !all(old).some((id) => pages.typed.includes(id));
-        if (quiet && sure && mayBeNew) hold(gone.length > 0 || t.moved.length === 0, () => `"${t.name}" was found again, and is still the old one`);
-        if (!isNew) {
+        const wasOld = t.name !== '' && isOutdated(apart, old, rows);
+        hold(!quiet || wasOld || !sure, () => `"${t.name}" was out of date, and nobody saw it`);
+        // Somebody came under that name, and not because it was sent to this thing.
+        if (!wasOld || !by.some((id) => came.includes(id))) {
+          hold(gone.length === 0, () => `"${t.name}" lost ${gone.join()}, and nobody gave it that name again`);
           const back = came.filter((id) => leftIt.get(t.id)?.has(id) === true);
           if (back.length > 0) tally.cameBack += 1;
           // While its name is out of date they have had their try.
           const tried = back.filter((id) => t.moved.includes(id));
-          hold(tried.length === 0 || !quiet || may, () => `${tried.join()} came back to "${t.name}", and can't leave it again`);
+          hold(tried.length === 0 || wasOld, () => `${tried.join()} came back to "${t.name}", and can't leave it again`);
           for (const id of back) if (!tried.includes(id)) leftIt.get(t.id)!.delete(id);
           continue;
         }
-        hold(mayBeNew, () => `"${t.name}" lost ${gone.join()}, and nobody gave it that name again`);
-        hold(!quiet || may, () => `"${t.name}" lost ${gone.join()}, and wasn't out of date`);
+        hold(!quiet || may, () => `"${t.name}" was found again, and wasn't out of date`);
+        hold(t.moved.length === 0, () => `"${t.name}" was found again, and is still the old one`);
+        // An Undo finds there what it replaced, until somebody has checked it.
+        const isTyped = all(old).some((id) => pages.typed.includes(id) && (rows.live.has(id) || !rows.all.has(id)));
+        if (isTyped) tally.namedBeforeCheck += 1;
         const replaced = [...own(old), ...old.told].filter((id) => {
           const closer = rows.all.get(id)?.closedBy;
-          return closer !== undefined && !pages.undone.includes(closer);
+          return !isTyped && closer !== undefined && !pages.undone.includes(closer);
         });
         hold([...gone].sort().join() === replaced.sort().join(), () => `"${t.name}" is a new one, and ${gone.join()} left it, not ${replaced.join()}`);
         goes.push(...gone);
@@ -674,7 +681,8 @@ function live(seed: number, changes: number, fromHalf = false): void {
       }
       hold(by.length > 0, () => `a thing is called "${t.name}", and nothing was filed under that name`);
       for (const given of [gave, gaveOpenly]) given.set(t.id, new Set(by));
-      if (by.every((id) => all(t).includes(id))) continue;
+      // One that was there already, typed meanwhile, wasn't let in under that name either.
+      if (by.every((id) => all(t).includes(id) && !(old !== undefined && all(old).includes(id)))) continue;
       strict.add(t.id);
       poorer.add(t.id);
       tally.namedByOneThatNeverCame += 1;
@@ -1065,6 +1073,7 @@ describe('whatever happens in between', () => {
     expect(tally.hiddenByMoved).toBeGreaterThan(5);
     expect(tally.stayedAfterAll).toBeGreaterThan(10);
     expect(tally.namedAgain).toBeGreaterThan(50);
+    expect(tally.namedBeforeCheck).toBeGreaterThan(5);
     expect(tally.cameBack).toBeGreaterThan(15);
     expect(tally.privateAfterAll).toBeGreaterThan(10);
     expect(tally.hiddenByPrivate).toBeGreaterThan(0);

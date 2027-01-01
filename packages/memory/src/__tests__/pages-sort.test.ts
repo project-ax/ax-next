@@ -807,6 +807,91 @@ describe('a name from what a person corrected', () => {
       expect(await w.places()).toMatchObject({ Priya: 'Harrow', twelve: 'Harrow', 'There is no deal any more.': 'Harrow', [ACCOUNT]: 'Harrow takeover' });
     });
 
+    /** Corrected, and the correction too, before a pass has checked it. The model gives the old name again. */
+    const twice = async (first: Placed) => {
+      const w = await withBob(['harrow | plan | a takeover', CUSTOMER, 'Harrow takeover', { slot: 'plan' }], ...TAKEOVER.slice(1));
+      w.know('They will be taken over.', first);
+      w.know(TOOK, { page: CUSTOMER, thing: 'Harrow takeover' });
+      await w.correct(['a takeover'], 'They will be taken over.');
+      const out = await w.correct(['They will be taken over.'], TOOK);
+      await toItsEnd(w);
+      expect(await w.places()).toEqual({ [TOOK]: 'Harrow takeover', Priya: 'Harrow takeover', [ACCOUNT]: 'Harrow takeover' });
+      return { w, out };
+    };
+
+    it('also when the correction was corrected before its check, and later ones are worked on as ever', async () => {
+      const { w } = await twice({ page: CUSTOMER, thing: 'Harrow takeover' });
+      for (const value of ['12 seats', '22 seats']) {
+        await w.add([`harrow | ${value.replace(' ', '_')} | ${value}`, CUSTOMER, 'Harrow takeover']);
+        const calls = w.calls();
+        expect(await toItsEnd(w)).toBe(1);
+        expect(w.asked(calls).find(({ step }) => step === 'home')!.values).toEqual([value]);
+      }
+      const LAST = 'Harrow stays independent.';
+      for (const value of ['Priya', '12 seats', '22 seats', LAST]) w.know(value, { page: CUSTOMER, thing: 'Harrow' });
+      w.know('The takeover was called off.', { page: CUSTOMER, thing: 'Harrow takeover' });
+      await w.correct([TOOK], 'The takeover was called off.');
+      await toItsEnd(w);
+      await w.correct(['The takeover was called off.'], LAST);
+      await toItsEnd(w);
+      expect(await w.places()).toMatchObject({ Priya: 'Harrow', '12 seats': 'Harrow', '22 seats': 'Harrow', [LAST]: 'Harrow', [ACCOUNT]: 'Harrow takeover' });
+    });
+
+    it.each(['an Undo', 'a Forget'])('and that one is checked before it shows, when %s of the other brings it back', async (how) => {
+      const { w, out } = await twice({ page: 'private' });
+      if (how === 'an Undo') await w.undo(out);
+      else await w.forget(TOOK);
+      const { all, live } = await w.rows();
+      expect([...live].map((id) => all.get(id)!.value)).toContain('They will be taken over.');
+      expect(JSON.stringify(await w.page())).not.toContain('They will be taken over.');
+      const calls = w.calls();
+      await toItsEnd(w);
+      // Asked about once: of two answers, the second could put it on a page.
+      const checked = w.asked(calls).flatMap(({ step, values }) => (step === 'check' ? values : []));
+      expect(checked.filter((value) => value === 'They will be taken over.')).toHaveLength(1);
+      expect(JSON.stringify(await w.page())).not.toContain('They will be taken over.');
+    });
+
+    /** Only Bob's is left under the old name. The next pass takes Priya out of another thing, and the model says the old one. */
+    const backFromAnother = async () => {
+      const w = await withBob(...TAKEOVER);
+      w.know(TOOK, { page: CUSTOMER, thing: 'Harrow merger' });
+      w.know('Priya', { page: CUSTOMER, thing: 'Harrow merger' });
+      await w.correct(['a takeover'], TOOK);
+      await w.add(['harrow | rumour | a merger', CUSTOMER, 'Harrow merger']);
+      await toItsEnd(w);
+      expect(await w.places()).toMatchObject({ Priya: 'Harrow merger', [ACCOUNT]: 'Harrow takeover' });
+      w.know('Priya', { page: CUSTOMER, thing: 'Harrow takeover' });
+      w.know(TOOK, { page: CUSTOMER, thing: 'Harrow in June' });
+      w.know('no news', { page: CUSTOMER, thing: 'Harrow in June' });
+      await w.correct(['a merger'], 'no news');
+      return w;
+    };
+
+    it('also when somebody corrects something there meanwhile: then the next pass does it', async () => {
+      const w = await backFromAnother();
+      w.know('nobody covers them', { page: CUSTOMER, thing: 'Harrow takeover' });
+      w.say = during('group', async () => void (await w.correct([ACCOUNT], 'nobody covers them')));
+      await w.sort();
+      // Its Undo finds the old one there.
+      expect(await w.places()).toMatchObject({ 'nobody covers them': 'Harrow takeover', [ACCOUNT]: 'Harrow takeover', 'a takeover': 'Harrow takeover' });
+      expect(await toItsEnd(w)).toBeLessThan(3);
+      expect(await w.places()).toEqual({ Priya: 'Harrow takeover', 'nobody covers them': 'Harrow takeover', [TOOK]: 'Harrow in June', 'no news': 'Harrow in June' });
+    });
+
+    it('also when only what has no new home is left there, and the name comes from another thing', async () => {
+      const w = await backFromAnother();
+      expect(await toItsEnd(w)).toBe(1);
+      expect(await w.places()).toMatchObject({ Priya: 'Harrow takeover', [ACCOUNT]: 'Harrow takeover', [TOOK]: 'Harrow in June' });
+      // It is a heading like any other again, and goes when it is out of date.
+      await w.add(['harrow | talk | of a takeover', CUSTOMER, 'Harrow takeover']);
+      await toItsEnd(w);
+      for (const value of ['Priya', 'nobody talks']) w.know(value, { page: CUSTOMER, thing: 'Harrow' });
+      await w.correct(['of a takeover'], 'nobody talks');
+      await toItsEnd(w);
+      expect(await w.places()).toMatchObject({ Priya: 'Harrow', 'nobody talks': 'Harrow' });
+    });
+
     it('and its Undo brings back the old one', async () => {
       const w = await withBob(...TAKEOVER);
       w.know(TOOK, { page: CUSTOMER, thing: 'Harrow takeover' });
@@ -872,6 +957,21 @@ describe('a name from what a person corrected', () => {
       await toItsEnd(w);
       expect(w.steps(calls)).toEqual(['check']);
       expect(await w.places()).toMatchObject({ [SICK]: 'Harrow takeover: aside' });
+    });
+
+    it('a correction doesn’t go back to the old name when nothing that shows is left there', async () => {
+      const w = await withBob(...TAKEOVER);
+      for (const value of [TOOK, 'Priya']) w.know(value, { page: CUSTOMER, thing: 'Harrow merger' });
+      await w.add(['harrow | rumour | a merger', CUSTOMER, 'Harrow merger']);
+      await w.correct(['a takeover'], TOOK);
+      await toItsEnd(w);
+      expect(await w.places()).toMatchObject({ [TOOK]: 'Harrow merger', [ACCOUNT]: 'Harrow takeover' });
+      // One correction for two things goes to the first. Nothing that shows is left under the old name.
+      await w.edit((now) => ({ ...now, things: [...now.things].reverse() }));
+      await w.correct(['a merger', ACCOUNT], 'nothing is decided');
+      for (const value of [TOOK, 'Priya', 'nothing is decided']) w.know(value, { page: CUSTOMER, thing: 'Harrow' });
+      await toItsEnd(w);
+      expect(await w.places()).toMatchObject({ [TOOK]: 'Harrow', Priya: 'Harrow' });
     });
 
     it('two don’t hand a correction to each other for good', async () => {

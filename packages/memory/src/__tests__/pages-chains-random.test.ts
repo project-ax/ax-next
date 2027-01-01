@@ -3,8 +3,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { resolveMemoryAccess } from '../access.js';
 import { readAllRows } from '../facts-scan.js';
-import { pageRows, readPagesDoc, type PagesDoc } from '../pages-doc.js';
-import { allIn } from '../pages-names.js';
+import { pageRows, readPagesDoc, usedIn, type PagesDoc } from '../pages-doc.js';
+import { allIn, isOutdated } from '../pages-names.js';
 import { Unusable } from '../pages-prompts.js';
 import { sortPages } from '../pages-sort.js';
 import { randomBelow } from './forgotten-pairs.js';
@@ -13,7 +13,8 @@ import { askedIn, checkedAs, HARMLESS, pagesModel, REFUSED, type Asked, type Pla
 
 /**
  * A pass that has more to do is followed by the next one, at the person's expense.
- * So each chain has to end, whatever the model says. This one gives names again that
+ * So each chain has to end, whatever the model says. And where it ends, a heading
+ * that is out of date has only what no pass can move. This one gives names again that
  * are out of date, refuses, answers half and changes its mind, and some memories are
  * about somebody who has left, whom no pass can name.
  */
@@ -39,6 +40,8 @@ const tally = {
   namedAgain: 0,
   /** One stayed over what nobody can name, and the rest left it. */
   leftInPart: 0,
+  /** A correction was corrected before its check. */
+  correctedTwice: 0,
   refused: 0,
   halfAnswered: 0,
 };
@@ -161,9 +164,11 @@ async function live(seed: number): Promise<void> {
   const fixes: Parameters<typeof undoOf>[0][] = [];
   const change = async (): Promise<void> => {
     const { all, live: inUse } = await rows();
-    const ids = [...inUse];
+    // Ids are random, and a seed has to be the same history each time.
+    const number = (id: string): number => Number(all.get(id)!.value.split(' ').at(-1));
+    const ids = [...inUse].sort((a, b) => number(a) - number(b));
     await aMoment();
-    const what = pick(['correct', 'correct', 'correct', 'correct several', 'undo', 'forget', 'add'] as const);
+    const what = pick(['correct', 'correct', 'correct', 'correct twice', 'correct several', 'undo', 'forget', 'add'] as const);
     if (what === 'add' || ids.length === 0) await add(1 + below(3));
     else if (what === 'forget') await h.forget({ ids: [pick(ids)] });
     else if (what === 'undo') {
@@ -173,10 +178,18 @@ async function live(seed: number): Promise<void> {
       // Mostly what a heading comes from, to something that it doesn't.
       const telling = ids.filter((id) => /takeover|deal/.test(all.get(id)!.value));
       const from = telling.length > 0 && !maybe(4) ? telling : ids;
-      const some = what === 'correct' ? [pick(from)] : from.filter(() => !maybe(3));
-      if (some.length > 0) fixes.push(await h.correct({ ids: some, value: words(maybe(3) ? SAYS : SAYS_OTHERS) }));
+      const some = what === 'correct several' ? from.filter(() => !maybe(3)) : [pick(from)];
+      const value = (): string => words(maybe(3) ? SAYS : SAYS_OTHERS);
+      if (some.length > 0) fixes.push(await h.correct({ ids: some, value: value() }));
+      if (what === 'correct twice') {
+        await aMoment();
+        fixes.push(await h.correct({ ids: fixes.at(-1)!.saved.map(({ id }) => id), value: value() }));
+        tally.correctedTwice += 1;
+      }
     }
-    steps.push(`${what}: ${[...(await rows()).live].filter((id) => !ids.includes(id)).map((id) => all.get(id)?.value ?? 'something new').join()}`);
+    const { all: known, live: then } = await rows();
+    const says = (some: readonly string[]): string => some.map((id) => known.get(id)!.value).join();
+    steps.push(`${what}: not ${says(ids.filter((id) => !then.has(id)))}, but ${says([...then].filter((id) => !ids.includes(id)))}`);
   };
 
   await add(3 + below(8));
@@ -191,6 +204,12 @@ async function live(seed: number): Promise<void> {
     }
     tally.chains += 1;
     tally.passes += passes;
+    const now = await rows();
+    for (const thing of doc?.things ?? []) {
+      if (thing.name === '' || !isOutdated(doc!, thing, now)) continue;
+      const stuck = usedIn(thing, now).map((id) => now.all.get(id)!).filter(({ about }) => !(hasLeft && about === `user:${BOB}`));
+      if (stuck.length > 0) throw new Error(`seed ${seed}: ${stuck.map(({ value }) => value).join()} stays under "${thing.name}"\n${steps.join('\n')}\n${JSON.stringify(doc)}`);
+    }
     // Nothing is new, and a day later there is nothing to pay for.
     const calls = h.anthropicCalls.length;
     const again = await sort();
@@ -209,6 +228,7 @@ describe('pass after pass, with a model that says anything', () => {
     expect(tally.passes).toBeLessThan(tally.chains * 1.1);
     expect(tally.namedAgain).toBeGreaterThan(5);
     expect(tally.leftInPart).toBeGreaterThan(5);
+    expect(tally.correctedTwice).toBeGreaterThan(50);
     expect(tally.refused).toBeGreaterThan(100);
     expect(tally.halfAnswered).toBeGreaterThan(100);
   });
