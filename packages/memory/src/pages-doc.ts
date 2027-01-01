@@ -63,7 +63,8 @@ export interface PageThing {
   /**
    * These have left. While the thing has a name ({@link movedOut}), that can still
    * come from them, and one that has come back stays ({@link toMoveFrom}). When it
-   * has none ({@link partThings}), they tell which things what is `aside` may belong to.
+   * has none ({@link partThings}), they tell where what is `aside` goes: with them, or
+   * with what has come instead of them.
    */
   moved: string[];
 }
@@ -441,7 +442,8 @@ function leaving(thing: PageThing, gone: ReadonlySet<string>): PageThing {
  * was erased.
  *
  * What is for search only may belong to any thing that gets some of the rest. So
- * the ids of the rest stay (`moved`), for a "Forget all of" one of those.
+ * the ids of the rest stay (`moved`): a pass follows them, and until then a "Forget
+ * all of" one of those takes it along.
  */
 export function partThings(doc: PagesDoc, things: readonly string[], rows: PageRows): PagesDoc {
   const isKept = (id: string): boolean => {
@@ -658,8 +660,9 @@ export function corrected(
  * value ("Lisbon") and not a sentence, so it waits to be written, as any new memory does.
  *
  * `isLinked`: the rows say that it replaced the old one. They don't when that was never
- * right, and no later step can tell. So then it has left what they have left (`moved`).
- * Not always: an Undo takes the name from a thing that it has left.
+ * right, and no later step can tell. So then it counts as having left (`moved`) each
+ * other thing that they have left, or where one of them was replaced: one memory can
+ * replace two under two names. Not always: an Undo takes the name from a thing that it has left.
  */
 export function fixed(doc: PagesDoc, olds: readonly string[], saved: string, isLinked: boolean): PagesDoc {
   // A pass can have filed it already, or somebody has taken it back.
@@ -672,7 +675,7 @@ export function fixed(doc: PagesDoc, olds: readonly string[], saved: string, isL
   const list = isAside ? 'aside' : home?.told.includes(old) === true ? 'told' : 'unseen';
   const things = doc.things.map((thing) => {
     if (thing === home) return { ...thing, [list]: [...thing[list], saved] };
-    return !isLinked && thing.moved.some((id) => olds.includes(id)) ? { ...thing, moved: [...thing.moved, saved] } : thing;
+    return !isLinked && namedAfter(thing).some((id) => olds.includes(id)) ? { ...thing, moved: [...thing.moved, saved] } : thing;
   });
   return { ...doc, things, typed: home === undefined || isAside ? doc.typed : [...doc.typed, saved] };
 }
@@ -680,16 +683,23 @@ export function fixed(doc: PagesDoc, olds: readonly string[], saved: string, isL
 /**
  * The Undo of a correction. One that is still waiting for its check was put into
  * a thing that had its name already, so that name can't come from it.
+ *
+ * `back`: what is in use again instead of each. The next pass can give that any
+ * thing, and what is for search only here has to find it there. So it counts as one
+ * that has left this thing (`moved`).
  */
-export function takenBack(doc: PagesDoc, saved: readonly string[]): PagesDoc {
+export function takenBack(doc: PagesDoc, saved: readonly string[], back: ReadonlyMap<string, readonly string[]> = new Map()): PagesDoc {
   const gone = new Set(saved);
   const typed = new Set(doc.typed);
   return typedWithPlace({
     ...doc,
-    things: doc.things.map((thing) => ({
-      ...leaving(thing, gone),
-      lost: thing.lost || namedAfter(thing).some((id) => gone.has(id) && !typed.has(id)),
-    })),
+    things: doc.things.map((thing) => {
+      const rest = leaving(thing, gone);
+      const lost = namedAfter(thing).filter((id) => gone.has(id) && !typed.has(id));
+      if (lost.length === 0) return rest;
+      const others = lost.flatMap((id) => back.get(id) ?? []).filter((id) => !allIn(rest).includes(id));
+      return { ...rest, lost: true, moved: [...new Set([...rest.moved, ...others])] };
+    }),
     loose: doc.loose.filter((id) => !gone.has(id)),
     undone: [...new Set([...doc.undone, ...saved])],
   });

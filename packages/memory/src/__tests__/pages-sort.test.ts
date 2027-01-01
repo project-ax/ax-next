@@ -1126,13 +1126,15 @@ describe('a name from what a person corrected', () => {
     it('in the line of the thing when it is plainly about that one', async () => {
       const w = await waiting();
       w.know('Priya', { page: CUSTOMER, thing: 'Harrow' });
-      await w.add(['harrow | rumour | Carol is ill', 'private', 'Harrow takeover']);
+      await w.add(['harrow | rumour | Carol is ill', 'private', 'Harrow takeover'], ['priya | desk | by the door', CUSTOMER, 'Harrow takeover']);
       await w.sort();
+      // Under a second heading, or nobody would have to ask.
+      w.know('by the door', { page: CUSTOMER, thing: 'Desk' });
       await w.correct(['a takeover'], 'a merger');
       stop(w);
       await expect(w.sort()).rejects.toThrow();
       await forgetAll(w, 'Harrow');
-      expect(await inUse(w)).toEqual([]);
+      expect(await inUse(w)).toEqual(['by the door']);
       expect((await pages(w)).forgotten.map(({ thing, ids }) => [thing, ids.length])).toEqual(
         expect.arrayContaining([
           ['Harrow', 3],
@@ -1152,6 +1154,20 @@ describe('a name from what a person corrected', () => {
       await expect(w.sort()).rejects.toThrow();
       await forgetAll(w, 'Harrow');
       expect(await inUse(w)).toEqual(['Priya']);
+    });
+
+    it('also when a line has come back where it waits', async () => {
+      const w = await waiting();
+      await w.add(['harrow | meeting | every Tuesday', CUSTOMER, 'Harrow takeover']);
+      await w.sort();
+      await w.forget('every Tuesday');
+      await w.correct(['a takeover'], 'a merger');
+      stop(w);
+      await expect(w.sort()).rejects.toThrow();
+      await w.unforget('every Tuesday');
+      expect(await w.places()).toMatchObject({ [ILL]: ': aside', 'every Tuesday': '' });
+      await forgetAll(w, 'Harrow');
+      expect(await inUse(w)).toEqual(['Priya', 'every Tuesday']);
     });
 
     /** Bob has left, so what is about Bob can't leave the old heading. */
@@ -1238,8 +1254,17 @@ describe('a name from what a person corrected', () => {
       };
       const learn = async (w: World, value: string): Promise<void> => void (await w.add([`${me} | works_at | ${value}`, YOU, value, { slot: 'works_at' }]));
       type Case = [what: string, now: string, replaced: () => Promise<World>, stays?: string[]];
+      const aboutEach = (thing: unknown): Say => ({ step, values }) =>
+        step === 'aside' ? JSON.stringify({ notes: values.map((_, at) => ({ n: at + 1, thing })) }) : undefined;
+      /** It sees the names of the headings and nothing else, so it can't know that Brackwell Mills is Stanmore Textiles now. */
+      const MODELS: [what: string, say: Say | undefined][] = [
+        ['knows', undefined],
+        ['says "none"', aboutEach(null)],
+        ['refuses', refusing('aside', [SICK])],
+        ['can’t be read', aboutEach('Harrow')],
+      ];
 
-      it.each<Case>([
+      const CASES: Case[] = [
         ...REASONS.flatMap((reason): Case[] => [
           [
             `one line, by the agent, ${reason}`,
@@ -1408,11 +1433,14 @@ describe('a name from what a person corrected', () => {
             return w;
           },
         ],
-      ])('%s', async (_what, now, replaced, stays = []) => {
+      ];
+      it.each(CASES.flatMap(([what, ...rest]) => MODELS.map(([model, say]) => [what, model, say, ...rest] as const)))('%s, and the model %s', async (_what, _model, say, now, replaced, stays = []) => {
         const w = await replaced();
-        // Once somebody asks, the model says that it is about the new one.
         w.know(SICK, { page: 'private', thing: now.startsWith('Harrow') ? 'Harrow' : now });
+        w.say = say;
+        const calls = w.calls();
         while ((await w.sort()).more);
+        const steps = w.steps(calls);
         await isQuiet(w);
         const [before, places, shows] = [await inUse(w), await w.places(), (await pages(w)).topics];
         expect(before).toContain(SICK);
@@ -1427,6 +1455,256 @@ describe('a name from what a person corrected', () => {
         await w.h.bus.call('memory:unforget', w.ctx, { ids });
         expect([await inUse(w), await w.places(), (await pages(w)).topics]).toEqual([before, places, shows]);
         expect((await pages(w)).forgotten).toEqual([]);
+        // All that was under the old heading and has one now is under the same, so nobody had to ask.
+        expect(steps).not.toContain('aside');
+      });
+
+      describe('and that is under several headings', () => {
+        /** A line for each of these, oldest first, all under "Harrow takeover" with the private one. Then the takeover is forgotten, so that name goes. */
+        const parted = async (...lines: [value: string, goesTo: string][]): Promise<World> => {
+          const w = await sorted(...lines.map(([value], at): Memory => [`harrow | note_${at} | ${value}`, CUSTOMER, 'Harrow takeover']));
+          for (const [value, thing] of lines) w.know(value, { page: CUSTOMER, thing });
+          await w.forget('a takeover');
+          return w;
+        };
+        const DONT_KNOW = MODELS.slice(1);
+
+        it('the model is asked, and what it says counts', async () => {
+          const w = await parted(['Priya', 'Priya'], ['20k', 'Money'], ['in two parts', 'Money']);
+          w.know(SICK, { page: 'private', thing: 'Priya' });
+          const calls = w.calls();
+          while ((await w.sort()).more);
+          expect(w.steps(calls).filter((step) => step === 'aside')).toHaveLength(1);
+          expect((await w.places())[SICK]).toBe('Priya: aside');
+        });
+
+        it.each(DONT_KNOW)('it goes with most of them when the model %s', async (_model, say) => {
+          const w = await parted(['20k', 'Money'], ['in two parts', 'Money'], ['Priya', 'Priya']);
+          w.say = say;
+          while ((await w.sort()).more);
+          expect(await w.places()).toMatchObject({ Priya: 'Priya', '20k': 'Money', [SICK]: 'Money: aside' });
+          await isQuiet(w);
+          const before = await inUse(w);
+          const ids = await forgetAll(w, 'Money');
+          expect(await inUse(w)).toEqual(['Priya']);
+          await w.h.bus.call('memory:unforget', w.ctx, { ids });
+          expect(await inUse(w)).toEqual(before);
+          expect((await w.places())[SICK]).toBe('Money: aside');
+        });
+
+        it.each(DONT_KNOW.flatMap(([model, say]) => [false, true].map((isReversed) => [model, isReversed, say] as const)))(
+          'of two with as many it goes with the newest when the model %s, whatever their order (%s)',
+          async (_model, isReversed, say) => {
+            const w = await parted(['20k', 'Money'], ['Priya', 'Priya']);
+            stop(w);
+            await expect(w.sort()).rejects.toThrow();
+            expect((await w.places())[SICK]).toBe(': aside');
+            if (isReversed) await w.edit((now) => ({ ...now, things: [...now.things].reverse() }));
+            w.say = say;
+            while ((await w.sort()).more);
+            expect((await w.places())[SICK]).toBe('Priya: aside');
+          },
+        );
+
+        it.each([MODELS[1]!, MODELS[3]!])('a new one had no heading, so it is about none when the model %s', async (_model, say) => {
+          const w = await parted(['20k', 'Money'], ['Priya', 'Priya']);
+          await w.add([`${me} | allergy | nuts`, 'private', 'Money']);
+          w.say = say;
+          while ((await w.sort()).more);
+          expect(await w.places()).toMatchObject({ [SICK]: 'Priya: aside', nuts: 'loose' });
+        });
+
+        it('one about somebody whom nobody can name waits for that name, and nobody is asked', async () => {
+          const w = await sorted(
+            ['harrow | price | 20k', CUSTOMER, 'Harrow takeover'],
+            [`user:${BOB} | note | ${ILL}`, 'private', 'Harrow takeover', { owner: BOB }],
+          );
+          w.know('20k', { page: CUSTOMER, thing: 'Money' });
+          w.know(ILL, { page: 'private', thing: 'Money' });
+          w.say = aboutEach(null);
+          bobHasLeft = true;
+          await w.correct(['a takeover'], INDEPENDENT);
+          while ((await w.sort()).more);
+          expect(await w.places()).toMatchObject({ [SICK]: 'Harrow: aside', [ILL]: ': aside' });
+          await isQuiet(w);
+          bobHasLeft = false;
+          w.say = undefined;
+          await w.sort();
+          expect((await w.places())[ILL]).toBe('Money: aside');
+        });
+      });
+
+      it('one about somebody whom nobody can name goes along too, because nobody is asked', async () => {
+        const w = await sorted([`user:${BOB} | note | ${ILL}`, 'private', 'Harrow takeover', { owner: BOB }]);
+        bobHasLeft = true;
+        await w.correct(['a takeover'], INDEPENDENT);
+        while ((await w.sort()).more);
+        expect((await w.places())[ILL]).toBe('Harrow: aside');
+      });
+
+      it('it waits with the others while a pass hasn’t got to them, and nobody is asked', async () => {
+        const w = await sorted(['harrow | price | 20k', CUSTOMER, 'Harrow takeover']);
+        await w.forget('a takeover');
+        w.know('20k', { page: CUSTOMER, thing: 'Money' });
+        // All of the first chunk, and there are calls for one.
+        await w.add(...manyFacts(38, () => 'Crowd'));
+        w.say = aboutEach(null);
+        const calls = w.calls();
+        expect(await w.sort({ callsLeft: 100 })).toMatchObject({ more: true });
+        expect(Object.keys(await w.places())).not.toContain('20k');
+        expect((await w.places())[SICK]).toBe(': aside');
+        while ((await w.sort()).more);
+        expect((await w.places())[SICK]).toBe('Money: aside');
+        expect(w.steps(calls)).not.toContain('aside');
+      });
+
+      it('it waits with one that no pass can file, and nobody is asked', async () => {
+        const w = await sorted([`user:${BOB} | covers | the account`, CUSTOMER, 'Harrow takeover', { owner: BOB }]);
+        bobHasLeft = true;
+        await w.forget('a takeover');
+        w.say = aboutEach(null);
+        const calls = w.calls();
+        expect(await w.sort()).toMatchObject({ more: false });
+        expect(await w.places()).toMatchObject({ [SICK]: ': aside' });
+        await isQuiet(w);
+        bobHasLeft = false;
+        w.know('the account', { page: CUSTOMER, thing: 'Harrow' });
+        while ((await w.sort()).more);
+        expect((await w.places())[SICK]).toBe('Harrow: aside');
+        expect(w.steps(calls)).not.toContain('aside');
+      });
+
+      it('a line that the same pass finds to be private has its place first, so nothing is left for a visit', async () => {
+        const w = await sorted(...FELLSIDE, ['harrow | contact | Priya', CUSTOMER, 'Harrow takeover']);
+        await w.forget('a takeover');
+        w.know('Priya', { page: 'private', thing: 'Fellside' });
+        w.know(SICK, { page: 'private' });
+        expect(await w.sort()).toMatchObject({ more: false });
+        expect(await w.places()).toMatchObject({ Priya: 'Fellside: aside', [SICK]: 'Fellside: aside' });
+        await isQuiet(w);
+      });
+
+      it('it waits for one that waits itself, because that is private by now', async () => {
+        const w = await sorted(...FELLSIDE, ['harrow | contact | Priya', CUSTOMER, 'Harrow takeover'], ['harrow | rumour | Carol is ill', 'private', 'Harrow takeover']);
+        const [sick, priya, march, carol] = [await w.idOf(SICK), await w.idOf('Priya'), await w.idOf('March'), await w.idOf('Carol is ill')];
+        await w.forget('a takeover');
+        // Two headings have gone. Of the first only Priya is left, which was private under the second, and that one had March.
+        await w.edit((now) => {
+          const [first, ...others] = now.things;
+          const parted = { ...first!, name: '', sentences: [], left: [], unseen: [] };
+          return { ...now, things: [...others, { ...parted, id: 'one', aside: [sick], moved: [priya] }, { ...parted, id: 'two', aside: [priya, carol], moved: [march] }] };
+        });
+        w.say = aboutEach(null);
+        const calls = w.calls();
+        while ((await w.sort()).more);
+        await w.sort();
+        expect(await w.places()).toMatchObject({ Priya: 'Fellside: aside', 'Carol is ill': 'Fellside: aside', [SICK]: 'Fellside: aside' });
+        expect(w.steps(calls)).not.toContain('aside');
+      });
+
+      it('with all of it forgotten it is asked about, and can be about none', async () => {
+        const w = await sorted(...FELLSIDE);
+        const old = await w.idOf('a takeover');
+        await w.forget('a takeover');
+        await w.h.bus.call('memory:facts:erase', w.ctx, { ids: [old] });
+        w.say = aboutEach(null);
+        const calls = w.calls();
+        await w.sort();
+        expect(w.steps(calls)).toEqual(['aside']);
+        expect((await w.places())[SICK]).toBe('loose');
+        await isQuiet(w);
+      });
+
+      it('it waits while the heading of the others can’t be offered, and nobody is asked', async () => {
+        const w = await sorted([`user:${BOB} | covers | the account`, CUSTOMER, 'Harrow takeover', { owner: BOB }]);
+        const [sick, account] = [await w.idOf(SICK), await w.idOf('the account')];
+        // As when another heading of both has gone, and the pass had stopped once the line had this one.
+        await w.edit((now) => {
+          const [first] = now.things;
+          const parted = { ...first!, id: 'parted', name: '', sentences: [], left: [], unseen: [], aside: [sick], moved: [account] };
+          return { ...now, things: [{ ...first!, aside: [] }, parted] };
+        });
+        bobHasLeft = true;
+        w.say = aboutEach(0);
+        const calls = w.calls();
+        await w.correct(['a takeover'], INDEPENDENT);
+        while ((await w.sort()).more);
+        const places = { [INDEPENDENT]: 'Harrow', 'the account': 'Harrow takeover', [SICK]: ': aside' };
+        expect(await w.places()).toMatchObject(places);
+        await isQuiet(w);
+        const ids = await forgetAll(w, 'Harrow takeover');
+        expect(await inUse(w)).toEqual([INDEPENDENT]);
+        await w.h.bus.call('memory:unforget', w.ctx, { ids });
+        expect(await w.places()).toMatchObject(places);
+        // Once it has a heading that can be offered, both are there.
+        bobHasLeft = false;
+        w.say = undefined;
+        w.know('the account', { page: CUSTOMER, thing: 'Harrow' });
+        while ((await w.sort()).more);
+        expect(await w.places()).toEqual({ [INDEPENDENT]: 'Harrow', 'the account': 'Harrow', [SICK]: 'Harrow: aside' });
+        expect(w.steps(calls)).not.toContain('aside');
+      });
+
+      // The line comes back where the model says now, and the private one had gone along with the other.
+      describe('and the Undo of that after a pass', () => {
+        type How = 'dialog' | Reason;
+        const HOWS: How[] = ['dialog', ...REASONS];
+        const replace = async (w: World, old: string, value: string, how: How): Promise<() => Promise<unknown>> => {
+          if (how !== 'dialog') {
+            const fix = await fixInChat(w.h, old, value, how);
+            return () => w.h.uncorrect(fix);
+          }
+          const out = await w.correct([old], value);
+          return () => w.undo(out);
+        };
+        const sortAgain = async (w: World): Promise<void> => {
+          while ((await w.sort()).more);
+          await isQuiet(w);
+        };
+
+        it.each(HOWS.flatMap((how) => MODELS.slice(1).map(([model, say]) => [how, model, say] as const)))('one, %s, and the model %s', async (how, _model, say) => {
+          const w = await sorted(...FELLSIDE);
+          w.say = say;
+          const undo = await replace(w, 'a takeover', INDEPENDENT, how);
+          await sortAgain(w);
+          expect((await w.places())[SICK]).toBe('Harrow: aside');
+          await undo();
+          await sortAgain(w);
+          const { 'a takeover': name, [SICK]: aside } = await w.places();
+          expect([name, aside]).toEqual(['Harrow takeover', 'Harrow takeover: aside']);
+          await forgetAll(w, 'Harrow takeover');
+          expect(await inUse(w)).toEqual(['March', 'Maria']);
+        });
+
+        const STEPS: Step[] = ['check', 'home', 'group', 'topic', 'write'];
+        it.each(HOWS.flatMap((how) => STEPS.map((step) => [how, step] as const)))('one, %s, while a pass is at "%s"', async (how, step) => {
+          const w = await sorted(...FELLSIDE);
+          const undo = await replace(w, 'a takeover', INDEPENDENT, how);
+          const atStep = during(step, async () => void (await undo()));
+          w.say = async (asked, call) => (await atStep(asked, call)) ?? aboutEach(null)(asked, call);
+          await w.sort();
+          expect((await w.rows()).live).toContain(await w.idOf('a takeover'));
+          await sortAgain(w);
+          expect(await w.places()).toMatchObject({ 'a takeover': 'Harrow takeover', [SICK]: 'Harrow takeover: aside' });
+        });
+
+        it.each(HOWS.flatMap((first) => HOWS.map((second) => [first, second] as const)))('two, %s and then %s, and both are taken back', async (first, second) => {
+          const w = await sorted(...FELLSIDE);
+          w.say = aboutEach(null);
+          w.know(INDEPENDENT, { page: CUSTOMER, thing: 'Independent Harrow' });
+          const undoFirst = await replace(w, 'a takeover', INDEPENDENT, first);
+          await sortAgain(w);
+          w.know(LATER, { page: CUSTOMER, thing: 'Harrow sale' });
+          const undoSecond = await replace(w, INDEPENDENT, LATER, second);
+          await sortAgain(w);
+          expect((await w.places())[SICK]).toBe('Harrow sale: aside');
+          await undoSecond();
+          await sortAgain(w);
+          expect((await w.places())[SICK]).toBe('Independent Harrow: aside');
+          await undoFirst();
+          await sortAgain(w);
+          expect((await w.places())[SICK]).toBe('Harrow takeover: aside');
+        });
       });
 
       // Of one that was never right, the heading goes with the fix: its name can't come from that.
@@ -1449,6 +1727,33 @@ describe('a name from what a person corrected', () => {
         while ((await w.sort()).more);
         expect(await names()).toEqual(before);
       });
+
+      it.each(REASONS.flatMap((first) => REASONS.map((second) => [first, second] as const)))(
+        'lines under two headings at once, and what the agent then saved instead of the new one: %s, and %s',
+        async (first, second) => {
+          const w = await world([
+            ['harrow | stage | the talks', CUSTOMER, 'Plans'],
+            ['harrow | price | the offer', CUSTOMER, 'Money'],
+            [`${me} | note | ${SICK}`, 'private', 'Money'],
+            [`${me} | note | ${ILL}`, 'private', 'Plans'],
+          ]);
+          await w.sort();
+          w.say = aboutEach(null);
+          w.know('the contract', { page: CUSTOMER, thing: 'Harrow contract' });
+          await w.correct(['the talks', 'the offer'], 'the contract');
+          while ((await w.sort()).more);
+          for (const [old, value, reason] of [['the contract', 'a merger', first], ['a merger', 'for sale', second]] as const) {
+            w.know(value, { page: CUSTOMER, thing: value });
+            await fixInChat(w.h, old, value, reason);
+            while ((await w.sort()).more);
+          }
+          expect(await inUse(w)).toEqual(['for sale', ILL, SICK]);
+          const ids = await forgetAll(w, (await w.places())['for sale']!);
+          expect(await inUse(w)).toEqual([]);
+          await w.h.bus.call('memory:unforget', w.ctx, { ids });
+          expect(await inUse(w)).toEqual(['for sale', ILL, SICK]);
+        },
+      );
 
       // The new one can be under one heading only, and the name of the other can still stand. What is private there waits for good.
       it.each([
@@ -2924,7 +3229,7 @@ describe('what a person typed', () => {
     expect(await w.sort()).toMatchObject({ more: false, filed: 1 });
     expect(w.asked(calls).filter(({ step }) => step === 'check').map(({ values }) => values)).toEqual([['Maria']]);
     expect(await w.page()).toEqual({ Harrow: ['About Maria.'] });
-    expect((await w.places())[text]).toBe('loose');
+    expect((await w.places())[text]).toBe('Harrow: aside');
     calls = w.calls();
     expect(await w.sort()).toEqual({ more: false, filed: 0, written: 0 });
     expect(w.calls()).toBe(calls);
@@ -3322,8 +3627,8 @@ describe('who reads it', () => {
       await w.sort();
       const bob = 'Harrow, and is ill';
       expect((await w.places())[bob]).toBe('Harrow takeover: aside');
-      for (const value of ['Priya', bob]) w.know(value, { page: CUSTOMER, thing: 'Harrow' });
-      w.know('It is a merger.', { page: CUSTOMER, thing: 'Harrow' });
+      for (const value of ['It is a merger.', bob]) w.know(value, { page: CUSTOMER, thing: 'Harrow' });
+      w.know('Priya', { page: CUSTOMER, thing: 'Priya' });
       isDown = true;
       await w.correct(['a takeover'], 'It is a merger.');
       expect(await w.sort()).toMatchObject({ more: false });
@@ -3337,7 +3642,7 @@ describe('who reads it', () => {
       await w.sort();
       expect(w.steps(calls)).toEqual(['aside']);
       expect((await w.places())[bob]).toBe('Harrow: aside');
-      expect(Object.keys(await w.page())).toEqual(['Fellside', 'Harrow']);
+      expect(Object.keys(await w.page())).toEqual(['Fellside', 'Harrow', 'Priya']);
       expect(JSON.stringify(await w.page())).not.toContain('is ill');
     });
 

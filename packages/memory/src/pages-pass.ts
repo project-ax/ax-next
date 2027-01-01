@@ -8,15 +8,19 @@ import {
   changePagesDoc,
   pagesFor,
   pageRows,
+  newestFirst,
   placesIn,
   readPagesDoc,
+  shown,
   toMoveFrom,
   unforgot,
   without,
+  type Home,
   type PageRows,
   type PagesDoc,
   type PageThing,
 } from './pages-doc.js';
+import { allIn, isOutdated, ownIn, wasTakenFrom } from './pages-names.js';
 import { askEach, MOST_CALLS, type Prompt, type Reader } from './pages-prompts.js';
 import { pagesAudience } from './pages-topics.js';
 import { isRecord } from './snapshots.js';
@@ -214,6 +218,76 @@ export function movable(
   labels: ReadonlyMap<string, string>,
 ): PageThing[] {
   return doc.things.filter((thing) => toMove.includes(thing.id) && withNames(toMoveFrom(thing, rows), rows, labels).length > 0);
+}
+
+/**
+ * The things a note can go to: all that show, under a name that isn't out of date. One with nothing of its own live is
+ * on no page and only waits. When something was taken away from it, its name can
+ * hold a forgotten word, and a model must not read that. What went there would
+ * also be sorted twice, because then its name no longer stands.
+ */
+export function thingsOnOffer({ doc, rows }: Pick<Pass, 'doc' | 'rows'>): PageThing[] {
+  return doc.things.filter(
+    (thing) =>
+      shown(thing, rows) !== undefined &&
+      (ownIn(thing).some((id) => rows.live.has(id)) || !wasTakenFrom(thing, rows)) &&
+      !isOutdated(doc, thing, rows),
+  );
+}
+
+/**
+ * What a pass does with each memory for search only whose thing was parted (`aside`
+ * in `workIn`). The others from there have a thing by now, or what replaced them has
+ * (`moved`). A model can't know that: it sees names, and the memory may say the old one.
+ *
+ * `withOthers`: they are all in one thing, so it goes there too, and nobody is asked.
+ * `toAsk`: they are in several, or in none. Each with where it goes when the model
+ * doesn't know: to the thing that has most of them, and of two with as many to the one
+ * that has the newest. About none only when none of them has a thing.
+ *
+ * One in neither waits, and that is no work: one of the others has no place yet, or
+ * their thing can't be offered now. Or the model would have to be asked, and nobody
+ * can name whom it is about.
+ */
+export function toPutAside(
+  doc: PagesDoc,
+  rows: PageRows,
+  labels: ReadonlyMap<string, string>,
+): { withOthers: Map<string, Home>; toAsk: Map<string, Home> } {
+  const withOthers = new Map<string, Home>();
+  const toAsk = new Map<string, Home>();
+  const things = doc.things.filter(({ name }) => name !== '');
+  // Without those that wait themselves.
+  const placed = new Set(placesIn({ ...doc, things }));
+  const onOffer = thingsOnOffer({ doc, rows });
+  // Taken back since these rows were read: what is in use again instead isn't in them.
+  const isOld = doc.undone.some((id) => rows.live.has(id));
+  for (const { name, aside, moved } of doc.things) {
+    const waiting = name === '' ? aside.filter((id) => rows.live.has(id)) : [];
+    if (waiting.length === 0) continue;
+    const others = newestFirst([...new Set(moved.flatMap((id) => inUseFor(id, rows) ?? []))], rows);
+    const theirs = things
+      .map((thing) => ({ thing, here: others.filter((id) => allIn(thing).includes(id)) }))
+      .filter(({ here }) => here.length > 0);
+    theirs.sort((a, b) => b.here.length - a.here.length || others.indexOf(a.here[0]!) - others.indexOf(b.here[0]!));
+    const best = theirs.find(({ thing }) => onOffer.includes(thing))?.thing;
+    if (best === undefined && (theirs.length > 0 || isOld || others.some((id) => !placed.has(id)))) continue;
+    const home: Home = best === undefined ? 'search' : { thing: best.id, aside: true };
+    if (theirs.length === 1) for (const id of waiting) withOthers.set(id, home);
+    else for (const id of withNames(waiting, rows, labels)) toAsk.set(id, home);
+  }
+  return { withOthers, toAsk };
+}
+
+/** What is in use now instead of this one, or itself. */
+function inUseFor(id: string, rows: PageRows): string | undefined {
+  const passed = new Set<string>();
+  let now: string | undefined = id;
+  while (now !== undefined && !rows.live.has(now) && !passed.has(now)) {
+    passed.add(now);
+    now = rows.all.get(now)?.closedBy;
+  }
+  return now !== undefined && rows.live.has(now) ? now : undefined;
 }
 
 function idsIn(doc: PagesDoc): string[] {

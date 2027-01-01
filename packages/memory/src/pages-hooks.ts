@@ -28,7 +28,7 @@ import {
   type ShownThing,
 } from './pages-doc.js';
 import { allIn, isCalledBy, isOutdated, namedAfter, ownIn } from './pages-names.js';
-import { liveLabels, movable, withNames } from './pages-pass.js';
+import { liveLabels, movable, toPutAside, withNames } from './pages-pass.js';
 import { pagesAudience, topicsFor } from './pages-topics.js';
 import type { PagesWorker } from './pages-worker.js';
 import { PLUGIN_NAME } from './plugin-name.js';
@@ -69,8 +69,11 @@ export interface PagesChanges {
    * Only this says so when the old one was never right: then nothing on the two rows links them.
    */
   fixed(ctx: AgentContext, access: MemoryAccess, old: string, saved: string): Promise<void>;
-  /** Only what the store really took back. Any other is still live, and would be new work in every pass. */
-  takenBack(ctx: AgentContext, access: MemoryAccess, saved: readonly string[]): Promise<void>;
+  /**
+   * Only what the store really took back, each with what it opened again instead. Any other is still live, and would be
+   * new work in every pass.
+   */
+  takenBack(ctx: AgentContext, access: MemoryAccess, back: ReadonlyMap<string, readonly string[]>): Promise<void>;
   /** All that the store opened again, or a live one could be refused in every pass. */
   unforgot(ctx: AgentContext, ids: readonly string[]): Promise<void>;
   forgotThing(ctx: AgentContext, thing: string, ids: readonly string[]): Promise<void>;
@@ -113,8 +116,8 @@ export function createPagesChanges(bus: HookBus, worker: PagesWorker): PagesChan
       void over?.then(file);
     },
     // Also when there is no document for these readers yet, or Recently forgotten would list what nobody forgot.
-    takenBack: (ctx, access, saved) =>
-      change(ctx, (doc) => takenBack(pagesFor(pagesAudience(access), doc), saved)),
+    takenBack: (ctx, access, back) =>
+      change(ctx, (doc) => takenBack(pagesFor(pagesAudience(access), doc), [...back.keys()], back)),
     unforgot: (ctx, ids) => change(ctx, (doc) => doc && unforgot(doc, ids)),
     forgotThing: (ctx, thing, ids) => change(ctx, (doc) => doc && forgotThing(doc, thing, ids, new Date().toISOString())),
   };
@@ -186,8 +189,9 @@ export function registerMemoryPages(bus: HookBus, worker: PagesWorker, changes: 
     const { fresh, aside, typed, toPart, toMove, toWrite } = workIn(doc, rows);
     // One that a pass leaves out isn't still to be sorted, or the page would say so for good, and start one pass after the other.
     const labels = fresh.length + aside.length + toMove.length === 0 ? new Map<string, string>() : await liveLabels(bus, ctx, access, rows);
-    const [unsorted, toPutAside] = [withNames(fresh, rows, labels), withNames(aside, rows, labels)];
-    const hasWork = [unsorted, toPutAside, typed, toPart, movable(doc, toMove, rows, labels), toWrite].some((work) => work.length > 0);
+    const unsorted = withNames(fresh, rows, labels);
+    const { withOthers, toAsk } = toPutAside(doc, rows, labels);
+    const hasWork = [unsorted, [...withOthers, ...toAsk], typed, toPart, movable(doc, toMove, rows, labels), toWrite].some((work) => work.length > 0);
     if (hasWork) {
       // Without a document the last pass was for other readers, so its rest doesn't count.
       if (isNew && !wasSorting && !isSorting()) worker.now(ctx);

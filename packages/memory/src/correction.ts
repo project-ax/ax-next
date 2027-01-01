@@ -197,7 +197,8 @@ export function registerMemoryCorrection(
     saved: MemoryUncorrectInput['saved'],
     hookName: string,
   ): Promise<boolean> => {
-    const reverted: string[] = [];
+    /** Each with what is open again instead. */
+    const reverted = new Map<string, readonly string[]>();
     try {
       for (const { id, replaced } of saved) {
         const raw = await bus.call<unknown, { reverted?: unknown; restored?: unknown } | null>(
@@ -219,16 +220,16 @@ export function registerMemoryCorrection(
             message: `${FACTS_REVERT_HOOK} returned no reverted/restored lists`,
           });
         }
-        reverted.push(...(result.reverted as string[]));
+        for (const one of result.reverted as string[]) reverted.set(one, result.restored as string[]);
       }
     } finally {
       // Even when a later one failed: neither the files nor the pages may keep the others.
-      if (reverted.length > 0) {
+      if (reverted.size > 0) {
         onFactsChanged(ctx);
         await pages.takenBack(ctx, access, reverted);
       }
     }
-    return reverted.length > 0;
+    return reverted.size > 0;
   };
 
   // ---------------------------------------------------------------

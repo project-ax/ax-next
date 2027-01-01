@@ -515,6 +515,25 @@ describe('a write', () => {
     expect(next.things[0]!.sentences.map((s) => s.text)).not.toContain('Merged.');
   });
 
+  it('taken back after its check: what is open again has left each thing that had it, if it isn’t there', () => {
+    const other = thingOf({ id: 'other', name: 'Harrow', left: ['n'], aside: ['s'] });
+    const parted = thingOf({ id: 'parted', name: '', aside: ['p'], moved: ['n', 'm'] });
+    const two = { ...doc, things: [...doc.things, other, parted] };
+    const next = takenBack(two, ['n'], new Map([['n', ['c']]]));
+    expect(next.things.slice(1)).toEqual([
+      { ...other, left: [], lost: true, moved: ['c'] },
+      { ...parted, lost: true, moved: ['m', 'c'] },
+    ]);
+    // Nothing of it was in the first one.
+    expect(next.things[0]).toEqual(two.things[0]);
+    // One that is there hasn't left, or no pass would ever move it again.
+    const both = { ...doc, things: [{ ...doc.things[0]!, left: [...doc.things[0]!.left, 'n'] }] };
+    expect(takenBack(both, ['n'], new Map([['n', ['c']]])).things).toEqual([{ ...doc.things[0]!, lost: true }]);
+    // And before its check it was never more than a guest.
+    const guest = takenBack({ ...two, typed: ['n'] }, ['n'], new Map([['n', ['c']]]));
+    expect(guest.things.slice(1)).toEqual([{ ...other, left: [] }, { ...parted, moved: ['m'] }]);
+  });
+
   it('taken back, then un-forgotten', () => {
     const undone = takenBack(corrected(doc, ['c'], ['n'], 'Tom runs the account.'), ['n']);
     const homes = new Map<string, Home>([['n', { thing: 'fellside' }]]);

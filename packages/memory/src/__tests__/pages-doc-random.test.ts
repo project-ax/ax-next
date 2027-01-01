@@ -780,7 +780,8 @@ function live(seed: number, changes: number, fromHalf = false): void {
   const undoFix = (saved: readonly string[]): void => {
     // One that was replaced or forgotten since isn't taken back.
     const back = saved.filter((id) => store.has(id) && store.get(id)!.until === undefined);
-    const olds = stored().filter((one) => one.closedBy !== undefined && back.includes(one.closedBy)).map((one) => one.id);
+    const instead = new Map(back.map((id) => [id, stored().filter((one) => one.closedBy === id).map((one) => one.id)]));
+    const olds = [...instead.values()].flat();
     if (back.length === 0) return;
     for (const id of olds) reopen(id);
     for (const id of back) {
@@ -790,7 +791,12 @@ function live(seed: number, changes: number, fromHalf = false): void {
       if (waiting.has(id)) for (const ids of gave.values()) ids.delete(id);
       else {
         takenAway.add(id);
-        for (const t of pages.things) if (hadIn(t).includes(id)) poorer.add(t.id);
+        for (const t of pages.things) {
+          if (!hadIn(t).includes(id)) continue;
+          poorer.add(t.id);
+          // What is back can go to another thing now.
+          for (const old of instead.get(id)!) if (!all(t).includes(old)) leftIt.set(t.id, (leftIt.get(t.id) ?? new Set()).add(old));
+        }
       }
       for (const ids of leftIt.values()) ids.delete(id);
       offPage.delete(id);
@@ -798,7 +804,7 @@ function live(seed: number, changes: number, fromHalf = false): void {
     }
     const busy = beingWritten();
     if (back.some((id) => busy.has(id))) tally.undoneMeanwhile += 1;
-    step(`undo ${back.join()}: ${olds.join()} back`, takenBack(pages, back), back);
+    step(`undo ${back.join()}: ${olds.join()} back`, takenBack(pages, back, instead), back);
   };
   const unforget = (ids: readonly string[]): void => {
     // The app never offers to bring back what a person took back themselves. If somebody does, no pass is out.

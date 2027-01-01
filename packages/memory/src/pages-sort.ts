@@ -19,8 +19,8 @@ import {
   type PageThing,
   type Written,
 } from './pages-doc.js';
-import { allIn, isOutdated, nameStands, ownIn, wasTakenFrom } from './pages-names.js';
-import { movable, PAGES_GONE, startPass, withNames, type Pass, type PassDeps } from './pages-pass.js';
+import { allIn, isOutdated, nameStands, ownIn } from './pages-names.js';
+import { movable, PAGES_GONE, startPass, thingsOnOffer, toPutAside, withNames, type Pass, type PassDeps } from './pages-pass.js';
 import {
   askEach,
   asidePrompt,
@@ -125,9 +125,7 @@ async function sortAll(pass: Pass): Promise<void> {
 
   const { onPage, offPage, passed } = await check(pass, named.slice(0, MOST_NEW), typed);
   await fileOnPages(pass, onPage);
-  // With those whose thing was parted, by this pass or before it.
-  const { aside } = workIn(pass.doc, pass.rows);
-  await putAside(pass, [...offPage, ...notesOf(pass, withNames(aside, pass.rows, pass.who.labels))]);
+  await putAside(pass, offPage);
 
   const left = { ...workIn(pass.doc, pass.rows), toMove: toBeMoved(pass).map(({ id }) => id) };
   // What was private took a word of its thing's name along. Until the next pass that is on no page, and somebody has just
@@ -327,22 +325,6 @@ function withReplaced(
   return { homes, others };
 }
 
-/**
- * The things a note can go to: all that show, under a name that isn't out of date. One with nothing of its own live is
- * on no page and only waits. When something was taken away from it, its name can
- * hold a forgotten word, and a model must not read that. What went there would
- * also be sorted twice, because then its name no longer stands.
- */
-function thingsOnOffer(pass: Pass): PageThing[] {
-  const { rows } = pass;
-  return pass.doc.things.filter(
-    (thing) =>
-      shown(thing, rows) !== undefined &&
-      (ownIn(thing).some((id) => rows.live.has(id)) || !wasTakenFrom(thing, rows)) &&
-      !isOutdated(pass.doc, thing, rows),
-  );
-}
-
 /** With the start of what its page says: two sentences, or its two newest memories. */
 function listedOf(pass: Pass, thing: PageThing): ListedThing {
   const says = (shown(thing, pass.rows)?.sentences ?? [])
@@ -441,14 +423,22 @@ async function makeThings(pass: Pass, notes: readonly ExportFact[], homes: Map<s
   });
 }
 
-/** Notes for search only, each with the thing it is forgotten with. */
-async function putAside(pass: Pass, notes: readonly ExportFact[]): Promise<void> {
+/** New ones first. One that waits since its thing was parted, by this pass or before it, can belong where they go. */
+async function putAside(pass: Pass, fresh: readonly ExportFact[]): Promise<void> {
+  await findAside(pass, fresh);
+  const { withOthers, toAsk } = toPutAside(pass.doc, pass.rows, pass.who.labels);
+  await file(pass, withOthers);
+  await findAside(pass, notesOf(pass, [...toAsk.keys()]), toAsk);
+}
+
+/** Notes for search only, each with the thing it is forgotten with. `unknown`: where one goes when the model doesn't know, if not to about none. */
+async function findAside(pass: Pass, notes: readonly ExportFact[], unknown?: ReadonlyMap<string, Home>): Promise<void> {
   const { homes: known, others } = withReplaced(pass, notes, true);
   await file(pass, known);
   const things = thingsOnOffer(pass);
   await pass.each(chunksOf(others, NOTES_TO_PUT_ASIDE), async (chunk) => {
     const { found, none } = things.length === 0 ? { found: [], none: chunk } : await findThings(pass, asidePrompt, things, chunk);
-    const homes = new Map<string, Home>(none.map((note) => [note.id, 'search']));
+    const homes = new Map<string, Home>(none.map(({ id }) => [id, unknown?.get(id) ?? 'search']));
     for (const [note, thing] of found) homes.set(note.id, { thing, aside: true });
     await file(pass, homes);
   });

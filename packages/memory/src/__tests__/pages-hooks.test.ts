@@ -1267,6 +1267,61 @@ describe('correcting on the page', () => {
       expect(says(await w.sorted())).toEqual({ Bob: [`About ${said}.`] });
     });
 
+    describe('and what is private there', () => {
+      /** Bob's line and somebody's illness under one heading, and nobody can name Bob any more. */
+      const withBob = async (whose: string, ...more: Memory[]) => {
+        let hasLeft = false;
+        const w = await agent(
+          [...more, [`user:${BOB} | covers | the account`, CUSTOMER, 'Harrow takeover'], [`user:${whose} | health | ill`, 'private', 'Harrow takeover']],
+          {
+            ...SHARED,
+            authUser: (id) => {
+              if (id === BOB && hasLeft) throw new Error('no such account');
+              return { id, displayName: NAMES[id] };
+            },
+          },
+        );
+        await w.sorted();
+        hasLeft = true;
+        const waits = async (): Promise<boolean> => {
+          const ill = await w.idOf('ill');
+          return (await w.doc())!.things.some(({ name, aside }) => name === '' && aside.includes(ill));
+        };
+        return { w, waits };
+      };
+
+      it('waits with a line that no pass can file, and a page that is open starts none', async () => {
+        const { w, waits } = await withBob(ALICE, ['harrow | plan | a takeover', CUSTOMER, 'Harrow takeover']);
+        await w.forget('a takeover');
+        await w.sorted();
+        expect(await waits()).toBe(true);
+        const [passes, calls] = [w.passes(), w.h.anthropicCalls.length];
+        await aMoment();
+        expect(await w.pages()).toMatchObject({ sorting: 'idle' });
+        expect([w.passes(), w.h.anthropicCalls.length]).toEqual([passes, calls]);
+      });
+
+      it('goes to the heading of that line when somebody looks, without a name and without a call', async () => {
+        const { w, waits } = await withBob(BOB);
+        const ill = await w.idOf('ill');
+        // As when a pass has stopped right before that, or was one from before the update.
+        await changePagesDoc(w.h.bus, w.alice, DEFAULT_AGENT, (now) => {
+          const [thing] = now!.things;
+          const line = thing!.sentences.flatMap(({ ids }) => ids);
+          const parted = { ...thing!, id: 'parted', name: '', sentences: [], left: [], unseen: [], aside: [ill], moved: line };
+          return { ...now!, things: [{ ...thing!, aside: [] }, parted] };
+        });
+        const [passes, calls] = [w.passes(), w.h.anthropicCalls.length];
+        expect(await w.pages()).toMatchObject({ sorting: 'working' });
+        await w.sorted();
+        expect(await waits()).toBe(false);
+        expect((await w.doc())!.things).toMatchObject([{ name: 'Harrow takeover', aside: [ill] }]);
+        await aMoment();
+        expect(await w.pages()).toMatchObject({ sorting: 'idle' });
+        expect([w.passes(), w.h.anthropicCalls.length]).toEqual([passes + 1, calls]);
+      });
+    });
+
     it('is what the others see too, until then', async () => {
       const w = await agent(HARROW, SHARED);
       await w.sorted();
