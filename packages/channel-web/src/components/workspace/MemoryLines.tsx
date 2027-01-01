@@ -252,6 +252,18 @@ export function thingIsHere(read: MemoryPagesRead, thing: Thing): boolean {
   return thing.sentences.some((sentence) => isHere(read, sentence)) || thing.more.some((one) => isHere(read, { memories: [one] }));
 }
 
+/** Whether a line is left that can be pressed, in a fold or not: one that was forgotten can't be. */
+export function hasLineToPress(read: MemoryPagesRead, { things, told }: MemoryPages['topics'][number]): boolean {
+  const lines = [
+    ...told.map((one) => [one]),
+    ...things.flatMap(({ sentences, more }) => [...sentences.map(({ memories }) => memories), ...more.map((one) => [one])]),
+  ];
+  return lines.some((memories) => {
+    const at = read.at(memories);
+    return at !== 'gone' && at?.kind !== 'forgot';
+  });
+}
+
 /** One thing: its name, what is known about it, and the rest in a fold. */
 export function ThingSection({ thing: { id, name, sentences, more } }: { thing: Thing }): ReactElement {
   const { read } = useLines();

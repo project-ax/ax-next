@@ -273,6 +273,12 @@ describe('topics', () => {
 });
 
 describe('search', () => {
+  it('the field has short words, whatever the agent is called, and a screen reader hears what it searches', async () => {
+    await show({ agent: { name: 'Finance helper for the northern clinics' } });
+    const field = screen.getByRole('searchbox', { name: 'Search everything Finance helper for the northern clinics remembers' });
+    expect(field).toHaveAttribute('placeholder', 'Search memory');
+  });
+
   it('runs when it is asked to, not at every letter, and shows only what it finds', async () => {
     finds(seats, row('x1', 'has a sore back', { aboutText: 'you', relation: 'health' }));
     await show();

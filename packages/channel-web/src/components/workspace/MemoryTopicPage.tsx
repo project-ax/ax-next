@@ -4,8 +4,8 @@ import { DetailPage, Disclosure, Stack, Text } from '@project-ax/ui';
 import { focusFirstWhenReady } from '@/lib/focus-when-ready';
 import type { MemoryPagesRead } from '@/lib/use-memory-pages';
 import type { MemoryPages, WorkspaceAgent } from '@/lib/workspace-types';
-import { LineFold, MemoryLines, MemoryNotHere, thingIsHere, ThingSection, toldLines } from './MemoryLines';
-import { MEMORY_FINISHED, MEMORY_PAGE_TITLE, memoryNothingHere, memoryTold } from './memory-copy';
+import { hasLineToPress, LineFold, MemoryLines, MemoryNotHere, thingIsHere, ThingSection, toldLines } from './MemoryLines';
+import { MEMORY_FINISHED, MEMORY_PAGE_TITLE, MEMORY_PRESS_TO_FIX, memoryNothingHere, memoryTold } from './memory-copy';
 import { named } from './memory-focus';
 
 interface Props {
@@ -25,10 +25,12 @@ export function MemoryTopicPage({ agent, read, topic: id, onBack }: Props): Reac
   name.current = (topic ?? pages?.emptyTopics.find((one) => one.id === id))?.name ?? name.current;
   // Nobody answers any more, and nothing is left on screen: that isn't the same as nothing being there.
   const isUnknown = pages === null || (read.failed && pages.topics.length === 0);
+  const canFix = pages?.canChange === true && topic !== undefined && hasLineToPress(read, topic);
   return (
     <DetailPage
       title={name.current ?? MEMORY_PAGE_TITLE}
       titleRef={title}
+      description={canFix ? MEMORY_PRESS_TO_FIX : undefined}
       back={{
         label: MEMORY_PAGE_TITLE,
         onBack: () => {

@@ -388,6 +388,8 @@ export function memoryMoreAbout(thing: string): string {
 export function memoryTold(agentName: string): string {
   return `What ${agentName} told you`;
 }
+/** Under a topic's name: nothing else shows on a phone that a line can be pressed. */
+export const MEMORY_PRESS_TO_FIX = 'Something off? Press it to fix it.';
 export const MEMORY_FINISHED = 'Finished';
 export function memoryNothingHere(agentName: string): string {
   return `${agentName} doesn’t remember anything here now.`;
@@ -396,6 +398,8 @@ export function memoryNothingHere(agentName: string): string {
 export function memorySearchLabel(agentName: string): string {
   return `Search everything ${agentName} remembers`;
 }
+/** In the empty field. Without the agent's name, which can be too long for it on a phone. */
+export const MEMORY_SEARCH_HINT = 'Search memory';
 export const MEMORY_SEARCH = 'Search';
 export const MEMORY_SEARCHING = 'Searching';
 export const MEMORY_FOUND = 'Found';

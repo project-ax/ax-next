@@ -23,6 +23,7 @@ import {
   MEMORY_RECENTLY_FORGOTTEN,
   MEMORY_SEARCH,
   MEMORY_SEARCH_DEGRADED,
+  MEMORY_SEARCH_HINT,
   MEMORY_SEARCHING,
   MEMORY_TOPICS,
   MEMORY_UNDO,
@@ -190,7 +191,6 @@ function MemorySearch({ agent, read, pages, canForgetThings, field, children }: 
     workspaceApi.recallMemory(agent.id, { query }).then(show, () => show('failed'));
   }
 
-  const label = memorySearchLabel(agent.name);
   const answer = asked === null || typeof asked.answer === 'string' ? null : asked.answer;
   // What was looked for may be there, and a search nearly always finds something. It stays while a search runs: so does the
   // keyboard, and the fold is still open for the next one.
@@ -210,9 +210,9 @@ function MemorySearch({ agent, read, pages, canForgetThings, field, children }: 
         <TextField
           ref={field}
           type="search"
-          label={label}
+          label={memorySearchLabel(agent.name)}
           hideLabel
-          placeholder={label}
+          placeholder={MEMORY_SEARCH_HINT}
           value={typed}
           action={{ label: MEMORY_SEARCH, icon: Search, type: 'submit' }}
           onChange={(value) => {

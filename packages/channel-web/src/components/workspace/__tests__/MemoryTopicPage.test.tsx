@@ -1,11 +1,11 @@
 /** One topic: a heading for each thing in it, and what is known about that. */
-import { act, screen, within } from '@testing-library/react';
+import { act, cleanup, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { workspaceApi, WorkspaceApiError } from '@/lib/workspace-api';
 import type { MemoryPages } from '@/lib/workspace-types';
 import { savedAs } from '@/test-utils/memory';
 import { freezeClock, thawClock } from '@/test-utils/time';
-import { advice, button, click, COMPANY, customers, dialog, fellside, lines, list, listed, outage, pagesOf, press, renewal, row, seats, SENTENCE, show, thing, times, topic, type } from './memory-pages-fixture';
+import { advice, button, click, COMPANY, customers, dialog, fellside, lines, list, listed, outage, pagesOf, press, renewal, row, seats, SENTENCE, show, spare, thing, times, topic, type } from './memory-pages-fixture';
 
 vi.mock('@/lib/workspace-api', async () => {
   const actual = await vi.importActual<Record<string, unknown>>('@/lib/workspace-api');
@@ -28,6 +28,7 @@ const oldpine = thing('t-pine', 'Oldpine', [{ text: 'Oldpine left last year.', m
 const CUSTOMERS = pagesOf([{ ...customers, things: [fellside, harbor, oldpine] }]);
 const EVERYTHING = ['m1', 'm2', 'm3', 'm4', 'm5'];
 const NOTHING_HERE = 'Juniper doesn’t remember anything here now.';
+const PRESS_IT = 'Something off? Press it to fix it.';
 const headings = () => screen.getAllByRole('heading', { level: 2 }).map((one) => one.textContent);
 
 beforeEach(() => {
@@ -81,6 +82,117 @@ describe('a topic', () => {
     answers(pagesOf([topic('customers', 'Customers and partners', [harbor])]));
     await show({ at: 'customers' });
     expect(screen.getAllByRole('button').map((one) => one.textContent)).toEqual(['Memory', 'Harbor Dental signed in May.']);
+  });
+});
+
+describe('that a line can be pressed', () => {
+  const memo = row('q1', 'one thing', { aboutText: 'Quarry' });
+  const quarry = (over: Parameters<typeof thing>[3] = {}) => pagesOf([topic('market', 'Market', [thing('q', 'Quarry', [{ memories: [memo] }], over)])]);
+
+  it('is said once, under the title and over the first thing', async () => {
+    await show({ at: 'customers' });
+    expect(times(PRESS_IT)).toBe(1);
+    const line = screen.getByText(PRESS_IT);
+    const after = (a: Element, b: Element) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(after(screen.getByRole('heading', { level: 1 }), line)).toBe(true);
+    expect(after(line, screen.getByRole('heading', { level: 2, name: 'Fellside' }))).toBe(true);
+  });
+
+  it('not to who can’t change it', async () => {
+    answers({ ...CUSTOMERS, shared: true, canChange: false });
+    await show({ at: 'customers', agent: { access: 'audience' } });
+    expect(headings()).toEqual(['Fellside', 'Harbor Dental']);
+    expect(times(PRESS_IT)).toBe(0);
+  });
+
+  it('not where nothing is, nor while it reads, nor when it couldn’t be read', async () => {
+    answers({ ...COMPANY, emptyTopics: [{ id: 'market', name: 'Market' }] });
+    await show({ at: 'market' });
+    expect(times(NOTHING_HERE)).toBe(1);
+    expect(times(PRESS_IT)).toBe(0);
+    cleanup();
+
+    api.readMemoryPages.mockReturnValue(new Promise(() => {}));
+    await show({ at: 'customers' });
+    expect(screen.getByRole('status')).toHaveTextContent('Reading what Juniper remembers');
+    expect(times(PRESS_IT)).toBe(0);
+    cleanup();
+
+    api.readMemoryPages.mockRejectedValue(new WorkspaceApiError('/agents/a1/memory/pages', 503));
+    await show({ at: 'customers' });
+    expect(times('We could not read these memories.')).toBe(1);
+    expect(times(PRESS_IT)).toBe(0);
+  });
+
+  it('not on the page with the topics, nor over a short list', async () => {
+    answers(COMPANY);
+    await show();
+    expect(list('Topics')).toBeInTheDocument();
+    expect(times(PRESS_IT)).toBe(0);
+    cleanup();
+
+    answers(pagesOf([customers]));
+    await show();
+    expect(list('What Juniper remembers')).toBeInTheDocument();
+    expect(times(PRESS_IT)).toBe(0);
+  });
+
+  it('goes with the last line, and is back with it', async () => {
+    answers(quarry());
+    await show({ at: 'market' });
+    expect(times(PRESS_IT)).toBe(1);
+    await press('Quarry note: one thing');
+    await press('Forget this');
+    expect(listed('Quarry').map((one) => one.textContent)).toEqual(['Forgotten.Undo']);
+    expect(times(PRESS_IT)).toBe(0);
+    await press(/^Undo/);
+    expect(times(PRESS_IT)).toBe(1);
+  });
+
+  it('goes with the last of two, when the one before it has left the page', async () => {
+    answers(quarry({ more: [spare] }));
+    await show({ at: 'market' });
+    api.readMemoryPages.mockRejectedValue(new WorkspaceApiError('/agents/a1/memory/pages', 503));
+    await press('1 more');
+    await press('Quarry note: one thing');
+    await press('Forget this');
+    await press('Fellside note: likes a call before noon');
+    await press('Forget this');
+    expect(screen.getAllByRole('listitem').map((one) => one.textContent)).toEqual(['Forgotten.Undo']);
+    expect(times(PRESS_IT)).toBe(0);
+  });
+
+  it('goes with all of the last thing', async () => {
+    answers(quarry({ more: [spare] }));
+    api.forgetMemoryThing.mockResolvedValue({ ids: ['q1', 'm4'] });
+    await show({ at: 'market' });
+    await press('Quarry note: one thing');
+    await press('Forget all of “Quarry”');
+    expect(listed('Quarry').map((one) => one.textContent)).toEqual(['Forgotten.Undo']);
+    expect(times(PRESS_IT)).toBe(0);
+  });
+
+  it.each([
+    ['“1 more”', quarry({ more: [spare] }).topics[0]!],
+    ['“What Juniper told you”', { ...quarry().topics[0]!, told: [advice] }],
+  ])('stays while there is one in %s', async (_, left) => {
+    answers(pagesOf([left]));
+    await show({ at: 'market' });
+    await press('Quarry note: one thing');
+    await press('Forget this');
+    expect(times(PRESS_IT)).toBe(1);
+  });
+
+  it('isn’t read out again when a line changes', async () => {
+    await show({ at: 'customers' });
+    const line = screen.getByText(PRESS_IT);
+    await press(SENTENCE);
+    await type('Fellside dropped 45 seats.');
+    // The same words in the same place, in no region that speaks, and not part of what the keyboard lands on.
+    expect(screen.getByText(PRESS_IT)).toBe(line);
+    expect(line.closest('[role="status"],[role="alert"],[aria-live]')).toBeNull();
+    expect(line).not.toHaveAttribute('id');
+    expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleDescription('');
   });
 });
 
