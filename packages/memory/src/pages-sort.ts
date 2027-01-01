@@ -219,18 +219,20 @@ async function check(pass: Pass, fresh: readonly string[], typed: readonly strin
     ...notes.map((note) => ({ notes: [note], isTyped: false })),
   ];
 
-  /** What a person typed they put there, so only what is private goes. */
-  const mayShow = ({ isTyped }: ToCheck, topics: readonly string[]): boolean =>
-    !topics.some((topic) => topic === 'private' || (!isTyped && (topic === 'daily' || (topic === 'nowhere' && who.audience === 'shared'))));
-  const ask = async (some: readonly ToCheck[]): Promise<[number, boolean][]> => {
+  /** What a person typed they put there, so only what is private goes. What the agent saved instead of something is checked like any new one. */
+  const mayShow = (note: ExportFact, isTyped: boolean, topics: readonly string[]): boolean => {
+    const isTheirs = isTyped && note.provenance === 'human';
+    return !topics.some((topic) => topic === 'private' || (!isTheirs && (topic === 'daily' || (topic === 'nowhere' && who.audience === 'shared'))));
+  };
+  const ask = async (some: readonly ToCheck[]): Promise<[number, string[]][]> => {
     const all = some.flatMap((item) => item.notes);
     const said = readCheck(await pass.ask(checkPrompt(all, who)), who).map(([at, topic]) => ({ note: all[at], topic }));
-    return some.flatMap((item, at): [number, boolean][] => {
+    return some.flatMap((item, at): [number, string[]][] => {
       const isAnswered = item.notes.every((note) => said.some((one) => one.note === note));
       // All that was said, also when that is two things about one note: then nobody is sure.
       const topics = said.filter((one) => item.notes.some((note) => note === one.note)).map(({ topic }) => topic);
       // One "private" is enough. Asked again, the model could say no, and nobody would know of the yes.
-      return isAnswered || topics.includes('private') ? [[at, mayShow(item, topics)]] : [];
+      return isAnswered || topics.includes('private') ? [[at, topics]] : [];
     });
   };
 
@@ -243,16 +245,19 @@ async function check(pass: Pass, fresh: readonly string[], typed: readonly strin
       const checked = new Set<string>();
       const off = new Set<string>();
       for (const item of chunk) {
-        const shows = answers.get(item);
-        if (shows === undefined && !refused.includes(item)) continue;
+        const topics = answers.get(item);
+        if (topics === undefined && !refused.includes(item)) continue;
+        // Private words go wherever they stand in the thing. Otherwise a person's stay when only the agent's may not show.
+        const isPrivate = topics === undefined || topics.includes('private');
         for (const note of item.notes) {
+          const shows = topics && mayShow(note, item.isTyped, topics);
           if (!item.isTyped) {
             if (shows !== undefined) answered.set(note, shows);
           } else if (shows === true) {
             checked.add(note.id);
             passed.add(note.id);
           } else {
-            for (const id of sameWordsIn(pass, note)) {
+            for (const id of isPrivate ? sameWordsIn(pass, note) : [note.id]) {
               checked.add(id);
               off.add(id);
             }

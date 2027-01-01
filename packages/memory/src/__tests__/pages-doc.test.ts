@@ -650,10 +650,7 @@ describe('a correction', () => {
     expect(next.typed).toEqual(isTyped ? ['n', 'n2'] : []);
     // And its Undo leaves nothing.
     const undone = takenBack(next, ['n', 'n2']);
-    const { things } = before;
-    // One for search only isn't waiting for a check, so here the thing is asked for its name from now on.
-    const lost = !isTyped && place !== 'loose';
-    expect(undone).toEqual({ ...before, things: [{ ...things[0]!, lost }], undone: ['n', 'n2'] });
+    expect(undone).toEqual({ ...before, undone: ['n', 'n2'] });
     expect(show(undone, open(still, MORE))).toEqual(show(before, open(still, MORE)));
   });
 

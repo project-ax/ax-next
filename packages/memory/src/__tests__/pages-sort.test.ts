@@ -7,6 +7,7 @@ import {
   changePagesDoc,
   corrected,
   deletePagesDoc,
+  dropFromPages,
   emptyPages,
   forgotThing,
   pageRows,
@@ -3503,6 +3504,156 @@ describe('what a person typed', () => {
     for (const { user } of said) expect(user).not.toContain(text);
     // It stands where it did, for those who may change it.
     expect((await w.page()).Fellside![0]).toBe(text);
+  });
+});
+
+describe('a correction by a person and a fix by the agent', () => {
+  const me = `user:${ALICE}`;
+  type How = 'dialog' | 'changed' | 'never-right';
+  const HOWS: How[] = ['dialog', 'changed', 'never-right'];
+  const FIXES: How[] = ['changed', 'never-right'];
+  const AGENTS: [whose: string, options: MemoryHarnessOptions][] = [
+    ['their own', {}],
+    [
+      'a shared',
+      {
+        agent: { shared: true, members: new Set([ALICE, BOB]) },
+        authUser: (id) => ({ id, displayName: id === ALICE ? 'Alice' : 'Bob' }),
+      },
+    ],
+  ];
+  const each = (hows: readonly How[]) => AGENTS.flatMap(([whose, options]) => hows.map((how) => [how, whose, options] as const));
+  type World = Awaited<ReturnType<typeof world>>;
+  const replace = async (w: World, old: string, value: string, how: How): Promise<() => Promise<unknown>> => {
+    if (how !== 'dialog') {
+      const fix = await fixInChat(w.h, old, value, how);
+      return () => w.h.uncorrect(fix);
+    }
+    const out = await w.correct([old], value);
+    return () => w.undo(out);
+  };
+  const HARROW: Memory[] = [
+    ['harrow | plan | a takeover', CUSTOMER, 'Harrow acquisition'],
+    [`${me} | note | ill since May`, 'private', 'Harrow acquisition'],
+  ];
+
+  // No line has the word "acquisition", so nothing would vouch for the name.
+  it.each(each(HOWS))('of something private, and its Undo: the heading stays (%s, %s agent)', async (how, whose, options) => {
+    const w = await world(HARROW, options);
+    await w.sort();
+    const before = [await w.page(), await w.places()];
+    expect(before[0]).toEqual({ 'Harrow acquisition': ['About a takeover.'] });
+    w.know('better since June', { page: 'private', thing: 'Harrow acquisition' });
+    const undo = await replace(w, 'ill since May', 'better since June', how);
+    await undo();
+    const { 'better since June': gone, ...places } = await w.places();
+    expect([await w.page(), places, gone]).toEqual([...before, undefined]);
+    const calls = w.calls();
+    expect(await w.sort()).toEqual({ more: false, filed: 0, written: 0 });
+    expect(w.calls()).toBe(calls);
+    expect(whose).toBeDefined();
+  });
+
+  const RENEWAL: Memory[] = [
+    ['fellside | renewal | March', CUSTOMER, 'Fellside'],
+    ['fellside | contact | Maria', CUSTOMER, 'Fellside'],
+  ];
+  const HOTEL = 'at the Grand Hotel this week';
+
+  it.each(each(FIXES).flatMap((one) => (['daily', 'nowhere'] as const).map((page) => [page, ...one] as const)))(
+    'what the agent saved is checked like any new one: %s (%s, %s agent)',
+    async (page, how, _whose, options) => {
+      const w = await world(RENEWAL, options);
+      await w.sort();
+      w.know(HOTEL, { page, thing: 'Fellside' });
+      await replace(w, 'March', HOTEL, how);
+      while ((await w.sort()).more);
+      // What fits no topic can show on an agent of their own.
+      const shows = page === 'nowhere' && options.agent === undefined;
+      expect((await w.places())[HOTEL]).toBe(shows ? 'Fellside' : 'Fellside: aside');
+      expect((await w.page())['Fellside']).toEqual(shows ? ['About Maria.', `About ${HOTEL}.`] : ['About Maria.']);
+      expect((await w.doc())!.typed).toEqual([]);
+      const calls = w.calls();
+      expect(await w.sort()).toEqual({ more: false, filed: 0, written: 0 });
+      expect(w.calls()).toBe(calls);
+    },
+  );
+
+  it.each(each(['dialog']).flatMap((one) => (['daily', 'nowhere'] as const).map((page) => [page, ...one] as const)))(
+    'and what a person typed stays: %s (%s, %s agent)',
+    async (page, how, _whose, options) => {
+      const w = await world(RENEWAL, options);
+      await w.sort();
+      w.know(HOTEL, { page, thing: 'Fellside' });
+      await replace(w, 'March', HOTEL, how);
+      await w.sort();
+      expect((await w.page())['Fellside']).toEqual([HOTEL, 'About Maria.']);
+    },
+  );
+
+  it.each(FIXES.flatMap((how) => [false, true].map((isChecked) => [how, isChecked] as const)))(
+    'the same words, once by a person: theirs stay on the page (%s, theirs checked before: %s)',
+    async (how, isChecked) => {
+      const w = await world(RENEWAL);
+      await w.sort();
+      w.know(HOTEL, { page: 'daily', thing: 'Fellside' });
+      await w.correct(['March'], HOTEL);
+      const theirs = await w.idOf(HOTEL);
+      if (isChecked) await w.sort();
+      await fixInChat(w.h, 'Maria', HOTEL, how as 'changed' | 'never-right');
+      while ((await w.sort()).more);
+      const { things } = (await w.doc())!;
+      const { live, all } = await w.rows();
+      const the = [...live].filter((id) => all.get(id)!.value === HOTEL);
+      expect(the).toHaveLength(2);
+      expect(things[0]!.aside).toEqual(the.filter((id) => id !== theirs));
+      expect((await w.page())['Fellside']).toEqual([HOTEL]);
+    },
+  );
+
+  it.each(FIXES.flatMap((how) => ['private', 'refused'].map((what) => [what, how] as const)))('the same words, and %s: none of them shows (%s)', async (what, how) => {
+    const w = await world(RENEWAL);
+    await w.sort();
+    w.know(HOTEL, { page: PERSON, thing: 'Fellside' });
+    await w.correct(['March'], HOTEL);
+    await w.sort();
+    await fixInChat(w.h, 'Maria', HOTEL, how as 'changed' | 'never-right');
+    if (what === 'private') w.know(HOTEL, { page: 'private', thing: 'Fellside' });
+    else w.say = refusing('check', [HOTEL]);
+    while ((await w.sort()).more);
+    expect(await w.page()).toEqual({});
+  });
+
+  it('a person’s words that they didn’t put there are checked like any new ones', async () => {
+    const w = await world(RENEWAL);
+    await w.sort();
+    w.know(HOTEL, { page: 'daily', thing: 'Fellside' });
+    await engineRecord(w.h.bus, w.ctx, [
+      { about: 'fellside', relation: 'visit', value: HOTEL, when: new Date().toISOString(), ownerUserId: ALICE, provenance: 'human' },
+    ]);
+    await w.sort();
+    expect(await w.page()).toEqual({ Fellside: ['About March.', 'About Maria.'] });
+  });
+
+  // It took the place of the only line there, and is for search only itself. Nothing else can say where the others belong.
+  it.each(each(HOWS))('in place of the only line, and for search only: the others don’t wait for it (%s, %s agent)', async (how, _whose, options) => {
+    const w = await world([...RENEWAL, ...[...HARROW, ['harrow | price | 4m', CUSTOMER] as const].map(([says, page]): Memory => [says, page, 'Harrow'])], options);
+    await w.sort();
+    await w.forget('4m');
+    w.know(HOTEL, { page: how === 'dialog' ? 'private' : 'daily', thing: 'Fellside' });
+    w.know('ill since May', { page: 'private', thing: 'Fellside' });
+    await replace(w, 'a takeover', HOTEL, how);
+    while ((await w.sort()).more);
+    expect(await w.places()).toMatchObject({ [HOTEL]: 'Harrow: aside', 'ill since May': 'Harrow: aside' });
+    // 30 days later. Nothing is left that says the name, so the heading goes.
+    const erased = new Set([await w.idOf('4m')]);
+    await dropFromPages(w.h.bus, w.ctx, DEFAULT_AGENT, erased);
+    await w.h.bus.call('memory:facts:erase', w.ctx, { ids: [...erased] });
+    while ((await w.sort()).more);
+    expect(await w.places()).toMatchObject({ [HOTEL]: 'Fellside: aside', 'ill since May': 'Fellside: aside' });
+    const calls = w.calls();
+    expect(await w.sort()).toEqual({ more: false, filed: 0, written: 0 });
+    expect(w.calls()).toBe(calls);
   });
 });
 

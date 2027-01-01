@@ -265,7 +265,8 @@ export function toPutAside(
   for (const { name, aside, moved } of doc.things) {
     const waiting = name === '' ? aside.filter((id) => rows.live.has(id)) : [];
     if (waiting.length === 0) continue;
-    const others = newestFirst([...new Set(moved.flatMap((id) => inUseFor(id, rows) ?? []))], rows);
+    // Not one that waits here too, because it took the place of one that had left: they would wait for each other for good.
+    const others = newestFirst([...new Set(moved.flatMap((id) => inUseFor(id, rows) ?? []))].filter((id) => !aside.includes(id)), rows);
     const theirs = things
       .map((thing) => ({ thing, here: others.filter((id) => allIn(thing).includes(id)) }))
       .filter(({ here }) => here.length > 0);

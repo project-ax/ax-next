@@ -682,7 +682,8 @@ export function fixed(doc: PagesDoc, olds: readonly string[], saved: string, isL
 
 /**
  * The Undo of a correction. One that is still waiting for its check was put into
- * a thing that had its name already, so that name can't come from it.
+ * a thing that had its name already, so that name can't come from it. Nor from one
+ * that is for search only: a page that let it on before is marked already ({@link checkedTyped}).
  *
  * `back`: what is in use again instead of each. The next pass can give that any
  * thing, and what is for search only here has to find it there. So it counts as one
@@ -690,12 +691,12 @@ export function fixed(doc: PagesDoc, olds: readonly string[], saved: string, isL
  */
 export function takenBack(doc: PagesDoc, saved: readonly string[], back: ReadonlyMap<string, readonly string[]> = new Map()): PagesDoc {
   const gone = new Set(saved);
-  const typed = new Set(doc.typed);
+  const gaveNone = new Set([...doc.typed, ...doc.loose, ...doc.things.flatMap(({ aside }) => aside)]);
   return typedWithPlace({
     ...doc,
     things: doc.things.map((thing) => {
       const rest = leaving(thing, gone);
-      const lost = namedAfter(thing).filter((id) => gone.has(id) && !typed.has(id));
+      const lost = namedAfter(thing).filter((id) => gone.has(id) && !gaveNone.has(id));
       if (lost.length === 0) return rest;
       const others = lost.flatMap((id) => back.get(id) ?? []).filter((id) => !allIn(rest).includes(id));
       return { ...rest, lost: true, moved: [...new Set([...rest.moved, ...others])] };

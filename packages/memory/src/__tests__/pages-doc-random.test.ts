@@ -787,11 +787,12 @@ function live(seed: number, changes: number, fromHalf = false): void {
     for (const id of back) {
       close(id);
       tally[waiting.has(id) ? 'undoneBeforeCheck' : 'undoneAfterCheck'] += 1;
-      // Before the check it is as if it had never been there: the thing had its name already.
-      if (waiting.has(id)) for (const ids of gave.values()) ids.delete(id);
+      // Before the check it is as if it had never been there: the thing had its name already. So it is for one that was
+      // for search only from the start. One that was on a page before has cost its things the name by then.
+      if (waiting.has(id) || (offPage.has(id) && !privateNow.has(id))) for (const ids of gave.values()) ids.delete(id);
       else {
         takenAway.add(id);
-        for (const t of pages.things) {
+        if (!offPage.has(id)) for (const t of pages.things) {
           if (!hadIn(t).includes(id)) continue;
           poorer.add(t.id);
           // What is back can go to another thing now.
