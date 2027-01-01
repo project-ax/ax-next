@@ -37,8 +37,8 @@ export function List({ label, density = 'comfortable', children }: ListProps) {
 
 interface ListRowCommon {
   title: string;
-  // The title of a pressable row wraps instead of staying on one line. For a row whose title is a sentence. A plain
-  // title always wraps.
+  // For a title that is a sentence. On a pressable row it wraps instead of staying on one line (a plain title always
+  // does), and the row has the room above and below that a second line gets.
   wrapTitle?: boolean;
   // One line under the title, muted (a Timestamp, "3 tools"). Under the click layer on actionable rows: see ListRowProps.
   meta?: ReactNode;
@@ -103,7 +103,7 @@ type ListRowAction =
  */
 export type ListRowProps = ListRowCommon & ListRowAction;
 
-// 34px at least, and 48px on a phone. A row that is only a title needs no more; under-lines get air above and below.
+// 34px at least, and 48px on a phone. A row that is only a name needs no more; under-lines and sentences get air above and below.
 const ROW = 'ax-relative ax-isolate ax-box-border ax-flex ax-items-center ax-rounded-md ax-px-md ax-min-h-row-touch md:ax-min-h-row';
 const ROW_GAP: Record<ListDensity, string> = { comfortable: 'ax-gap-md', compact: 'ax-gap-sm' };
 // The highlight is on the row's own box: the title's click layer covers it, and the trailing controls sit inside it.
@@ -133,6 +133,8 @@ const TITLE_TEXT: Record<ListDensity, string> = {
 };
 
 const UNDER: Record<ListDensity, string> = { comfortable: 'filled:ax-pb-md', compact: 'filled:ax-pb-sm' };
+// What is under a row that lights up is often a Notice, a box of its own: a little room keeps the two from touching.
+const UNDER_OPENS = 'filled:ax-pt-xs';
 
 // The row above is highlighted while pointed at, and outlined with focus: 8px keeps the content's first line off its edge.
 const CONTENT: Record<ListDensity, string> = {
@@ -250,7 +252,7 @@ export function ListRow({ title, wrapTitle, meta, description, leading, trailing
   }
 
   const opens = Boolean(onOpen) || href !== undefined || expandable !== undefined;
-  const roomy = density === 'comfortable' && Boolean(meta || description);
+  const roomy = density === 'comfortable' && Boolean(meta || description || wrapTitle);
   const row = (
     <div className={cx(ROW, ROW_GAP[density], roomy ? 'ax-py-sm' : 'ax-py-xs', opens && ROW_OPENS)}>
       <div className={LINES[density]}>
@@ -283,7 +285,7 @@ export function ListRow({ title, wrapTitle, meta, description, leading, trailing
   const LI = 'ax-m-none ax-p-none ax-border-0';
   // Lined up with the title of a row that has no `leading`. A row may pass one that draws nothing (a closed dialog, a live region with nothing to
   // say), so the space under it comes only with something to see.
-  const under = below ? <div className={cx('ax-px-md', UNDER[density])}>{below}</div> : null;
+  const under = below ? <div className={cx('ax-px-md', UNDER[density], opens && UNDER_OPENS)}>{below}</div> : null;
   if (!expandable) {
     return (
       <li className={LI}>

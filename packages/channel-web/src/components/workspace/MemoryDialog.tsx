@@ -225,7 +225,7 @@ function Origins({ target: { text, memories } }: { target: MemoryTarget }) {
       <List label={MEMORY_BASED_ON}>
         {memories.map((row) => {
           const date = memoryDate(row.when);
-          return <ListRow key={row.id} title={clip(memoryText(row), 200)} {...(date !== null && { meta: <MemoryDay date={date} /> })} />;
+          return <ListRow key={row.id} title={clip(memoryText(row), 200)} wrapTitle {...(date !== null && { meta: <MemoryDay date={date} /> })} />;
         })}
       </List>
     </Stack>

@@ -1596,6 +1596,9 @@
 .filled\:ax-pb-sm:has(> :not(:empty, .ax-sr-only)) {
     padding-bottom: var(--ax-space-sm)
 }
+.filled\:ax-pt-xs:has(> :not(:empty, .ax-sr-only)) {
+    padding-top: var(--ax-space-xs)
+}
 .not-first\:ax-mt-lg:not(:first-child) {
     margin-top: var(--ax-space-lg)
 }

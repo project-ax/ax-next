@@ -82,6 +82,14 @@ const ROWS: { what: string; id: string; row: string; opened: (page: Page) => Loc
   // What it opens is under it, in the same list.
   { what: 'a row that unfolds', id: 'settings--storage', row: 'Storage limits', opened: (p) => p.getByRole('button', { name: 'Storage limits', expanded: true }) },
   { what: 'a file in the side panel', id: 'workspace-files--folder', row: 'email-draft.md', opened: (p) => p.getByText('Hi all,') },
+  // Its title is a sentence that takes several lines, all of them part of the row.
+  {
+    what: 'a sentence in memory',
+    id: 'workspace-memory--customers',
+    row: 'They asked for one contract at one price instead of eight separate site licences, and want an answer before the end of January so their board can vote on it at its first meeting of the year.',
+    opened: (p) => p.getByRole('dialog', { name: 'Is this right?' }),
+  },
+  { what: 'a memory under a reply', id: 'workspace-under-a-reply--some-memories', row: 'Harbor Dental main contact: Theo Okafor', opened: (p) => p.getByRole('dialog', { name: 'Is this right?' }) },
 ];
 
 for (const size of WIDTHS) {
@@ -208,6 +216,8 @@ const PLACES: { where: string; id: string; list: string; press?: string }[] = [
   { where: 'the approvals in a chat', id: 'workspace-chat--connector-asked', list: 'Waiting on you in this chat' },
   { where: 'a dialog', id: 'agent-settings--sharing', press: 'Change', list: 'Who can use it' },
   { where: 'the side panel', id: 'workspace-chat--memory-panel', list: 'Learned in this chat' },
+  { where: 'what opens under a reply', id: 'workspace-under-a-reply--some-memories', list: 'Memories used' },
+  { where: 'the dialog for a memory', id: 'workspace-memory--is-this-right', list: 'What this is based on' },
 ];
 
 // Also the narrowest phone, which is what a page zoomed in a lot gets too.
@@ -225,6 +235,18 @@ for (const size of [...WIDTHS, { width: 320, height: 568 }]) {
       expect(found.flatMap(({ row, problems }) => problems.map((p) => `“${row}”: ${p}`))).toEqual([]);
     });
   }
+}
+
+// It opens beside its icon, and a phone hasn't the room for that.
+for (const size of [WIDTHS[1]!, { width: 320, height: 568 }]) {
+  test(`what opens under a reply keeps off the edges of the screen, at ${size.width}`, async ({ page }) => {
+    for (const id of ['workspace-under-a-reply--some-memories', 'workspace-under-a-reply--used-and-changed']) {
+      await open(page, id, size);
+      const box = (await page.getByRole('dialog').boundingBox())!;
+      const room = { left: box.x, top: box.y, right: size.width - box.x - box.width, bottom: size.height - box.y - box.height };
+      for (const [side, left] of Object.entries(room)) expect.soft(left, `${id}: ${side}`).toBeGreaterThanOrEqual(8);
+    }
+  });
 }
 
 const MENUS = [
