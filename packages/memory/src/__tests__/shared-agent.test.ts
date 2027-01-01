@@ -31,6 +31,7 @@ import {
   nextMessage,
   registerMemoryAgents,
   TEAM_ID,
+  tellAgent,
   type MemoryHarness,
   type MemoryHarnessOptions,
 } from './harness.js';
@@ -58,6 +59,8 @@ afterEach(async () => {
 });
 
 const JAN = '2026-01-01T00:00:00Z';
+/** A co-owner, where a test has one. */
+const CAROL = 'user-carol';
 /** Someone the agent isn't shared with. */
 const MALLORY = 'user-mallory';
 const AUGMENT_HOOK = 'system-prompt:augment:optional:memory';
@@ -147,6 +150,16 @@ function storedRows(h: MemoryHarness): string[] {
   }
 }
 
+/** The engine's whole table, every column, so any write at all shows. */
+function wholeTable(h: MemoryHarness): unknown[] {
+  const db = new Database(h.databasePath, { readonly: true });
+  try {
+    return db.prepare('SELECT * FROM memory_facts_v1 ORDER BY rowid').all();
+  } finally {
+    db.close();
+  }
+}
+
 function extractionReply(facts: Array<Record<string, unknown>>): LlmCallOutput {
   return {
     text: JSON.stringify({
@@ -200,7 +213,7 @@ async function memoryAnswering(answer: (input: { agentId: string; userId: string
       makeAgentContext({ sessionId: 's', agentId: 'agent-1', userId, workspace: { rootPath: '/tmp' } }),
       {},
     );
-  return { recallAs, engineCalls, engineReads };
+  return { bus, recallAs, engineCalls, engineReads };
 }
 
 describe('resolveMemoryAccess — the access a shared personal agent gets (TASK-1248)', () => {
@@ -260,7 +273,7 @@ describe('resolveMemoryAccess — the access a shared personal agent gets (TASK-
 });
 
 describe('@ax/memory — a personal agent shared with other people shares its memory with everyone who can use it (TASK-1248)', () => {
-  it("one person's write is everyone's read, and another's correction closes it", async () => {
+  it("one person's write is everyone's read, but someone it is shared with can't correct it", async () => {
     const h = await sharedAgent();
     const alice = h.ctx({ userId: ALICE });
     const bob = h.ctx({ userId: BOB });
@@ -274,32 +287,43 @@ describe('@ax/memory — a personal agent shared with other people shares its me
     expect(values(await h.recall({ query: 'Acme' }, bob))).toEqual(['Acme']);
 
     // Bob's Fix of the creator's row.
-    const second = await h.correct(
-      { id: first.id, about: 'priya', relation: 'works_at', value: 'Beta', reason: 'changed' },
-      bob,
-    );
+    await expect(
+      h.correct({ ids: [first.id], value: 'Beta' }, bob),
+    ).rejects.toMatchObject({ code: 'forbidden' });
 
-    expect(values(await h.recall({ limit: 10 }, alice))).toEqual(['Beta']);
     const history = await h.recall({ limit: 10, activeOnly: false }, alice);
-    const acme = history.statements.find((s) => s.id === first.id);
-    expect(acme?.closure).toBe('replaced');
-    expect(acme?.closedBy).toBe(second.id);
+    expect(history.statements.map((s) => s.value)).toEqual(['Acme']);
+    expect(history.statements[0]!.closure).toBeUndefined();
   });
 
-  it("someone it is shared with can forget the owner's row, but never another agent's", async () => {
+  it("someone it is shared with can't forget the owner's row", async () => {
     const h = await sharedAgent();
     const alice = h.ctx({ userId: ALICE });
-    const bob = h.ctx({ userId: BOB });
+    const { id } = await h.remember({ about: 'priya', relation: 'works_at', value: 'Acme', when: JAN }, alice);
+
+    await expect(h.forget({ ids: [id] }, h.ctx({ userId: BOB }))).rejects.toMatchObject({ code: 'forbidden' });
+
+    const history = await h.recall({ limit: 10, activeOnly: false }, alice);
+    expect(history.statements.map((s) => s.value)).toEqual(['Acme']);
+    expect(history.statements[0]!.closure).toBeUndefined();
+  });
+
+  it("a co-owner can forget the creator's row, but never another agent's", async () => {
+    harness = await makeMemoryHarness({}, { agent: { ...sharedWithBob(), coOwners: [CAROL] } });
+    const h = harness;
+    const alice = h.ctx({ userId: ALICE });
     const { id } = await h.remember({ about: 'priya', relation: 'works_at', value: 'Acme', when: JAN }, alice);
     const otherAgentRow = await h.remember(
       { about: 'priya', relation: 'works_at', value: 'Otherco', when: JAN },
       h.ctx({ agentId: 'agent-2', userId: ALICE }),
     );
 
-    await h.forget({ ids: [id, otherAgentRow.id] }, bob);
+    const carol = h.ctx({ userId: CAROL });
+    await expect(h.forget({ ids: [otherAgentRow.id] }, carol)).rejects.toMatchObject({ code: 'not-in-use' });
+    await h.forget({ ids: [id] }, carol);
 
     expect((await h.recall({ limit: 10 }, alice)).statements).toEqual([]);
-    expect((await h.recall({ limit: 10 }, bob)).statements).toEqual([]);
+    expect((await h.recall({ limit: 10 }, h.ctx({ userId: BOB }))).statements).toEqual([]);
     const history = await h.recall({ limit: 10, activeOnly: false }, alice);
     expect(history.statements.find((s) => s.id === id)?.closure).toBe('forgotten');
 
@@ -311,7 +335,7 @@ describe('@ax/memory — a personal agent shared with other people shares its me
   it("keeps each person's speaker subject distinct, and profile is the caller's", async () => {
     const h = await sharedAgent();
     await h.remember({ about: 'user', relation: 'lives_in', value: 'Berlin', when: JAN }, h.ctx({ userId: ALICE }));
-    await h.remember({ about: 'user', relation: 'lives_in', value: 'Lisbon', when: JAN }, h.ctx({ userId: BOB }));
+    await tellAgent(h, h.ctx({ userId: BOB }), { about: 'user', relation: 'lives_in', value: 'Lisbon' });
 
     const shared = await h.recall({ limit: 10 }, h.ctx({ userId: BOB }));
     expect(new Set(shared.statements.map((s) => s.about))).toEqual(new Set([`user:${ALICE}`, `user:${BOB}`]));
@@ -349,18 +373,20 @@ describe('@ax/memory — a personal agent shared with other people shares its me
     const h = await sharedAgent();
     const alice = h.ctx({ userId: ALICE });
     const bob = h.ctx({ userId: BOB });
-    const bobs = await h.remember({ about: 'priya', relation: 'works_at', value: 'Acme', when: JAN }, bob);
-    expect((await h.recall({ limit: 10 }, bob)).statements.map((s) => s.id)).toEqual([bobs.id]);
+    await tellAgent(h, bob, { about: 'priya', relation: 'works_at', value: 'Acme' });
+    const [bobs] = (await h.recall({ limit: 10 }, bob)).statements;
+    expect(bobs?.value).toBe('Acme');
 
     h.setShared(false);
     const asked = h.resolveCalls.length;
 
     await expect(h.recall({ limit: 10 }, bob)).rejects.toMatchObject({ code: 'forbidden' });
-    await expect(h.remember({ about: 'a', relation: 'r', value: 'v' }, bob)).rejects.toMatchObject({
-      code: 'forbidden',
-    });
-    await expect(h.forget({ ids: [bobs.id] }, bob)).rejects.toMatchObject({ code: 'forbidden' });
-    // Each one asked `agents:resolve` afresh, and was refused there.
+    // Bob may not change memory while the agent is shared either: then it is
+    // `@ax/memory` that refuses. Here it is `agents:resolve`, as `plugin` says.
+    const notAdmitted = { code: 'forbidden', plugin: '@ax/test-agents' };
+    await expect(h.remember({ about: 'a', relation: 'r', value: 'v' }, bob)).rejects.toMatchObject(notAdmitted);
+    await expect(h.forget({ ids: [bobs!.id] }, bob)).rejects.toMatchObject(notAdmitted);
+    // Each one asked it afresh.
     expect(h.resolveCalls.slice(asked)).toEqual([BOB, BOB, BOB]);
 
     // The creator's reads are hers alone again: Bob's row isn't in them...
@@ -369,10 +395,111 @@ describe('@ax/memory — a personal agent shared with other people shares its me
     expect(own.statements).toEqual([]);
     // ...but it is kept, and back the moment the agent is shared again.
     const stored = await engineRecall(h.bus, alice, { limit: 10 });
-    expect(stored.statements.map((s) => s.id)).toEqual([bobs.id]);
+    expect(stored.statements.map((s) => s.id)).toEqual([bobs!.id]);
     expect(stored.statements[0]!.until).toBeUndefined();
     h.setShared(true);
-    expect((await h.recall({ limit: 10 }, alice)).statements.map((s) => s.id)).toEqual([bobs.id]);
+    expect((await h.recall({ limit: 10 }, alice)).statements.map((s) => s.id)).toEqual([bobs!.id]);
+  });
+});
+
+/** The memories the changes below are about, as someone who may change them left them. */
+interface Seeded {
+  open: string;
+  forgotten: string;
+  /** Corrected: `fixed` was replaced by `fix`. */
+  fixed: string;
+  fix: string;
+  /** Replaced, and the one that said it again is forgotten. */
+  replaced: string;
+}
+
+async function seedMemories(h: MemoryHarness): Promise<Seeded> {
+  const alice = h.ctx({ userId: ALICE });
+  const { id: open } = await h.remember({ about: 'priya', relation: 'works_at', value: 'Acme', when: JAN }, alice);
+  const { id: forgotten } = await h.remember({ about: 'rex', relation: 'eats', value: 'kibble', when: JAN }, alice);
+  await h.forget({ ids: [forgotten] }, alice);
+  const { id: fixed } = await h.remember({ about: 'miso', relation: 'sleeps_in', value: 'the attic', when: JAN }, alice);
+  const { saved } = await h.correct({ ids: [fixed], value: 'the cellar' }, alice);
+  const { id: replaced } = await h.remember({ about: 'juno', relation: 'plays', value: 'chess', when: JAN }, alice);
+  await h.correct({ ids: [replaced], value: 'go' }, alice);
+  await h.remember({ about: 'juno', relation: 'plays', value: 'chess', when: JAN }, alice);
+  await h.forget({ ids: [replaced] }, alice);
+  return { open, forgotten, fixed, fix: saved[0]!.id, replaced };
+}
+
+/** Every hook that changes memory for a person, with a call that does change something. */
+const CHANGES: ReadonlyArray<readonly [hook: string, input: (seeded: Seeded) => Record<string, unknown>]> = [
+  ['memory:remember', () => ({ about: 'priya', relation: 'likes', value: 'tea' })],
+  ['memory:correct', ({ open }) => ({ ids: [open], value: 'Beta' })],
+  ['memory:forget', ({ open }) => ({ ids: [open] })],
+  ['memory:unforget', ({ forgotten }) => ({ ids: [forgotten] })],
+  ['memory:unforget', ({ replaced }) => ({ ids: [replaced] })],
+  ['memory:uncorrect', ({ fixed, fix }) => ({ saved: [{ id: fix, replaced: [fixed] }] })],
+];
+
+type Asker = Parameters<MemoryHarness['ctx']>[0];
+type AgentOptions = NonNullable<MemoryHarnessOptions['agent']>;
+
+describe("@ax/memory — only an owner changes a shared agent's memory", () => {
+  const shared = (): AgentOptions => ({ ...sharedWithBob(), coOwners: [CAROL] });
+  const team = (): AgentOptions => ({ visibility: 'team' });
+  const justMe = (): AgentOptions => ({ visibility: 'personal' });
+
+  const ALLOWED: ReadonlyArray<readonly [who: string, agent: () => AgentOptions, asker: Asker]> = [
+    ['its creator', shared, { userId: ALICE }],
+    ['a co-owner', shared, { userId: CAROL }],
+    ["a team agent's member", team, { userId: BOB }],
+  ];
+  it.each(CHANGES.flatMap(([hook, input]) => ALLOWED.map(([who, agent, asker]) => ({ hook, input, who, agent, asker }))))(
+    '$hook works for $who',
+    async ({ hook, input, agent, asker }) => {
+      const h = (harness = await makeMemoryHarness({}, { agent: agent() }));
+      const seeded = await seedMemories(h);
+      const before = wholeTable(h);
+
+      await h.bus.call(hook, h.ctx(asker), input(seeded));
+
+      expect(wholeTable(h)).not.toEqual(before);
+    },
+  );
+
+  const REFUSED: ReadonlyArray<readonly [who: string, agent: () => AgentOptions, asker: Asker]> = [
+    ['someone it is shared with', shared, { userId: BOB }],
+    ['its creator in a scheduled task', shared, { userId: ALICE, source: 'routine' }],
+    ["a Just-me agent's creator in a scheduled task", justMe, { userId: ALICE, source: 'routine' }],
+    ["an outsider's turn", shared, { userId: ALICE, source: 'external' }],
+    ['a turn nobody can place', shared, { userId: ALICE, source: 'unrecognized' }],
+  ];
+  it.each(CHANGES.flatMap(([hook, input]) => REFUSED.map(([who, agent, asker]) => ({ hook, input, who, agent, asker }))))(
+    '$hook is refused for $who, before anything is read',
+    async ({ hook, input, agent, asker }) => {
+      const h = (harness = await makeMemoryHarness({}, { agent: agent() }));
+      const seeded = await seedMemories(h);
+      const before = wholeTable(h);
+      const spy = vi.spyOn(h.bus, 'call');
+
+      await expect(h.bus.call(hook, h.ctx(asker), input(seeded))).rejects.toMatchObject({
+        code: 'forbidden',
+        plugin: '@ax/memory',
+        hookName: hook,
+      });
+
+      // Who may change it is all that was asked. So the refusal can't say whether a memory with that id exists.
+      expect(spy.mock.calls.map(([called]) => called)).toEqual([hook, AGENTS_RESOLVE_HOOK]);
+      expect(wholeTable(h)).toEqual(before);
+    },
+  );
+
+  it.each(CHANGES)("%s is refused when the agent's answer doesn't say who owns it", async (hook, input) => {
+    const m = await memoryAnswering(({ agentId }) => ({
+      agent: { id: agentId, ownerId: ALICE, ownerType: 'user', visibility: 'personal', shared: true },
+    }));
+    const alice = makeAgentContext({ sessionId: 's', agentId: 'agent-1', userId: ALICE, workspace: { rootPath: '/tmp' } });
+
+    await expect(
+      m.bus.call(hook, alice, input({ open: 'a', forgotten: 'b', fixed: 'c', fix: 'd' })),
+    ).rejects.toMatchObject({ code: 'forbidden', plugin: '@ax/memory', hookName: hook });
+    expect(m.engineCalls).toEqual([]);
   });
 });
 
@@ -478,9 +605,8 @@ describe('@ax/memory — a Just-me agent is unchanged, and only `shared: true` s
     await expect(h.recall(smuggled({ limit: 10 }), bob)).rejects.toMatchObject(refused);
     await expect(h.remember(smuggled({ about: 'a', relation: 'r', value: 'v' }), bob)).rejects.toMatchObject(refused);
     await expect(h.forget(smuggled({ ids: ['x'] }), bob)).rejects.toMatchObject(refused);
-    await expect(
-      h.correct(smuggled({ id: 'x', about: 'a', relation: 'r', value: 'v', reason: 'changed' }), bob),
-    ).rejects.toMatchObject(refused);
+    await expect(h.correct(smuggled({ ids: ['x'], value: 'v' }), bob)).rejects.toMatchObject(refused);
+    await expect(h.uncorrect(smuggled({ saved: [{ id: 'x', replaced: ['y'] }] }), bob)).rejects.toMatchObject(refused);
     expect(h.resolveCalls).toEqual([]);
   });
 });
@@ -504,10 +630,11 @@ describe("@ax/memory — on a shared agent an outsider's turn, and one from a so
   it("an outsider's turn recalls everything and files no person fact", async () => {
     const h = await sharedAgent({ llm: () => extractionReply(OUTSIDER_FACTS) });
     await h.remember({ about: 'user', relation: 'lives in', value: 'Lisbon' }, h.ctx({ conversationId: 'conv-web-a' }));
-    await h.remember(
-      { about: 'launch_plan', relation: 'codename', value: SECRET },
-      h.ctx({ userId: BOB, conversationId: 'conv-web-b' }),
-    );
+    await tellAgent(h, h.ctx({ userId: BOB, conversationId: 'conv-web-b' }), {
+      about: 'launch_plan',
+      relation: 'codename',
+      value: SECRET,
+    });
     const outsider = h.ctx({ userId: ALICE, conversationId: 'conv-ext', source: 'external', audience: 'shared' });
 
     const reads = await engineReadsDuring(h, async () => {
@@ -744,7 +871,7 @@ describe('@ax/memory — the /memory view and export of a shared agent (TASK-124
     const alice = h.ctx({ userId: ALICE });
     const bob = h.ctx({ userId: BOB });
     await h.remember({ about: 'user', relation: 'lives in', value: 'Seattle' }, alice);
-    await h.remember({ about: 'user', relation: 'works at', value: 'Bob Co' }, bob);
+    await tellAgent(h, bob, { about: 'user', relation: 'works at', value: 'Bob Co' });
 
     await flush(bob);
     const byBob = await readText(`${ROOT}/profile.md`);
@@ -773,7 +900,7 @@ describe('@ax/memory — the /memory view and export of a shared agent (TASK-124
   it("another person's key never prints as a raw id: it reads \"a teammate\"", async () => {
     const { h, flush, volumeText } = await sharedAgentWithExport();
     const alice = h.ctx({ userId: ALICE });
-    await h.remember({ about: 'user', relation: 'lives in', value: 'Lisbon' }, h.ctx({ userId: BOB, conversationId: 'conv-b' }));
+    await tellAgent(h, h.ctx({ userId: BOB, conversationId: 'conv-b' }), { about: 'user', relation: 'lives in', value: 'Lisbon' });
 
     const block = await augment(h, alice);
     expect(block).toContain('a teammate lives in: Lisbon');

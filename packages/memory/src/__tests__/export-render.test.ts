@@ -72,6 +72,20 @@ describe('buildFactsExport — file inventory', () => {
   });
 });
 
+describe('buildFactsExport — a memory dated ahead that was corrected', () => {
+  it('says that it was replaced, and not until when: that day is still to come', () => {
+    const files = buildFactsExport(
+      [
+        row({ id: 'a', about: 'lantern', relation: 'due_date', value: 'February 26', when: '2027-02-26T00:00:00.000Z', until: '2027-02-26T00:00:00.000Z', closedBy: 'b' }),
+        row({ id: 'b', about: 'lantern', relation: 'due_date', value: 'due on March 5', when: '2026-12-31T09:00:00.000Z' }),
+      ],
+      PERSONAL,
+    );
+    const text = [...files.values()].join('\n');
+    expect(text).toContain('- 2026-12-31 · due_date · due on March 5\n- 2027-02-26 · due_date · February 26 (replaced)\n');
+  });
+});
+
 describe('buildFactsExport — never-true rows (TASK-624)', () => {
   // A row a person said was NEVER right must not be readable as a past truth
   // from any export file, while a replaced row keeps its "(until …)" line.

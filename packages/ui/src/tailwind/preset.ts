@@ -381,8 +381,8 @@ export const axPreset: Config = {
       // A card with an image preview (FileTile) caps a little wider, at 320px. A person's message (Message) and the files
       // they sent with it take at most 80% of the thread's column, so the two sides of a conversation read apart.
       // An open Popover is at most the narrow width, or the room Radix measured when that is smaller (it mirrors
-      // maxHeight.popover). Radix shifts the content along its trigger's edge, so that room is the viewport's width, and
-      // the popover fits a 320px screen, where the narrow width (360px) would not.
+      // maxHeight.popover). Radix shifts the content along its trigger's edge, so that room is the viewport's width less
+      // what Popover keeps free at its edges, and the popover fits a 320px screen, where the narrow width (360px) would not.
       maxWidth: {
         full: '100%',
         'file-chip': 'min(100%, 280px)',

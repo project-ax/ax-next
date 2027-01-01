@@ -79,7 +79,7 @@ function hostModules(): string[] {
  * the alternative (a computed hook name) is refused outright.
  */
 const HOOK_PARAM_HELPERS: Record<string, number> = {
-  'server/routes-workspace.ts#idsFactsRoute': 2,
+  'server/routes-workspace.ts#changeFactsRoute': 2,
   // Calls an `artifacts:*` hook and answers its refusal (routes-artifacts.ts).
   'server/routes-artifacts.ts#callOr': 1,
 };
@@ -220,7 +220,8 @@ describe('channel-web manifest declarations (TASK-770)', () => {
     const found = [...scan.hooks.keys()];
     expect(found).toContain('http:register-route'); // generic-heavy call site
     expect(found).toContain('storage:delete'); // grant-declines.ts
-    expect(found).toContain('memory:unforget'); // only via idsFactsRoute
+    expect(found).toContain('memory:unforget'); // only via changeFactsRoute
+    expect(found).toContain('memory:pages');
     expect(found.length).toBeGreaterThan(60);
   });
 

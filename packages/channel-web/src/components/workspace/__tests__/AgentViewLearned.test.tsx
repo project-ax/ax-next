@@ -18,20 +18,19 @@ import {
 } from '@/lib/workspace-api';
 import { UserProvider } from '@/lib/user-context';
 import type { AgentSettingsSection, AgentTab } from '@/lib/workspace-route';
-import type { MemoryChanged } from '@/lib/workspace-types';
+import type { MemoryChanged, MemoryUsedStatement } from '@/lib/workspace-types';
 import { HIGHLIGHT_ATTR, TURN_ID_ATTR } from '@/lib/thread-jump';
+import { savedAs } from '@/test-utils/memory';
 import { AgentView } from '../AgentView';
 import {
   MEMORIES_USED,
-  MEMORY_FIX_FIELD_LABEL,
+  MEMORY_DIALOG_TITLE,
   MEMORY_FIX_SAVE,
-  MEMORY_FIX_TITLE,
-  MEMORY_FORGET,
-  MEMORY_FORGET_TITLE,
+  MEMORY_FORGET_THIS,
+  MEMORY_FORGOTTEN,
+  MEMORY_UPDATED,
   MEMORY_USED_SINCE,
   memoryFixLabel,
-  memoryForgetLabel,
-  memoryStatementText,
   memoryUndoFixLabel,
   memoryUndoLabel,
   LEARNED_FROM_MY_REPLY,
@@ -45,6 +44,7 @@ import {
   learnedAnnouncement,
   learnedToggleLabel,
 } from '../memory-copy';
+import { memoryText } from '../memory-text';
 import { rail as railFixture } from './rail-fixture';
 import { clearViewport, setViewport } from './viewport';
 
@@ -64,6 +64,10 @@ vi.mock('@/lib/workspace-api', async () => {
       uncorrectMemory: vi.fn(),
       unforgetMemory: vi.fn(),
       forgetMemory: vi.fn(),
+      artifact: vi.fn(),
+      artifacts: vi.fn(async () => []),
+      artifactsDownloadAllUrl: vi.fn(() => ''),
+      artifactToken: vi.fn(async () => ({ url: 'http://127.0.0.1:9091/v/t', expiresAt: '2027-01-01T00:00:00Z' })),
     },
   };
 });
@@ -238,7 +242,7 @@ describe('AgentView — "What I learned in this chat"', () => {
     expect(await screen.findByRole('button', { name: /^Learned in this chat · 1/ })).toBeTruthy();
     expect(screen.queryByText(LEARNED_NOTHING_NEW)).toBeNull();
     await expandLearned();
-    expect(screen.getByText("What Quill picked up in this chat. Fix or forget anything that's off.")).toBeTruthy();
+    expect(screen.getByText('What Quill picked up in this chat. Something off? Fix it.')).toBeTruthy();
   });
 
   it('shows paused and failed summaries even when this conversation has no facts', async () => {
@@ -266,14 +270,13 @@ describe('AgentView — "What I learned in this chat"', () => {
     expect(onSettingsSection).toHaveBeenCalledWith('memory');
   });
 
-  it('leaves "See all memory" out for someone the agent is only shared with (TASK-1247)', async () => {
+  it('has "See all memory" for someone the agent is only shared with too', async () => {
     agentMock.mockResolvedValue(detail({ agent: { ...quill, access: 'audience' } }));
     recall.mockResolvedValue({ statements: [st('a')], degraded: [] });
-    renderView();
+    const { onSettingsSection } = renderView();
     await expandLearned();
-    // The facts are there (a settings page they can't open is the only thing missing).
-    expect(await screen.findByText('v-a', { exact: false })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: LEARNED_SEE_ALL })).toBeNull();
+    fireEvent.click(await screen.findByRole('button', { name: LEARNED_SEE_ALL }));
+    expect(onSettingsSection).toHaveBeenCalledWith('memory');
   });
 
   it('offers "Fix this" on paused memory with learned facts to an admin only', async () => {
@@ -380,7 +383,7 @@ describe('AgentView — the block below md', () => {
 */
 describe('AgentView — the memories under an answer and the rail share one set of fixes', () => {
   const boston = st('m1', { value: 'Boston', sourceTurnId: 't1' });
-  const bostonText = memoryStatementText(boston);
+  const bostonText = memoryText(boston);
 
   /** One answer that used it, or one more. */
   function withAnswers(...more: ThreadMessage[]) {
@@ -401,8 +404,10 @@ describe('AgentView — the memories under an answer and the rail share one set 
       }),
     );
     recall.mockResolvedValue({ statements: [boston], degraded: [] });
-    correct.mockResolvedValue({ id: 'm1-fixed' });
+    correct.mockImplementation(savedAs('m1-fixed'));
     uncorrect.mockResolvedValue({ undone: true });
+    forget.mockResolvedValue({ forgotten: true });
+    unforget.mockResolvedValue({ restored: ['m1'] });
   }
 
   async function rail(): Promise<HTMLElement> {
@@ -417,14 +422,32 @@ describe('AgentView — the memories under an answer and the rail share one set 
     return screen.getByRole('dialog', { name: MEMORIES_USED });
   }
 
+  const dialog = () => screen.findByRole('dialog', { name: MEMORY_DIALOG_TITLE });
+  const dialogGoes = () => waitFor(() => expect(screen.queryByRole('dialog', { name: MEMORY_DIALOG_TITLE })).toBeNull());
   async function saveFix(value: string) {
-    const dialog = await screen.findByRole('dialog', { name: MEMORY_FIX_TITLE });
-    fireEvent.change(within(dialog).getByLabelText(MEMORY_FIX_FIELD_LABEL), {
-      target: { value },
-    });
-    fireEvent.click(within(dialog).getByRole('button', { name: MEMORY_FIX_SAVE }));
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: MEMORY_FIX_TITLE })).toBeNull());
+    fireEvent.change(within(await dialog()).getByRole('textbox'), { target: { value } });
+    fireEvent.click(within(await dialog()).getByRole('button', { name: MEMORY_FIX_SAVE }));
+    await dialogGoes();
   }
+  async function forgetIt() {
+    fireEvent.click(within(await dialog()).getByRole('button', { name: MEMORY_FORGET_THIS }));
+    await dialogGoes();
+  }
+  /** The row to press in a list under an answer. */
+  const pressable = (list: HTMLElement) => within(list).queryByRole('button', { name: bostonText });
+
+  it('someone the agent is only shared with sees both lists, and can press nothing in them', async () => {
+    withAnswers();
+    agentMock.mockResolvedValue({ ...(await agentMock('a-quill')), agent: { ...quill, access: 'audience' } });
+    renderView();
+    const railEl = await rail();
+    expect(await within(railEl).findByText(bostonText)).toBeTruthy();
+    expect(within(railEl).queryByRole('button', { name: /^(Fix|Forget)/ })).toBeNull();
+
+    const answer = await usedIn();
+    expect(within(answer).getByText(bostonText)).toBeTruthy();
+    expect(within(answer).queryByRole('button')).toBeNull();
+  });
 
   it('a fix saved under an answer shows in the rail at once, and its Undo puts the rail row back', async () => {
     withAnswers();
@@ -433,19 +456,21 @@ describe('AgentView — the memories under an answer and the rail share one set 
     await within(railEl).findByText(bostonText);
 
     const answer = await usedIn();
-    fireEvent.click(within(answer).getByRole('button', { name: memoryFixLabel('Boston') }));
+    fireEvent.click(pressable(answer)!);
     await saveFix('Denver');
 
-    const fixedText = memoryStatementText({ ...boston, value: 'Denver' });
+    const fixedText = memoryText({ ...boston, value: 'Denver' });
     expect(await within(railEl).findByText(fixedText)).toBeTruthy();
     expect(within(railEl).queryByText(bostonText)).toBeNull();
     // No re-read did it: the rail changed from the shared ledger alone.
-    expect(recall.mock.calls.filter(([, options]) => options?.conversationId === 'c-now')).toHaveLength(1);
-    expect(within(answer).queryByRole('button', { name: memoryFixLabel('Boston') })).toBeNull();
+    expect(recall.mock.calls.filter(([, asked]) => 'conversationId' in asked && asked.conversationId === 'c-now')).toHaveLength(1);
+    expect(pressable(answer)).toBeNull();
 
     fireEvent.click(within(answer).getByRole('button', { name: memoryUndoFixLabel('Denver') }));
     await waitFor(() =>
-      expect(uncorrect).toHaveBeenCalledWith('a-quill', { id: 'm1-fixed', restore: 'm1' }),
+      expect(uncorrect).toHaveBeenCalledWith('a-quill', {
+        saved: [{ id: 'm1-fixed', value: 'Denver', replaced: ['m1'] }],
+      }),
     );
     expect(await within(railEl).findByText(bostonText)).toBeTruthy();
     expect(within(railEl).queryByText(fixedText)).toBeNull();
@@ -463,7 +488,61 @@ describe('AgentView — the memories under an answer and the rail share one set 
 
     const answer = await usedIn();
     expect(within(answer).getByText(MEMORY_USED_SINCE.replaced)).toBeTruthy();
-    expect(within(answer).queryByRole('button', { name: memoryFixLabel('Boston') })).toBeNull();
+    expect(pressable(answer)).toBeNull();
+  });
+
+  it('what somebody wrote over the label is what the rail shows, and the dialog there', async () => {
+    withAnswers();
+    renderView();
+    const railEl = await rail();
+    fireEvent.click(await within(railEl).findByRole('button', { name: memoryFixLabel(bostonText) }));
+    await saveFix('Moved away from: Boston');
+    fireEvent.click(await within(railEl).findByRole('button', { name: memoryFixLabel('Moved away from: Boston') }));
+    expect(within(await dialog()).getByRole('textbox')).toHaveValue('Moved away from: Boston');
+    expect(await dialog()).toHaveTextContent('Saved by a person');
+  });
+
+  it('a memory forgotten under an answer leaves the rail at once, and its Undo brings it back there', async () => {
+    withAnswers();
+    renderView();
+    const railEl = await rail();
+    await within(railEl).findByText(bostonText);
+    const answer = await usedIn();
+    fireEvent.click(pressable(answer)!);
+    await forgetIt();
+    expect(forget.mock.calls).toEqual([['a-quill', ['m1'], { correctedToo: true }]]);
+    expect(within(answer).getByText(MEMORY_FORGOTTEN)).toBeTruthy();
+    expect(within(railEl).queryByText(bostonText)).toBeNull();
+    // Its receipt is under the answer, and only there.
+    expect(screen.getAllByText(MEMORY_FORGOTTEN)).toHaveLength(1);
+
+    fireEvent.click(within(answer).getByRole('button', { name: memoryUndoLabel('Boston') }));
+    expect(await within(railEl).findByText(bostonText)).toBeTruthy();
+    expect(pressable(answer)).toBeTruthy();
+    expect(recall.mock.calls.filter(([, asked]) => 'conversationId' in asked && asked.conversationId === 'c-now')).toHaveLength(1);
+  });
+
+  it('a memory forgotten in the rail says so under the answer at once, and its Undo there too', async () => {
+    withAnswers();
+    renderView();
+    const railEl = await rail();
+    const fixIt = () => within(railEl).findByRole('button', { name: memoryFixLabel(bostonText) });
+    fireEvent.click(await fixIt());
+    await forgetIt();
+    // The receipt is where the row was, and stays there.
+    expect(within(railEl).getByText(MEMORY_FORGOTTEN)).toBeTruthy();
+    expect(within(railEl).queryByText(bostonText)).toBeNull();
+    const answer = await usedIn();
+    expect(within(answer).getByText(MEMORY_USED_SINCE.forgotten)).toBeTruthy();
+    expect(pressable(answer)).toBeNull();
+
+    fireEvent.click(within(railEl).getByRole('button', { name: memoryUndoLabel('Boston') }));
+    await fixIt();
+    expect(within(answer).queryByText(MEMORY_USED_SINCE.forgotten)).toBeNull();
+    // It can be forgotten again, now from the other side: that takes it out of the rail, where it has no receipt.
+    fireEvent.click(pressable(answer)!);
+    await forgetIt();
+    expect(within(railEl).queryByText(bostonText)).toBeNull();
   });
 
   it('a fix saved under one answer shows under another that used the same memory, and its Undo there too', async () => {
@@ -472,7 +551,7 @@ describe('AgentView — the memories under an answer and the rail share one set 
       { kind: 'agent', id: 't4', text: 'Also Boston.', at: '2026-09-28T06:39:00.000Z', memoryUsed: { statements: [boston] } },
     );
     renderView();
-    fireEvent.click(within(await usedIn(0)).getByRole('button', { name: memoryFixLabel('Boston') }));
+    fireEvent.click(pressable(await usedIn(0))!);
     await saveFix('Denver');
     // Its own icon closes it at any time, and the undo waits in it.
     fireEvent.click(screen.getAllByRole('button', { name: MEMORIES_USED })[0]!);
@@ -482,16 +561,16 @@ describe('AgentView — the memories under an answer and the rail share one set 
     fireEvent.click(screen.getAllByRole('button', { name: MEMORIES_USED })[1]!);
     fireEvent.click(within(await usedIn(0)).getByRole('button', { name: memoryUndoFixLabel('Denver') }));
     await waitFor(() => expect(uncorrect).toHaveBeenCalledTimes(1));
-    await screen.findByRole('button', { name: memoryFixLabel('Boston') });
+    await screen.findByRole('button', { name: bostonText });
     fireEvent.click(screen.getAllByRole('button', { name: MEMORIES_USED })[0]!);
-    expect(within(await usedIn(1)).getByRole('button', { name: memoryFixLabel('Boston') })).toBeTruthy();
+    expect(pressable(await usedIn(1))).toBeTruthy();
   });
 
   it('the list stays open, with its undo, while the chat is read again and another reply comes in', async () => {
     withAnswers();
     const { again } = renderView();
     const answer = await usedIn();
-    fireEvent.click(within(answer).getByRole('button', { name: memoryFixLabel('Boston') }));
+    fireEvent.click(pressable(answer)!);
     await saveFix('Denver');
     withAnswers(
       { kind: 'user', id: 't3', text: 'And my brother?' },
@@ -511,6 +590,192 @@ describe('AgentView — the memories under an answer and the rail share one set 
     expect(screen.queryByRole('dialog', { name: MEMORIES_USED })).toBeNull();
     again({});
     expect((await screen.findByRole('button', { name: MEMORIES_USED })).getAttribute('aria-expanded')).toBe('false');
+  });
+});
+
+/*
+  The words somebody types live nowhere but in the dialog, and what it is about can go while they type: the chat is read
+  again after each reply, and the panel's list with it.
+*/
+describe('AgentView — the dialog stays, with its words, whatever goes behind it', () => {
+  const ask: ThreadMessage = { kind: 'user', id: 't1', text: 'I just moved to Denver' };
+  const answer = (over: Partial<Extract<ThreadMessage, { kind: 'agent' }>> = {}): ThreadMessage => ({
+    kind: 'agent', id: 'r1', text: 'Done.', at: '2026-11-01T00:00:00.000Z', ...over,
+  });
+  const boston = st('m1', { aboutText: 'you', value: 'Boston', sourceTurnId: 't1' });
+  const WORDS = 'Lives in: Denver, since the first of March';
+
+  const field = () => screen.queryByRole('textbox', { name: 'What Quill should remember' });
+  const inDialog = (name: string) => within(screen.getByRole('dialog', { name: MEMORY_DIALOG_TITLE })).getByRole('button', { name });
+  const press = (el: HTMLElement) => act(async () => void fireEvent.click(el));
+  /** Whatever that did has been done. */
+  const settled = (ms = 50) => act(async () => void (await new Promise((done) => setTimeout(done, ms))));
+  const checked = async (panel: string) =>
+    within(await screen.findByRole('group', { name: 'Side panel' })).getByRole('radio', { name: panel }).getAttribute('aria-checked');
+
+  async function typeInPanel() {
+    recall.mockResolvedValue({ statements: [boston], degraded: [] });
+    const view = renderView();
+    await expandLearned();
+    await press(await screen.findByRole('button', { name: memoryFixLabel(memoryText(boston)) }));
+    fireEvent.change(field()!, { target: { value: WORDS } });
+    return view;
+  }
+
+  beforeEach(() => {
+    setViewport(false);
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    correct.mockImplementation(savedAs('m1-fixed'));
+    agentMock.mockResolvedValue(detail({ thread: [ask] }));
+  });
+
+  it('a reply comes in', async () => {
+    const { again } = await typeInPanel();
+    agentMock.mockResolvedValue(detail({ thread: [ask, answer()] }));
+    again({ version: 1 });
+    expect(await screen.findByText('Done.')).toBeTruthy();
+    await settled();
+    expect(field()).toHaveValue(WORDS);
+  });
+
+  describe('that reply made an artifact', () => {
+    const plan = { artifactId: 'art-1', version: 1, title: 'Plan', kind: 'web', extension: 'HTML' } as const;
+    const arrives = async (again: ReturnType<typeof renderView>['again'], version = 1) => {
+      agentMock.mockResolvedValue(detail({ thread: [ask, answer({ artifacts: [{ ...plan, version }] })] }));
+      again({ version });
+      expect(await screen.findByText('Done.')).toBeTruthy();
+      await settled();
+    };
+    beforeEach(() => {
+      vi.mocked(workspaceApi.artifact).mockReturnValue(new Promise(() => {}));
+      forget.mockResolvedValue({ forgotten: true });
+    });
+
+    it.each([
+      ['Save', MEMORY_FIX_SAVE, MEMORY_UPDATED, memoryUndoFixLabel(WORDS)],
+      ['Forget', MEMORY_FORGET_THIS, MEMORY_FORGOTTEN, memoryUndoLabel('Boston')],
+    ])('the panel stays as it is, and after %s the receipt is there, with its Undo and the keyboard', async (_what, button, said, undo) => {
+      const { again } = await typeInPanel();
+      await arrives(again);
+      expect(field()).toHaveValue(WORDS);
+
+      await press(inDialog(button));
+      await settled();
+      expect(field()).toBeNull();
+      // Nor does the next read of the chat open it.
+      again({ version: 2 });
+      await settled();
+      expect(await checked('Memory')).toBe('true');
+      expect(screen.getByRole('button', { name: undo })).toBeVisible();
+      expect(document.activeElement).toHaveTextContent(said);
+      expect(workspaceApi.artifact).not.toHaveBeenCalled();
+    });
+
+    it('after Cancel too, and the next one opens by itself again', async () => {
+      const { again } = await typeInPanel();
+      await arrives(again);
+      await press(inDialog('Cancel'));
+      await settled();
+      expect(await checked('Memory')).toBe('true');
+      expect(workspaceApi.artifact).not.toHaveBeenCalled();
+
+      await arrives(again, 2);
+      expect(await checked('Artifacts')).toBe('true');
+      expect(workspaceApi.artifact).toHaveBeenCalledWith('art-1');
+    });
+
+    it('on a phone it never does: Artifacts still starts with the list', async () => {
+      setViewport(true);
+      const { again } = renderView();
+      await screen.findByRole('group', { name: 'Side panel' });
+      await arrives(again);
+      expect(await checked('Artifacts')).toBe('false');
+      await press(screen.getByRole('radio', { name: 'Artifacts' }));
+      await settled();
+      expect(workspaceApi.artifacts).toHaveBeenCalled();
+      expect(workspaceApi.artifact).not.toHaveBeenCalled();
+    });
+
+    it('with no dialog open, it opens by itself', async () => {
+      recall.mockResolvedValue({ statements: [boston], degraded: [] });
+      const { again } = renderView();
+      await expandLearned();
+      expect(await checked('Memory')).toBe('true');
+      await arrives(again);
+      expect(await checked('Artifacts')).toBe('true');
+      expect(workspaceApi.artifact).toHaveBeenCalledWith('art-1');
+    });
+  });
+
+  it('it was the only memory in the panel, and the next read is without it', async () => {
+    await typeInPanel();
+    await streamOpen();
+    await batch([]);
+    await settled();
+    expect(screen.getByText(LEARNED_NOTHING_NEW)).toBeTruthy();
+    expect(field()).toHaveValue(WORDS);
+
+    await press(inDialog(MEMORY_FIX_SAVE));
+    expect(correct).toHaveBeenCalledWith('a-quill', { ids: ['m1'], value: WORDS });
+    expect(field()).toBeNull();
+  });
+
+  it('the host restarts, and something before it says for a moment that there is no memory', async () => {
+    let end: (how: 'ended') => void = () => {};
+    events.mockImplementationOnce((_c, onFrame) => {
+      push = onFrame;
+      return new Promise((done) => { end = done; });
+    });
+    events.mockResolvedValueOnce('unavailable');
+    await typeInPanel();
+    await streamOpen();
+    await act(async () => end('ended'));
+    // It asks again after two seconds.
+    await waitFor(() => expect(events).toHaveBeenCalledTimes(2), { timeout: 4_000 });
+    await waitFor(() => expect(screen.queryByRole('region', { name: LEARNED_TITLE, hidden: true })).toBeNull());
+    expect(field()).toHaveValue(WORDS);
+  });
+
+  describe('under a reply, when the chat comes without what the reply used', () => {
+    const read = (...statements: MemoryUsedStatement[]) =>
+      agentMock.mockResolvedValue(detail({ thread: [ask, answer(statements.length > 0 ? { memoryUsed: { statements } } : {})] }));
+    const used = () => screen.queryByRole('dialog', { name: MEMORIES_USED, hidden: true });
+
+    async function typeUnderReply() {
+      read(boston);
+      const { again } = renderView();
+      await press(await screen.findByRole('button', { name: MEMORIES_USED }));
+      await press(await screen.findByRole('button', { name: memoryText(boston) }));
+      fireEvent.change(field()!, { target: { value: WORDS } });
+      read();
+      again({ version: 1 });
+      await settled();
+      expect(field()).toHaveValue(WORDS);
+      return again;
+    }
+
+    it('what is saved then can still be undone, until the list is closed', async () => {
+      await typeUnderReply();
+      await press(inDialog(MEMORY_FIX_SAVE));
+      await waitFor(() => expect(field()).toBeNull());
+      const undo = within(used()!).getByRole('button', { name: memoryUndoFixLabel(WORDS) });
+      await waitFor(() => expect(used()!.contains(document.activeElement)).toBe(true));
+      fireEvent.keyDown(undo, { key: 'Escape' });
+      await waitFor(() => expect(used()).toBeNull());
+      expect(screen.queryByRole('button', { name: MEMORIES_USED })).toBeNull();
+      expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Conversation with Quill' }));
+    });
+
+    it('and Cancel goes back to the list, which is what the chat says once it has that again', async () => {
+      const again = await typeUnderReply();
+      await press(inDialog('Cancel'));
+      expect(field()).toBeNull();
+      expect(within(used()!).getByRole('button', { name: memoryText(boston) })).toBeTruthy();
+
+      read({ ...boston, closedSince: 'replaced' });
+      again({ version: 2 });
+      expect(await within(used()!).findByText(MEMORY_USED_SINCE.replaced)).toBeTruthy();
+    });
   });
 });
 
@@ -568,9 +833,9 @@ describe('AgentView — after Undo, a reply says what the chat says', () => {
     renderView();
     await expandLearned();
     const rail = await screen.findByRole('region', { name: LEARNED_TITLE });
-    fireEvent.click(await within(rail).findByRole('button', { name: memoryForgetLabel(memoryStatementText(denver)) }));
-    fireEvent.click(within(await screen.findByRole('dialog', { name: MEMORY_FORGET_TITLE })).getByRole('button', { name: MEMORY_FORGET }));
-    await waitFor(() => expect(forget).toHaveBeenCalledWith('a-quill', ['m2']));
+    fireEvent.click(await within(rail).findByRole('button', { name: memoryFixLabel(memoryText(denver)) }));
+    fireEvent.click(within(await screen.findByRole('dialog', { name: MEMORY_DIALOG_TITLE })).getByRole('button', { name: MEMORY_FORGET_THIS }));
+    await waitFor(() => expect(forget).toHaveBeenCalledWith('a-quill', ['m2'], { correctedToo: true }));
 
     await open('Memory updated');
     uncorrect.mockResolvedValue({ undone: false });
@@ -597,14 +862,14 @@ describe('AgentView — after Undo, a reply says what the chat says', () => {
     reads(...thread(undefined, { ...forgot, undone: true }));
     await press(FORGET);
     expect(words()).toEqual([MEMORIES_USED, 'Memory undone']);
-    expect(within(await open(MEMORIES_USED)).getByRole('button', { name: memoryFixLabel('Boston') })).toBeTruthy();
+    expect(within(await open(MEMORIES_USED)).getByRole('button', { name: memoryText(boston) })).toBeTruthy();
 
     reads(...thread('replaced', { ...forgot, undone: true }), ...said('Got it.', { memoryChanged: [{ id: 'c3', kind: 'saved', before: [], after: denver }] }));
     again({ version: 1 });
     await screen.findByText('Got it.');
     const used = screen.getByRole('dialog', { name: MEMORIES_USED });
     expect(within(used).getByText(MEMORY_USED_SINCE.replaced)).toBeTruthy();
-    expect(within(used).queryByRole('button', { name: memoryFixLabel('Boston') })).toBeNull();
+    expect(within(used).queryByRole('button', { name: memoryText(boston) })).toBeNull();
   });
 
   it('two replies forgot the same: the Undo of the first is so under both', async () => {
@@ -748,13 +1013,13 @@ describe('AgentView — after Undo, a reply says what the chat says', () => {
     renderView();
     await expandLearned();
     const rail = await screen.findByRole('region', { name: LEARNED_TITLE });
-    await within(rail).findByText(memoryStatementText(denver));
+    await within(rail).findByText(memoryText(denver));
     await open('Memory updated');
     reads(...thread({ undone: true }));
     recall.mockResolvedValue({ statements: [boston], degraded: [] });
     await press(FIX);
-    expect(await within(rail).findByText(memoryStatementText(boston))).toBeTruthy();
-    expect(within(rail).queryByText(memoryStatementText(denver))).toBeNull();
+    expect(await within(rail).findByText(memoryText(boston))).toBeTruthy();
+    expect(within(rail).queryByText(memoryText(denver))).toBeNull();
     expect(screen.queryByText(learnedAnnouncement(1))).toBeNull();
     expect(screen.queryByRole('radio', { name: learnedToggleLabel(1) })).toBeNull();
   });
@@ -782,7 +1047,7 @@ describe('AgentView — the panel beside the chat follows what a reply changed',
   const chatIs = (thread: ThreadMessage[], over: Partial<AgentDetail> = {}) => agentMock.mockResolvedValue(detail({ thread, ...over }));
   const settled = () => act(async () => void (await new Promise((later) => setTimeout(later, 20))));
   const panel = () => screen.findByRole('region', { name: LEARNED_TITLE });
-  const isListed = (rail: HTMLElement, row: FactMemoryStatement) => within(rail).queryByText(memoryStatementText(row)) !== null;
+  const isListed = (rail: HTMLElement, row: FactMemoryStatement) => within(rail).queryByText(memoryText(row)) !== null;
   const expectNothingNew = () => {
     expect(screen.queryByText(learnedAnnouncement(1))).toBeNull();
     expect(screen.queryByRole('radio', { name: learnedToggleLabel(1) })).toBeNull();
@@ -797,7 +1062,7 @@ describe('AgentView — the panel beside the chat follows what a reply changed',
     await streamOpen();
     await expandLearned();
     const rail = await panel();
-    expect(await within(rail).findByText(memoryStatementText(boston))).toBeTruthy();
+    expect(await within(rail).findByText(memoryText(boston))).toBeTruthy();
     expect(recall).toHaveBeenCalledTimes(1);
     return { rail, again };
   }
@@ -853,7 +1118,7 @@ describe('AgentView — the panel beside the chat follows what a reply changed',
     renderView();
     await streamOpen();
     await expandLearned();
-    expect(await within(await panel()).findByText(memoryStatementText(denver))).toBeTruthy();
+    expect(await within(await panel()).findByText(memoryText(denver))).toBeTruthy();
     await settled();
     expect(recall).toHaveBeenCalledTimes(1);
   });
@@ -914,7 +1179,7 @@ describe('AgentView — the panel beside the chat follows what a reply changed',
     ], { conversationId: 'c-new' });
     await act(async () => live!.onDone());
     await expandLearned();
-    expect(await within(await panel()).findByText(memoryStatementText(denver))).toBeTruthy();
+    expect(await within(await panel()).findByText(memoryText(denver))).toBeTruthy();
     expectNothingNew();
     expect(recall).toHaveBeenCalledTimes(2);
   });

@@ -16,7 +16,7 @@ Components:
   - Memory mount:  runners get a read-only /memory view from memory.exports
 {{- else }}
   - Memory mount:  none — memory.exports is unset, so runners get no /memory
-                   mount. Recall and the Memory tab still work. Set both
+                   mount. Recall and the Memory page still work. Set both
                    memory.exports.server and memory.exports.exportPath to add it.
 {{- end }}
 

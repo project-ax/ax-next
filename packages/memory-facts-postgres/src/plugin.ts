@@ -1129,7 +1129,7 @@ export function createMemoryFactsPostgresPlugin(): Plugin {
         PLUGIN_NAME,
         async (ctx, input) => {
           // Validation before the store region — same rules as the sqlite
-          // twin: both ids name rows, and `ownerUserId: ''` must not fail OPEN.
+          // twin: every id names a row, and `ownerUserId: ''` must not fail OPEN.
           if (!isNonEmptyString(input?.id)) {
             throw new PluginError({
               code: 'invalid-payload',
@@ -1137,11 +1137,12 @@ export function createMemoryFactsPostgresPlugin(): Plugin {
               message: 'id must be a non-empty string',
             });
           }
-          if (!isNonEmptyString(input.restore)) {
+          const restore: unknown = input.restore;
+          if (!Array.isArray(restore) || restore.length === 0 || !restore.every(isNonEmptyString)) {
             throw new PluginError({
               code: 'invalid-payload',
               plugin: PLUGIN_NAME,
-              message: 'restore must be a non-empty string',
+              message: 'restore must be a non-empty array of non-empty strings',
             });
           }
           if (input.ownerUserId !== undefined && !isNonEmptyString(input.ownerUserId)) {
@@ -1156,7 +1157,7 @@ export function createMemoryFactsPostgresPlugin(): Plugin {
           // `reverted: []` is a legitimate answer, so a store failure must be
           // an error rather than an empty list — same as `supersede`.
           return inStore('memory:facts:revert', () =>
-            revertIds(requireDb(), agentKey, input.id, input.restore, at, input.ownerUserId),
+            revertIds(requireDb(), agentKey, input.id, restore, at, input.ownerUserId),
           );
         },
       );

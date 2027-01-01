@@ -52,6 +52,7 @@ const LOCALE_KEEPERS: Record<string, string> = {
   'lib/storage-copy.ts': 'counts in storage sentences',
   'lib/fold-text.ts': 'counts of empty lines and characters',
   'lib/usage-copy.ts': 'dollar and token amounts',
+  'lib/memory-date.ts': 'Intl.DateTimeFormat in UTC: a calendar day that a memory names, not a moment',
   'lib/task-row-line.ts': 'Intl.DateTimeFormat in UTC: a calendar-day label for a schedule, not a moment',
   'lib/task-meta.ts': 'Intl.DateTimeFormat in UTC: a calendar-day label, not a moment',
   'lib/task-finish-by.ts': 'Intl.DateTimeFormat in UTC: a calendar-day "finish by" date, not a moment',

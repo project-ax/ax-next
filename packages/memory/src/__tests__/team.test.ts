@@ -74,7 +74,8 @@ describe('@ax/memory — a team agent shares its memory across members', () => {
       h.ctx({ agentId: 'agent-2', userId: ALICE }),
     );
 
-    await h.forget({ ids: [id, otherAgentRow.id] }, bob);
+    await expect(h.forget({ ids: [otherAgentRow.id] }, bob)).rejects.toMatchObject({ code: 'not-in-use' });
+    await h.forget({ ids: [id] }, bob);
 
     expect((await h.recall({ limit: 10 }, alice)).statements).toEqual([]);
     expect((await h.recall({ limit: 10 }, bob)).statements).toEqual([]);

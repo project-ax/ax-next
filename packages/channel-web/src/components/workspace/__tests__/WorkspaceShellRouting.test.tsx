@@ -21,6 +21,7 @@ import type { TaskCheckin, TaskDetail } from '@/lib/workspace-types';
 import { toast } from '@project-ax/ui';
 import { UserProvider } from '@/lib/user-context';
 import { WorkspaceShell } from '../WorkspaceShell';
+import { COMPANY } from './memory-pages-fixture';
 import { rail as railFixture } from './rail-fixture';
 import { clearViewport, setViewport } from './viewport';
 import { openAgentOptions, pickAgent, switcherTrigger } from './sidebar-helpers';
@@ -51,7 +52,8 @@ vi.mock('@/lib/workspace-api', async () => {
       rail: vi.fn(async () => railFixture()),
       revokeGrant: vi.fn(),
       saveRules: vi.fn(),
-      recallMemory: vi.fn(),
+      recallMemory: vi.fn(async () => ({ statements: [], degraded: [] })),
+      readMemoryPages: vi.fn(),
       memoryEvents: vi.fn(() => new Promise(() => {})),
       correctMemory: vi.fn(),
       forgetMemory: vi.fn(),
@@ -627,6 +629,26 @@ describe('agent settings page (TASK-888)', () => {
     expect(window.location.pathname).toBe('/workspace/agents/a-quill/settings/memory');
     expect(screen.queryByRole('tab', { name: 'Memory' })).toBeNull();
     expect(screen.queryByRole('textbox', { name: /Instructions/u })).toBeNull();
+  });
+
+  it('a topic of the Memory page has an address, there and back', async () => {
+    vi.mocked(workspaceApi.readMemoryPages).mockResolvedValue(COMPANY);
+    agentMock.mockResolvedValue({
+      agent: AGENTS[0]!,
+      conversationId: null,
+      thread: [],
+      decisions: { status: 'ok' },
+      past: [],
+      memory: { rules: { status: 'unavailable', doc: null }, factsAvailable: true },
+    });
+    renderAt('/workspace/agents/a-quill/settings/memory');
+    fireEvent.click(await screen.findByRole('button', { name: 'Customers and partners' }));
+    expect(await screen.findByRole('heading', { level: 1, name: 'Customers and partners' })).toBeInTheDocument();
+    expect(window.location.pathname).toBe('/workspace/agents/a-quill/settings/memory/customers');
+    fireEvent.click(screen.getByRole('button', { name: 'Back to Memory' }));
+    expect(await screen.findByRole('heading', { level: 2, name: 'Memory' })).toBeInTheDocument();
+    expect(window.location.pathname).toBe('/workspace/agents/a-quill/settings/memory');
+    expect(workspaceApi.readMemoryPages).toHaveBeenCalledTimes(1);
   });
 });
 

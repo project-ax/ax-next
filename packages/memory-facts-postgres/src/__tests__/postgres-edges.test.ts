@@ -22,6 +22,8 @@ import { Kysely, PostgresDialect, sql } from 'kysely';
 import pg from 'pg';
 import { HookBus, makeAgentContext, PluginError } from '@ax/core';
 import type {
+  EraseInput,
+  EraseOutput,
   FactStatementInput,
   RecordInput,
   RecordOutput,
@@ -29,6 +31,8 @@ import type {
   RecallOutput,
   ReindexInput,
   ReindexOutput,
+  ReinstateInput,
+  ReinstateOutput,
   RevertInput,
   RevertOutput,
   SupersedeInput,
@@ -64,10 +68,12 @@ const ctx = makeAgentContext({
   workspace: { rootPath: '/tmp' },
 });
 
-beforeEach(async () => {
+beforeEach(() => openStore());
+
+async function openStore(pool: pg.PoolConfig = {}): Promise<void> {
   sqlLog = [];
   db = new Kysely<unknown>({
-    dialect: new PostgresDialect({ pool: new pg.Pool({ connectionString }) }),
+    dialect: new PostgresDialect({ pool: new pg.Pool({ connectionString, ...pool }) }),
     log: (event) => {
       if (event.level === 'query') sqlLog.push(event.query.sql);
     },
@@ -83,7 +89,7 @@ beforeEach(async () => {
     async () => ({ db }),
   );
   await createMemoryFactsPostgresPlugin().init({ bus, config: {} });
-});
+}
 
 afterEach(async () => {
   await db.destroy().catch(() => {});
@@ -266,15 +272,19 @@ describe('a destroyed shared Kysely reads as store-unavailable', () => {
 });
 
 // ---------------------------------------------------------------------------
-// An Undo of a Fix beside another write. The conformance suite makes one call
-// after another, so it can't see what either of them waits for.
+// An Undo, or an erase, beside another write. The conformance suite makes one
+// call after another, so it can't see what either of them waits for.
 //
-// Each case holds the other write open, as its own transaction, until the Undo
-// waits for it.
+// Each case holds the other write open, as its own transaction, until the call
+// waits for it or gives up.
 // ---------------------------------------------------------------------------
-describe('a revert while something else changes the same rows', () => {
+describe('while something else changes the same rows', () => {
   let other: pg.Client;
   beforeEach(async () => {
+    // No index, so rows come as they lie in the table. An index can happen to
+    // give them by id, and which of the two it is, the database decides.
+    await db.destroy();
+    await openStore({ options: '-c enable_indexscan=off -c enable_bitmapscan=off' });
     other = new pg.Client({ connectionString });
     await other.connect();
   });
@@ -283,14 +293,14 @@ describe('a revert while something else changes the same rows', () => {
   });
 
   /** "Boston", which a Fix replaced with "Denver". */
-  async function fixed(): Promise<{ id: string; restore: string }> {
+  async function fixed(): Promise<{ id: string; old: string }> {
     const home = { about: 'user', relation: 'lives_in', slot: 'lives_in' };
     const old = await record({ statements: [{ ...home, value: 'Boston', when: JAN }] });
     const now = await record({
       statements: [{ ...home, value: 'Denver', when: '2023-02-01T00:00:00.000Z', provenance: 'human' }],
     });
     expect(now.records[0]!.closes).toEqual([old.records[0]!.id]);
-    return { id: now.records[0]!.id, restore: old.records[0]!.id };
+    return { id: now.records[0]!.id, old: old.records[0]!.id };
   }
 
   function revert(input: RevertInput): Promise<RevertOutput> {
@@ -309,13 +319,37 @@ describe('a revert while something else changes the same rows', () => {
 
   const nothing = { reverted: [], restored: [], resettled: [] };
 
+  /** For `other`. NOWAIT makes it an error at once if the call under test holds the row. */
+  const lock = 'SELECT 1 FROM memory_facts_v1 WHERE id = $1 FOR UPDATE NOWAIT';
+
+  const [first, second] = ['row-1', 'row-2'];
+
+  /** Two rows. In the table `second` comes before `first`, against their ids. */
+  async function twoRows(): Promise<void> {
+    const { records } = await record({
+      statements: ['Khalid', 'Adele'].map((value) => ({ about: 'user', relation: 'likes_artist', value, when: JAN })),
+    });
+    for (const [i, id] of [second, first].entries()) {
+      await sql`UPDATE memory_facts_v1 SET id = ${id} WHERE id = ${records[i]!.id}`.execute(db);
+    }
+  }
+
+  /** Close both, one after the other, which moves them in the table: `second` first again. */
+  async function closeBoth(by?: string): Promise<void> {
+    for (const id of [second, first]) {
+      const input = { ids: [id], ...(by !== undefined ? { by } : {}) };
+      const out = await bus.call<SupersedeInput, SupersedeOutput>('memory:facts:supersede', ctx, input);
+      expect(out.closed).toEqual([id]);
+    }
+  }
+
   // Against a plain read: the row is still there to see, "Denver" is taken
   // back, and then there is no "Boston" to put in its place.
-  it('changes nothing when an erase takes the old row first', async () => {
+  it('a revert changes nothing when an erase takes the old row first', async () => {
     const fix = await fixed();
     await other.query('BEGIN');
-    await other.query('DELETE FROM memory_facts_v1 WHERE id = $1', [fix.restore]);
-    const undo = revert(fix);
+    await other.query('DELETE FROM memory_facts_v1 WHERE id = $1', [fix.old]);
+    const undo = revert({ id: fix.id, restore: [fix.old] });
     await untilOneWaits();
     await other.query('COMMIT');
 
@@ -325,20 +359,78 @@ describe('a revert while something else changes the same rows', () => {
 
   // Against an Undo that locks the old row first: each waits for the other's
   // row, and the database ends one of them with an error.
-  it('waits for a Forget of the new row, which changes the old one after it', async () => {
+  it('a revert waits for a Forget of the new row, which changes the old one after it', async () => {
     const fix = await fixed();
     await other.query('BEGIN');
     await other.query('UPDATE memory_facts_v1 SET valid_end = $2 WHERE id = $1', [fix.id, '2023-03-01T00:00:00.000Z']);
-    const undo = revert(fix);
+    const undo = revert({ id: fix.id, restore: [fix.old] });
     await untilOneWaits();
     await other.query('UPDATE memory_facts_v1 SET valid_end = $2, closed_by = NULL WHERE id = $1', [
-      fix.restore,
+      fix.old,
       '9999-12-31T23:59:59.999Z',
     ]);
     await other.query('COMMIT');
 
     expect(await undo).toEqual(nothing);
     expect((await recall({ about: 'user', limit: 10 })).statements.map((s) => s.value)).toEqual(['Boston']);
+  });
+
+  // Against an Undo that locks the old rows as they come: two of them, each
+  // holding one row and waiting for the other's.
+  it('a revert locks several old rows in one order, whatever order they are asked in', async () => {
+    await twoRows();
+    const now = await record({
+      statements: [
+        { about: 'user', relation: 'likes_artist', value: 'Sade', when: '2023-02-01T00:00:00.000Z', provenance: 'human' },
+      ],
+    });
+    const id = now.records[0]!.id;
+    await closeBoth(id);
+
+    // The other Undo has the first row and goes on to the second.
+    await other.query('BEGIN');
+    await other.query(lock, [first]);
+    const undo = revert({ id, restore: [second, first] });
+    await untilOneWaits();
+    await other.query(lock, [second]);
+    await other.query('COMMIT');
+
+    expect(await undo).toEqual({ reverted: [id], restored: [second, first], resettled: [] });
+  });
+
+  it('a reinstate locks its rows in that order too', async () => {
+    await twoRows();
+    await closeBoth();
+    await other.query('BEGIN');
+    await other.query(lock, [first]);
+    const undo = bus.call<ReinstateInput, ReinstateOutput>('memory:facts:reinstate', ctx, { ids: [second, first] });
+    await untilOneWaits();
+    await other.query(lock, [second]);
+    await other.query('COMMIT');
+
+    expect(await undo).toEqual({ reinstated: [second, first], resettled: [] });
+  });
+
+  // Against an erase that waits: it can hold a row the other one wants next,
+  // whatever order it takes them in, because an Undo starts with the new row.
+  it('an erase gives up at once, and whole, when one of its rows is taken', { timeout: 10_000 }, async () => {
+    await twoRows();
+    await closeBoth();
+    const erase = () => bus.call<EraseInput, EraseOutput>('memory:facts:erase', ctx, { ids: [first, second] });
+    await other.query('BEGIN');
+    await other.query(lock, [second]);
+
+    // `other` lets go only after this, so an erase that waits never gets here.
+    await expect(erase()).rejects.toMatchObject({
+      name: 'PluginError',
+      code: 'store-unavailable',
+      message: 'memory:facts:erase could not reach the fact store',
+    });
+    const left = await sql<{ id: string }>`SELECT id FROM memory_facts_v1 ORDER BY id`.execute(db);
+    expect(left.rows.map((row) => row.id)).toEqual([first, second]);
+
+    await other.query('COMMIT');
+    expect(await erase()).toEqual({ erased: [first, second] });
   });
 });
 

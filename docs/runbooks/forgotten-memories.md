@@ -16,6 +16,12 @@ It erases:
   that was still in use then is another memory and stays, also when it is
   replaced later;
 - what "memories used" and the lines under a reply kept of those rows;
+- every sentence on the Memory page that was written from it, and the name of a
+  thing there when no other memory explains it. The next time the page is sorted,
+  they are written again from what is left. The same goes for a sentence about
+  something else under that heading, when it has a word that only the erased
+  memory had there. If the stored page can't be read, we delete all of it, and it
+  is made again;
 - the agent's `/memory` files that still hold the words. The next change or new
   session writes them again, without them. A file that would take too long to
   search counts as holding them.
@@ -29,12 +35,13 @@ not from the day they were forgotten.
 
 Now and then a memory waits longer. If erasing it would change what memory
 shows today, the sweep leaves it and looks again the next day. In rare cases it
-stays for good, hidden.
+stays for good, hidden, and so does its sentence on the Memory page.
 
-An Undo during a sweep wins. We leave that agent for the next one.
+An Undo during a sweep wins. We leave that agent for the next one. The memory
+stays, and its sentence on the Memory page is written again.
 
-Deleting an agent removes its notes, their key, its snapshots and its `/memory`
-folder right away.
+Deleting an agent removes its notes, their key, its snapshots, its Memory pages
+and its `/memory` folder right away.
 
 ## If cleaning up after a deleted agent fails
 
@@ -48,13 +55,14 @@ Remove by hand whatever that agent still has:
 | `deleted-notes` | the stored keys starting `memory:forgotten:<agent id>:`, and `memory:forgotten-key:<agent id>` |
 | `deleted-receipts` | the stored keys starting `memory:recall-receipts:` whose value has that `agentId` |
 | `deleted-changes` | the stored keys starting `memory:changes:` whose value has that `agentId` |
+| `deleted-pages` | the stored key `memory:pages:<agent id>` |
 | `deleted-files` | the agent's folder in the memory export volume |
 
 An agent deleted before this release keeps its folder and its snapshots, and
 nothing looks at them again. A host that dies in the middle of the clean-up logs
 nothing.
 
-In the two keys with `<agent id>` in them, the id is URL-encoded. The folder
+In the keys with `<agent id>` in them, the id is URL-encoded. The folder
 is named by a hash of the agent id. This prints it:
 
 ```bash
@@ -106,6 +114,22 @@ The older version works with the same data, but it knows nothing of the erase:
 
 What was erased stays erased.
 
+### If the older version doesn't know the Memory pages
+
+It leaves the stored key `memory:pages:<agent id>` as it is. That matters in two
+cases, also after this release returns:
+
+- **An agent deleted meanwhile** leaves its Memory pages behind. Nothing looks at
+  them again. Delete the key by hand.
+- **A memory erased meanwhile** leaves its sentence in the key. No page shows the
+  sentence, but a heading made from that memory can still show. Our daily sweep
+  doesn't find either of them, because the memory is already gone. They go within
+  half an hour or so after that agent's memory next changes. Looking at the page
+  isn't always enough. And a word of that memory can stay in a sentence about
+  something else, even then. To be sure, delete the key by hand. The page is made
+  again the next time someone looks at it. `memory_forgotten_erased` names the
+  agents. An older version without the daily erase leaves nothing of this kind.
+
 ## Log lines to look for
 
 | Event | Level | Meaning |
@@ -116,6 +140,7 @@ What was erased stays erased.
 | `memory_erase_unavailable` | warn | This host can't erase: `missing` names what it lacks. Forgotten memories stay hidden in the database. Logged at every sweep. |
 | `memory_erase_agent_deleted_ignored` | warn | We were told an agent was deleted, but not which one. Nothing was removed. |
 | `memory_forgotten_note_unreadable` | warn | A stored note could not be read and was skipped. |
+| `memory_pages_unreadable` | warn | Nobody could read an agent's stored Memory pages, so the sweep deleted them: `agentId` and `code`. They are made again. After a release that stores them differently, expect one for each agent that had something to erase. |
 | `session_postgres_start_texts_emptied` | info | The text that old sessions were started with is gone: `sessions` says how many. |
 | `session_postgres_empty_start_texts_failed` | error | That stopped, with the error's code. The next day tries again. |
 

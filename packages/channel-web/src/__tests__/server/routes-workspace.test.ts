@@ -5021,10 +5021,15 @@ describe('channel-web agent-workspace BFF', () => {
       rememberThrows?: PluginError;
       forgetThrows?: PluginError;
       correctThrows?: PluginError;
+      correctReturns?: unknown;
       unforgetThrows?: Error;
       unforgetReturns?: unknown;
       uncorrectThrows?: Error;
       uncorrectReturns?: unknown;
+      pagesThrows?: Error;
+      pagesReturn?: unknown;
+      'forget-thingThrows'?: Error;
+      forgetThingReturns?: unknown;
     }): void {
       bus.registerService('memory:recall', 'memory', async (ctx, input) => {
         state.calls.push({
@@ -5074,7 +5079,9 @@ describe('channel-web agent-workspace BFF', () => {
           input,
         });
         if (state.correctThrows !== undefined) throw state.correctThrows;
-        return { id: 'mem-2' };
+        return state.correctReturns !== undefined
+          ? state.correctReturns
+          : { saved: [{ id: 'mem-2', value: 'v', replaced: (input as { ids: string[] }).ids }] };
       });
       bus.registerService('memory:uncorrect', 'memory', async (ctx, input) => {
         state.calls.push({
@@ -5086,18 +5093,71 @@ describe('channel-web agent-workspace BFF', () => {
         if (state.uncorrectThrows !== undefined) throw state.uncorrectThrows;
         return state.uncorrectReturns ?? { undone: true };
       });
+      bus.registerService('memory:pages', 'memory', async (ctx, input) => {
+        state.calls.push({
+          hook: 'pages',
+          agentId: ctx.agentId,
+          userId: ctx.userId ?? '',
+          input,
+        });
+        if (state.pagesThrows !== undefined) throw state.pagesThrows;
+        return state.pagesReturn !== undefined ? state.pagesReturn : PAGES;
+      });
+      bus.registerService('memory:forget-thing', 'memory', async (ctx, input) => {
+        state.calls.push({
+          hook: 'forget-thing',
+          agentId: ctx.agentId,
+          userId: ctx.userId ?? '',
+          input,
+        });
+        if (state['forget-thingThrows'] !== undefined) throw state['forget-thingThrows'];
+        return state.forgetThingReturns !== undefined ? state.forgetThingReturns : { ids: ['m1', 'm2'] };
+      });
     }
+
+    const PAGES = {
+      shared: false,
+      canChange: true,
+      sorting: 'idle',
+      total: 1,
+      unsorted: 0,
+      topics: [
+        {
+          id: 'customers',
+          name: 'Customers and partners',
+          things: [
+            {
+              id: 'thing-1',
+              name: 'Fellside',
+              over: false,
+              sentences: [
+                {
+                  text: 'Fellside renews in March.',
+                  memories: [{ id: 'm1', aboutText: 'Fellside', relation: 'renewal', value: 'March', when: '2026-12-01T09:00:00.000Z' }],
+                },
+              ],
+              more: [],
+            },
+          ],
+          told: [],
+        },
+      ],
+      emptyTopics: [{ id: 'market', name: 'Market' }],
+      forgotten: [],
+    };
 
     it('401s every facts route for an unauthenticated caller', async () => {
       registerAuth(null);
       const h = makeWorkspaceHandlers({ bus, initCtx });
       for (const [handler, body] of [
-        [h.recallFacts, {}],
+        [h.recallFacts, { query: 'x' }],
         [h.rememberFact, { about: 'u', relation: 'r', value: 'v' }],
         [h.forgetFacts, { ids: ['m1'] }],
         [h.unforgetFacts, { ids: ['m1'] }],
-        [h.correctFact, { id: 'm1', about: 'u', relation: 'r', value: 'v', reason: 'changed' }],
-        [h.uncorrectFact, { id: 'm2', restore: 'm1' }],
+        [h.correctFact, { ids: ['m1'], value: 'v' }],
+        [h.uncorrectFact, { saved: [{ id: 'm2', replaced: ['m1'] }] }],
+        [h.memoryPages, undefined],
+        [h.forgetThing, { thing: 'thing-1' }],
       ] as const) {
         const { res, captured } = mkRes();
         await handler(mkReq({ agentId: 'a1' }, body), res);
@@ -5111,12 +5171,14 @@ describe('channel-web agent-workspace BFF', () => {
       registerFacts(state as never);
       const h = makeWorkspaceHandlers({ bus, initCtx });
       for (const [handler, body] of [
-        [h.recallFacts, {}],
+        [h.recallFacts, { query: 'x' }],
         [h.rememberFact, { about: 'u', relation: 'r', value: 'v' }],
         [h.forgetFacts, { ids: ['m1'] }],
         [h.unforgetFacts, { ids: ['m1'] }],
-        [h.correctFact, { id: 'm1', about: 'u', relation: 'r', value: 'v', reason: 'changed' }],
-        [h.uncorrectFact, { id: 'm2', restore: 'm1' }],
+        [h.correctFact, { ids: ['m1'], value: 'v' }],
+        [h.uncorrectFact, { saved: [{ id: 'm2', replaced: ['m1'] }] }],
+        [h.memoryPages, undefined],
+        [h.forgetThing, { thing: 'thing-1' }],
       ] as const) {
         const { res, captured } = mkRes();
         await handler(mkReq({ agentId: 'a9' }, body), res);
@@ -5131,12 +5193,14 @@ describe('channel-web agent-workspace BFF', () => {
       const cases: Array<
         [(req: RouteRequest, res: RouteResponse) => Promise<void>, unknown]
       > = [
-        [h.recallFacts, {}],
+        [h.recallFacts, { query: 'x' }],
         [h.rememberFact, { about: 'u', relation: 'r', value: 'v' }],
         [h.forgetFacts, { ids: ['m1'] }],
         [h.unforgetFacts, { ids: ['m1'] }],
-        [h.correctFact, { id: 'm1', about: 'u', relation: 'r', value: 'v', reason: 'changed' }],
-        [h.uncorrectFact, { id: 'm2', restore: 'm1' }],
+        [h.correctFact, { ids: ['m1'], value: 'v' }],
+        [h.uncorrectFact, { saved: [{ id: 'm2', replaced: ['m1'] }] }],
+        [h.memoryPages, undefined],
+        [h.forgetThing, { thing: 'thing-1' }],
       ];
       for (const [handler, body] of cases) {
         const { res, captured } = mkRes();
@@ -5154,8 +5218,13 @@ describe('channel-web agent-workspace BFF', () => {
       ['a smuggled visibility', { visibility: 'team' }],
       ['a smuggled agent id', { agentId: 'a2' }],
       ['a blank query', { query: '  ' }],
-      ['a non-boolean profile', { profile: 'yes' }],
-      ['a non-boolean history', { history: 'false' }],
+      ['a query that is no text', { query: 7 }],
+      // Nobody asks for these any more, and nothing has checked what they would show.
+      ['for closed memories', { history: true }],
+      ['for closed memories in a search', { query: 'tea', history: true }],
+      ['for the old list as it was', { history: false }],
+      ['for the profile', { profile: true }],
+      ['for everything', {}],
     ])('400s a recall body that is %s', async (_name, body) => {
       registerAuth({ id: 'u1', isAdmin: false });
       const state = { calls: [] as Array<unknown> };
@@ -5167,30 +5236,19 @@ describe('channel-web agent-workspace BFF', () => {
       expect(state.calls).toEqual([]);
     });
 
-    it('maps profile and history to the product recall call on the agent ctx', async () => {
+    it('a search recalls only what is in use, on the agent ctx', async () => {
       registerAuth({ id: 'u1', isAdmin: false });
       const state = {
         calls: [] as Array<{ hook: string; agentId: string; userId: string; input: unknown }>,
-        recall: { statements: [], degraded: [] },
       };
       registerFacts(state);
       const h = makeWorkspaceHandlers({ bus, initCtx });
-
       const { res, captured } = mkRes();
-      await h.recallFacts(mkReq({ agentId: 'a1' }, { profile: true, history: true }), res);
+      await h.recallFacts(mkReq({ agentId: 'a1' }, { query: 'tea' }), res);
       expect(captured.statusCode).toBe(200);
       expect(state.calls).toEqual([
-        {
-          hook: 'recall',
-          agentId: 'a1',
-          userId: 'u1',
-          input: { profile: true, activeOnly: false, limit: 100 },
-        },
+        { hook: 'recall', agentId: 'a1', userId: 'u1', input: { query: 'tea', activeOnly: true, limit: 40 } },
       ]);
-
-      const second = mkRes();
-      await h.recallFacts(mkReq({ agentId: 'a1' }, { query: 'tea' }), second.res);
-      expect(state.calls[1]?.input).toEqual({ query: 'tea', activeOnly: true, limit: 40 });
     });
 
     it('maps conversationId to a conversation-scoped recall on the agent ctx', async () => {
@@ -5214,18 +5272,6 @@ describe('channel-web agent-workspace BFF', () => {
           input: { conversationId: 'c1', activeOnly: true, limit: 100 },
         },
       ]);
-
-      const second = mkRes();
-      await h.recallFacts(
-        mkReq({ agentId: 'a1' }, { conversationId: 'c1', history: true }),
-        second.res,
-      );
-      expect(second.captured.statusCode).toBe(200);
-      expect(state.calls[1]?.input).toEqual({
-        conversationId: 'c1',
-        activeOnly: false,
-        limit: 100,
-      });
     });
 
     it.each([
@@ -5234,7 +5280,7 @@ describe('channel-web agent-workspace BFF', () => {
       ['an over-long conversationId', { conversationId: 'c'.repeat(257) }],
       ['conversationId combined with query', { conversationId: 'c1', query: 'tea' }],
       ['conversationId combined with profile', { conversationId: 'c1', profile: true }],
-      ['conversationId combined with profile:false', { conversationId: 'c1', profile: false }],
+      ['conversationId combined with history', { conversationId: 'c1', history: true }],
     ])('400s a recall body with %s', async (_name, body) => {
       registerAuth({ id: 'u1', isAdmin: false });
       const state = { calls: [] as Array<unknown> };
@@ -5274,7 +5320,7 @@ describe('channel-web agent-workspace BFF', () => {
       registerFacts(state as never);
       const h = makeWorkspaceHandlers({ bus, initCtx });
       const { res, captured } = mkRes();
-      await h.recallFacts(mkReq({ agentId: 'a1' }, {}), res);
+      await h.recallFacts(mkReq({ agentId: 'a1' }, { query: 'x' }), res);
       expect(captured.statusCode).toBe(400);
       expect(captured.body).toEqual({ error: 'invalid-memory-request' });
     });
@@ -5324,23 +5370,23 @@ describe('channel-web agent-workspace BFF', () => {
       ]);
     });
 
-    const goodCorrect = {
-      id: 'm1',
-      about: 'user',
-      relation: 'lives_in',
-      value: 'Denver',
-      reason: 'never-right',
-    };
+    const goodCorrect = { ids: ['m1', 'm3'], value: 'Denver' };
+    const saved = [
+      { id: 'mem-2', value: 'Denver', replaced: ['m1'] },
+      { id: 'mem-3', value: 'Denver', replaced: ['m3'] },
+    ];
 
     it.each([
-      ['a missing id', { ...goodCorrect, id: undefined }],
-      ['a blank id', { ...goodCorrect, id: ' ' }],
-      ['a blank about', { ...goodCorrect, about: '' }],
-      ['a missing relation', { ...goodCorrect, relation: undefined }],
+      ['no ids', { value: 'Denver' }],
+      ['an empty ids', { ...goodCorrect, ids: [] }],
+      ['ids that is one id', { ...goodCorrect, ids: 'm1' }],
+      ['a blank id', { ...goodCorrect, ids: ['m1', ' '] }],
+      ['a non-string id', { ...goodCorrect, ids: ['m1', 7] }],
+      ['no value', { ids: ['m1'] }],
       ['a blank value', { ...goodCorrect, value: '  ' }],
-      ['a missing reason', { ...goodCorrect, reason: undefined }],
-      ['an unknown reason', { ...goodCorrect, reason: 'oops' }],
-      ['a non-string reason', { ...goodCorrect, reason: true }],
+      ['a non-string value', { ...goodCorrect, value: { text: 'Denver' } }],
+      ['the old fields', { id: 'm1', about: 'user', relation: 'lives_in', value: 'Denver', reason: 'changed' }],
+      ['a reason', { ...goodCorrect, reason: 'never-right' }],
       ['a smuggled when', { ...goodCorrect, when: '2026-01-01T00:00:00Z' }],
       ['an authority field', { ...goodCorrect, ownerUserId: 'user-x' }],
       ['an array body', [goodCorrect]],
@@ -5356,29 +5402,53 @@ describe('channel-web agent-workspace BFF', () => {
       expect(state.calls).toEqual([]);
     });
 
-    it.each(['changed', 'never-right'] as const)(
-      'corrects on the agent ctx with reason %s and returns only the new id',
-      async (reason) => {
-        registerAuth({ id: 'u1', isAdmin: false });
-        const state = {
-          calls: [] as Array<{ hook: string; agentId: string; userId: string; input: unknown }>,
-        };
-        registerFacts(state);
-        const h = makeWorkspaceHandlers({ bus, initCtx });
-        const { res, captured } = mkRes();
-        await h.correctFact(mkReq({ agentId: 'a1' }, { ...goodCorrect, reason }), res);
-        expect(captured.statusCode).toBe(200);
-        expect(captured.body).toEqual({ id: 'mem-2' });
-        expect(state.calls).toEqual([
-          {
-            hook: 'correct',
-            agentId: 'a1',
-            userId: 'u1',
-            input: { ...goodCorrect, reason },
-          },
-        ]);
-      },
-    );
+    it('corrects on the agent ctx, and answers what was saved and nothing else', async () => {
+      registerAuth({ id: 'u1', isAdmin: false });
+      const state = {
+        calls: [] as Array<{ hook: string; agentId: string; userId: string; input: unknown }>,
+        correctReturns: { saved: saved.map((one) => ({ ...one, about: 'user:u1' })), internal: true },
+      };
+      registerFacts(state);
+      const h = makeWorkspaceHandlers({ bus, initCtx });
+      const { res, captured } = mkRes();
+      await h.correctFact(mkReq({ agentId: 'a1' }, goodCorrect), res);
+      expect(captured.statusCode).toBe(200);
+      expect(captured.body).toEqual({ saved });
+      expect(state.calls).toEqual([{ hook: 'correct', agentId: 'a1', userId: 'u1', input: goodCorrect }]);
+    });
+
+    it('takes a sentence on sixty memories, and its Undo', async () => {
+      registerAuth({ id: 'u1', isAdmin: false });
+      const ids = Array.from({ length: 60 }, (_, i) => `m${i}`);
+      const state = {
+        calls: [] as Array<{ hook: string; agentId: string; userId: string; input: unknown }>,
+        correctReturns: { saved: ids.map((id) => ({ id: `n-${id}`, value: 'Denver', replaced: [id] })) },
+        uncorrectReturns: { undone: true },
+      };
+      registerFacts(state as never);
+      const h = makeWorkspaceHandlers({ bus, initCtx });
+      const [corrected, undone] = [mkRes(), mkRes()];
+      await h.correctFact(mkReq({ agentId: 'a1' }, { ids, value: 'Denver' }), corrected.res);
+      await h.uncorrectFact(mkReq({ agentId: 'a1' }, { saved: ids.map((id) => ({ id: `n-${id}`, replaced: [id] })) }), undone.res);
+      expect([corrected.captured.statusCode, undone.captured.statusCode]).toEqual([200, 200]);
+    });
+
+    // Without the ids there would be no Undo.
+    it.each([
+      ['nothing', null],
+      ['the old answer', { id: 'mem-2' }],
+      ['none saved', { saved: [] }],
+      ['one without an id', { saved: [{ ...saved[0], id: '' }] }],
+      ['one without a value', { saved: [{ id: 'mem-2', replaced: ['m1'] }] }],
+      ['one that replaced nothing', { saved: [{ ...saved[0], replaced: [] }] }],
+    ])('refuses to answer 200 when the correct hook returns %s', async (_name, correctReturns) => {
+      registerAuth({ id: 'u1', isAdmin: false });
+      registerFacts({ calls: [], correctReturns } as never);
+      const h = makeWorkspaceHandlers({ bus, initCtx });
+      const { res, captured } = mkRes();
+      await expect(h.correctFact(mkReq({ agentId: 'a1' }, goodCorrect), res)).rejects.toThrow(/saved/);
+      expect(captured.statusCode).toBe(0);
+    });
 
     it('400s a correct request whose body is not JSON', async () => {
       registerAuth({ id: 'u1', isAdmin: false });
@@ -5390,6 +5460,21 @@ describe('channel-web agent-workspace BFF', () => {
       expect(captured.statusCode).toBe(400);
       expect(captured.body).toEqual({ error: 'invalid-json' });
       expect(state.calls).toEqual([]);
+    });
+
+    it.each([
+      ['correct', 'correctFact', goodCorrect],
+      ['forget', 'forgetFacts', { ids: ['m1'] }],
+    ] as const)('says when a memory to %s is not in use any more, and nothing of the detail', async (hook, handler, body) => {
+      registerAuth({ id: 'u1', isAdmin: false });
+      const refused = new PluginError({ code: 'not-in-use', plugin: '@ax/memory', message: 'memory m1 is closed' });
+      const state = { calls: [] as Array<unknown>, [`${hook}Throws`]: refused };
+      registerFacts(state as never);
+      const h = makeWorkspaceHandlers({ bus, initCtx });
+      const { res, captured } = mkRes();
+      await h[handler](mkReq({ agentId: 'a1' }, body), res);
+      expect(captured.statusCode).toBe(409);
+      expect(captured.body).toEqual({ error: 'memory-changed' });
     });
 
     it('turns a correct invalid-payload into a 400, never echoing the detail', async () => {
@@ -5416,6 +5501,9 @@ describe('channel-web agent-workspace BFF', () => {
       ['a blank id', { ids: [''] }],
       ['101 ids', { ids: Array.from({ length: 101 }, (_, i) => `m${i}`) }],
       ['an extra field', { ids: ['m1'], ownerUserId: 'user-x' }],
+      ['correctedToo as a word', { ids: ['m1'], correctedToo: 'true' }],
+      ['correctedToo as false', { ids: ['m1'], correctedToo: false }],
+      ['correctedToo as null', { ids: ['m1'], correctedToo: null }],
     ])('400s a forget body with %s', async (_name, body) => {
       registerAuth({ id: 'u1', isAdmin: false });
       const state = { calls: [] as Array<unknown> };
@@ -5427,7 +5515,11 @@ describe('channel-web agent-workspace BFF', () => {
       expect(state.calls).toEqual([]);
     });
 
-    it('forgets on the agent ctx and says so only after the hook returns', async () => {
+    it.each([
+      // As a tab sends it that was open before the field was there.
+      ['without the field', { ids: ['m1', 'm2'] }],
+      ['with what was corrected to it', { ids: ['m1', 'm2'], correctedToo: true }],
+    ])('forgets on the agent ctx and says so only after the hook returns, %s', async (_name, body) => {
       registerAuth({ id: 'u1', isAdmin: false });
       const state = {
         calls: [] as Array<{ hook: string; agentId: string; userId: string; input: unknown }>,
@@ -5435,19 +5527,17 @@ describe('channel-web agent-workspace BFF', () => {
       registerFacts(state);
       const h = makeWorkspaceHandlers({ bus, initCtx });
       const { res, captured } = mkRes();
-      await h.forgetFacts(mkReq({ agentId: 'a1' }, { ids: ['m1', 'm2'] }), res);
+      await h.forgetFacts(mkReq({ agentId: 'a1' }, body), res);
       expect(captured.statusCode).toBe(200);
       expect(captured.body).toEqual({ forgotten: true });
-      expect(state.calls).toEqual([
-        { hook: 'forget', agentId: 'a1', userId: 'u1', input: { ids: ['m1', 'm2'] } },
-      ]);
+      expect(state.calls).toEqual([{ hook: 'forget', agentId: 'a1', userId: 'u1', input: body }]);
     });
 
     it.each([
       ['a missing ids', {}],
       ['an empty ids', { ids: [] }],
       ['a blank id', { ids: [''] }],
-      ['101 ids', { ids: Array.from({ length: 101 }, (_, i) => `m${i}`) }],
+      ['1001 ids', { ids: Array.from({ length: 1001 }, (_, i) => `m${i}`) }],
       ['an extra field', { ids: ['m1'], ownerUserId: 'user-x' }],
     ])('400s an unforget body with %s', async (_name, body) => {
       registerAuth({ id: 'u1', isAdmin: false });
@@ -5475,6 +5565,19 @@ describe('channel-web agent-workspace BFF', () => {
       expect(state.calls).toEqual([
         { hook: 'unforget', agentId: 'a1', userId: 'u1', input: { ids: ['m1', 'm2'] } },
       ]);
+    });
+
+    // "Forget everything about" closes that many at once, and there is one Undo for it.
+    it('un-forgets 1000 at once', async () => {
+      registerAuth({ id: 'u1', isAdmin: false });
+      const state = { calls: [] as Array<{ hook: string; agentId: string; userId: string; input: unknown }> };
+      registerFacts(state);
+      const h = makeWorkspaceHandlers({ bus, initCtx });
+      const { res, captured } = mkRes();
+      const ids = Array.from({ length: 1000 }, (_, i) => `m${i}`);
+      await h.unforgetFacts(mkReq({ agentId: 'a1' }, { ids }), res);
+      expect(captured.statusCode).toBe(200);
+      expect(state.calls.map((c) => c.input)).toEqual([{ ids }]);
     });
 
     it('refuses to answer 200 when the hook returns no restored list', async () => {
@@ -5507,15 +5610,29 @@ describe('channel-web agent-workspace BFF', () => {
       expect(captured.body).toEqual({ error: 'invalid-memory-request' });
     });
 
+    const goodUncorrect = {
+      saved: [
+        { id: 'm2', replaced: ['m1'] },
+        { id: 'm4', replaced: ['m3', 'm5'] },
+      ],
+    };
+
     it.each([
       ['not an object', 42],
-      ['an array', [{ id: 'm2', restore: 'm1' }]],
-      ['a missing id', { restore: 'm1' }],
-      ['a missing restore', { id: 'm2' }],
-      ['a blank id', { id: '  ', restore: 'm1' }],
-      ['a blank restore', { id: 'm2', restore: '' }],
-      ['a non-string id', { id: 7, restore: 'm1' }],
-      ['an extra field', { id: 'm2', restore: 'm1', ownerUserId: 'user-x' }],
+      ['an array', [goodUncorrect]],
+      ['no saved', {}],
+      ['an empty saved', { saved: [] }],
+      ['a saved that is no object', { saved: ['m2'] }],
+      ['a missing id', { saved: [{ replaced: ['m1'] }] }],
+      ['a blank id', { saved: [{ id: '  ', replaced: ['m1'] }] }],
+      ['a non-string id', { saved: [{ id: 7, replaced: ['m1'] }] }],
+      ['no replaced', { saved: [{ id: 'm2' }] }],
+      ['an empty replaced', { saved: [{ id: 'm2', replaced: [] }] }],
+      ['a blank replaced', { saved: [{ id: 'm2', replaced: [''] }] }],
+      ['a value', { saved: [{ id: 'm2', value: 'Denver', replaced: ['m1'] }] }],
+      ['one good and one bad', { saved: [...goodUncorrect.saved, { id: 'm4' }] }],
+      ['the old fields', { id: 'm2', restore: 'm1' }],
+      ['an extra field', { ...goodUncorrect, ownerUserId: 'user-x' }],
     ])('400s an uncorrect body with %s', async (_name, body) => {
       registerAuth({ id: 'u1', isAdmin: false });
       const state = { calls: [] as Array<unknown> };
@@ -5539,11 +5656,11 @@ describe('channel-web agent-workspace BFF', () => {
         registerFacts(state);
         const h = makeWorkspaceHandlers({ bus, initCtx });
         const { res, captured } = mkRes();
-        await h.uncorrectFact(mkReq({ agentId: 'a1' }, { id: 'm2', restore: 'm1' }), res);
+        await h.uncorrectFact(mkReq({ agentId: 'a1' }, goodUncorrect), res);
         expect(captured.statusCode).toBe(200);
         expect(captured.body).toEqual({ undone });
         expect(state.calls).toEqual([
-          { hook: 'uncorrect', agentId: 'a1', userId: 'u1', input: { id: 'm2', restore: 'm1' } },
+          { hook: 'uncorrect', agentId: 'a1', userId: 'u1', input: goodUncorrect },
         ]);
       },
     );
@@ -5555,7 +5672,7 @@ describe('channel-web agent-workspace BFF', () => {
       const h = makeWorkspaceHandlers({ bus, initCtx });
       const { res, captured } = mkRes();
       await expect(
-        h.uncorrectFact(mkReq({ agentId: 'a1' }, { id: 'm2', restore: 'm1' }), res),
+        h.uncorrectFact(mkReq({ agentId: 'a1' }, goodUncorrect), res),
       ).rejects.toThrow(/undone/);
       expect(captured.statusCode).toBe(0);
     });
@@ -5573,9 +5690,37 @@ describe('channel-web agent-workspace BFF', () => {
       registerFacts(state as never);
       const h = makeWorkspaceHandlers({ bus, initCtx });
       const { res, captured } = mkRes();
-      await h.uncorrectFact(mkReq({ agentId: 'a1' }, { id: 'm2', restore: 'm1' }), res);
+      await h.uncorrectFact(mkReq({ agentId: 'a1' }, goodUncorrect), res);
       expect(captured.statusCode).toBe(400);
       expect(captured.body).toEqual({ error: 'invalid-memory-request' });
+    });
+
+    // The hook refuses someone who may use the agent but not change its memory,
+    // and a co-owner of a Just-me agent, whose memory is its creator's alone.
+    it.each([
+      ['recall', 'recallFacts', { query: 'x' }],
+      ['remember', 'rememberFact', { about: 'u', relation: 'r', value: 'v' }],
+      ['correct', 'correctFact', { ids: ['m1'], value: 'v' }],
+      ['forget', 'forgetFacts', { ids: ['m1'] }],
+      ['unforget', 'unforgetFacts', { ids: ['m1'] }],
+      ['uncorrect', 'uncorrectFact', { saved: [{ id: 'm2', replaced: ['m1'] }] }],
+      ['pages', 'memoryPages', undefined],
+      ['forget-thing', 'forgetThing', { thing: 'thing-1' }],
+    ] as const)('403s when memory:%s says forbidden, never echoing the detail', async (hook, handler, body) => {
+      registerAuth({ id: 'u1', isAdmin: false });
+      const forbidden = new PluginError({
+        code: 'forbidden',
+        plugin: '@ax/memory',
+        message: 'internal detail about the refusal',
+      });
+      const state = { calls: [] as Array<{ hook: string }>, [`${hook}Throws`]: forbidden };
+      registerFacts(state as never);
+      const h = makeWorkspaceHandlers({ bus, initCtx });
+      const { res, captured } = mkRes();
+      await h[handler](mkReq({ agentId: 'a1' }, body), res);
+      expect(state.calls.map((c) => c.hook)).toEqual([hook]);
+      expect(captured.statusCode).toBe(403);
+      expect(captured.body).toEqual({ error: 'forbidden' });
     });
 
     it('propagates a product failure rather than claiming it forgot', async () => {
@@ -5590,6 +5735,126 @@ describe('channel-web agent-workspace BFF', () => {
       await expect(
         h.forgetFacts(mkReq({ agentId: 'a1' }, { ids: ['m1'] }), res),
       ).rejects.toThrow('store down');
+      expect(captured.statusCode).toBe(0);
+    });
+
+    // Reading can start a pass that is paid for by whoever asks, so it is asked once, and for them.
+    it('reads the pages once, for the agent and the person who asks', async () => {
+      registerAuth({ id: 'u1', isAdmin: false });
+      const state = { calls: [] as Array<{ hook: string; agentId: string; userId: string; input: unknown }> };
+      registerFacts(state);
+      const h = makeWorkspaceHandlers({ bus, initCtx });
+      const { res, captured } = mkRes();
+      await h.memoryPages(mkReq({ agentId: 'a1' }), res);
+      expect(captured.statusCode).toBe(200);
+      expect(captured.body).toEqual(PAGES);
+      expect(state.calls).toEqual([{ hook: 'pages', agentId: 'a1', userId: 'u1', input: {} }]);
+    });
+
+    it('nothing but the page itself reads the pages: not the agent, its rail, its search or a Forget', async () => {
+      registerAuth({ id: 'u1', isAdmin: false });
+      const state = { calls: [] as Array<{ hook: string; agentId: string; userId: string; input: unknown }> };
+      registerFacts(state);
+      const h = makeWorkspaceHandlers({ bus, initCtx });
+      for (const [handler, body] of [
+        [h.agentDetail, undefined],
+        [h.rail, undefined],
+        [h.recallFacts, { query: 'x' }],
+        [h.forgetThing, { thing: 'thing-1' }],
+      ] as const) {
+        const { res, captured } = mkRes();
+        await handler(mkReq({ agentId: 'a1' }, body), res);
+        expect(captured.statusCode).toBe(200);
+      }
+      expect(state.calls.map((c) => c.hook)).not.toContain('pages');
+    });
+
+    // The page draws only what `isMemoryPages` knows. So a hook that answers something else has to fail here, where the
+    // canary meets the real one, and not only in a browser.
+    it.each([
+      ['nothing', null],
+      ['a field by another name', { ...PAGES, sorting: undefined, state: 'idle' }],
+      ['a sentence that stands on nothing', { ...PAGES, topics: [{ ...PAGES.topics[0]!, things: [{ ...PAGES.topics[0]!.things[0]!, sentences: [{ text: 'Fellside renews.', memories: [] }] }] }] }],
+    ])('answers no 200 when the pages are %s, and says nothing of what was in them', async (_name, pagesReturn) => {
+      registerAuth({ id: 'u1', isAdmin: false });
+      registerFacts({ calls: [], pagesReturn });
+      const h = makeWorkspaceHandlers({ bus, initCtx });
+      const { res, captured } = mkRes();
+      const failed = await h.memoryPages(mkReq({ agentId: 'a1' }), res).then(() => null, String);
+      expect(failed).toMatch(/memory:pages/);
+      expect(failed).not.toMatch(/fellside|march/i);
+      expect(captured.statusCode).toBe(0);
+    });
+
+    it('a failed read of the pages is no empty page', async () => {
+      registerAuth({ id: 'u1', isAdmin: false });
+      registerFacts({ calls: [], pagesThrows: new Error('store down') });
+      const h = makeWorkspaceHandlers({ bus, initCtx });
+      const { res, captured } = mkRes();
+      await expect(h.memoryPages(mkReq({ agentId: 'a1' }), res)).rejects.toThrow('store down');
+      expect(captured.statusCode).toBe(0);
+    });
+
+    it.each(['t', 't'.repeat(100)])('forgets a whole thing on the agent ctx, and answers what it closed: %s', async (thing) => {
+      registerAuth({ id: 'u1', isAdmin: false });
+      const state = {
+        calls: [] as Array<{ hook: string; agentId: string; userId: string; input: unknown }>,
+        forgetThingReturns: { ids: ['m1', 'm2'], name: 'Fellside' },
+      };
+      registerFacts(state);
+      const h = makeWorkspaceHandlers({ bus, initCtx });
+      const { res, captured } = mkRes();
+      await h.forgetThing(mkReq({ agentId: 'a1' }, { thing }), res);
+      expect(captured.statusCode).toBe(200);
+      expect(captured.body).toEqual({ ids: ['m1', 'm2'] });
+      expect(state.calls).toEqual([{ hook: 'forget-thing', agentId: 'a1', userId: 'u1', input: { thing } }]);
+    });
+
+    it.each([
+      ['nothing in it', {}],
+      ['a blank thing', { thing: ' ' }],
+      ['a thing of 101 characters', { thing: 't'.repeat(101) }],
+      ['a thing that is no text', { thing: 7 }],
+      ['a list of things', { thing: ['thing-1'] }],
+      ['ids beside it', { thing: 'thing-1', ids: ['m1'] }],
+      ['an authority field', { thing: 'thing-1', ownerUserId: 'user-x' }],
+      ['an array around it', [{ thing: 'thing-1' }]],
+    ])('400s a forget-thing body with %s', async (_name, body) => {
+      registerAuth({ id: 'u1', isAdmin: false });
+      const state = { calls: [] as Array<unknown> };
+      registerFacts(state as never);
+      const h = makeWorkspaceHandlers({ bus, initCtx });
+      const { res, captured } = mkRes();
+      await h.forgetThing(mkReq({ agentId: 'a1' }, body), res);
+      expect(captured.statusCode).toBe(400);
+      expect(captured.body).toEqual({ error: 'invalid-memory-request' });
+      expect(state.calls).toEqual([]);
+    });
+
+    it.each([
+      ['409s for a thing that is not on the page any more', 'not-in-use', 409, 'memory-changed'],
+      ['400s for a thing that memory cannot read', 'invalid-payload', 400, 'invalid-memory-request'],
+    ])('%s, never echoing the detail', async (_name, code, status, error) => {
+      registerAuth({ id: 'u1', isAdmin: false });
+      registerFacts({ calls: [], 'forget-thingThrows': new PluginError({ code, plugin: '@ax/memory', message: 'no Fellside here' }) });
+      const h = makeWorkspaceHandlers({ bus, initCtx });
+      const { res, captured } = mkRes();
+      await h.forgetThing(mkReq({ agentId: 'a1' }, { thing: 'thing-1' }), res);
+      expect(captured.statusCode).toBe(status);
+      expect(captured.body).toEqual({ error });
+    });
+
+    // Without the ids there would be no Undo.
+    it.each([
+      ['nothing', null],
+      ['no ids', {}],
+      ['ids that are no text', { ids: ['m1', 7] }],
+    ])('refuses to answer 200 when the forget-thing hook returns %s', async (_name, forgetThingReturns) => {
+      registerAuth({ id: 'u1', isAdmin: false });
+      registerFacts({ calls: [], forgetThingReturns });
+      const h = makeWorkspaceHandlers({ bus, initCtx });
+      const { res, captured } = mkRes();
+      await expect(h.forgetThing(mkReq({ agentId: 'a1' }, { thing: 'thing-1' }), res)).rejects.toThrow(/forget-thing/);
       expect(captured.statusCode).toBe(0);
     });
   });

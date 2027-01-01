@@ -1108,7 +1108,8 @@ talk yourself into it.
     - Opened, each skill has a row, and its name opens its page.
     - Under the reply are two small icons. The first copies the reply (**Copy**, then
       **Copied**): paste it somewhere, and it's the reply, without the line above it. The
-      brain opens **Memories used**, and **Fix** works in there.
+      brain opens **Memories used**, and pressing a memory in there opens **Is this
+      right?**, where it can be corrected or forgotten.
     - Reload. It all reads the same.
 12. **The Skills page itself.** As Dana, with "Harbour note" shared since walk 6.
     - **Skills** lists hers first, and the company's under **From your team**. (While
@@ -1202,8 +1203,8 @@ above deletes it, so teach it again.)
    - Ask in a direct message to the bot instead: there it may name them.
 3. **The first weekly look-back.** Dana needs an agent that only she can use, and the same
    job in **two different** chats with it, with the same correction in both ("no, always
-   start with the open points"). Check in the agent's settings, under **Memory**, that it
-   remembers the correction. Then, as the admin: **Settings → Routines → Workspace
+   start with the open points"). On the agent's Memory page (in its settings), search for
+   the correction and check that it's there. Then, as the admin: **Settings → Routines → Workspace
    defaults**, **Edit skill-reflection**, set **Interval** to `10m`, and save. Within ten
    minutes each agent runs one.
    - Open the agent's page while it runs (it takes half a minute): under **Activity** it

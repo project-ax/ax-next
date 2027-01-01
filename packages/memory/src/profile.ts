@@ -163,7 +163,7 @@ function restatedByPerson(
 }
 
 /** An extracted row from the person's own chat turn (TASK-648). */
-function saidInPersonsTurn(row: SlotGroupRow): boolean {
+export function saidInPersonsTurn(row: SlotGroupRow): boolean {
   return row.provenance === 'extracted' && row.sourceRole === 'user';
 }
 

@@ -412,6 +412,9 @@ it also needs, at minimum (each is in-process today and says so at its site):
     could sweep at once and each make a key, and the notes made with the one
     that was not kept would match nothing. Two sweeps at once can also take
     back each other's note and leave a row gone without one.
+  - @ax/memory's page sorting (pages-worker.ts): one pass per agent and per
+    person, and the calls a person has left today, are kept in the process,
+    so two replicas could sort the same agent twice.
   - @ax/memory's per-conversation recall-receipt write chain (TASK-628,
     recall-receipts.ts): two replicas could each append a receipt to the
     same conversation and one would be lost.

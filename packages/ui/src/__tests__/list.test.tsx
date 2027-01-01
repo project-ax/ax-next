@@ -168,6 +168,49 @@ describe('ListRow', () => {
     expect(title.getAttribute('title')).toBe('GitHub');
   });
 
+  it('a pressable title wraps when asked', () => {
+    render(
+      <List label="L">
+        <ListRow title={LONG} wrapTitle onOpen={() => {}} />
+      </List>,
+    );
+    const title = screen.getByRole('button', { name: LONG });
+    expect(classes(title)).toEqual(expect.arrayContaining(['ax-break-words', 'ax-min-w-none']));
+    expect(classes(title)).not.toContain('ax-truncate');
+    expect(title.getAttribute('title')).toBeNull();
+  });
+
+  // With no line between rows, two sentences of several lines each would read as one.
+  it('a title that wraps has as much room above and below as a title with a line under it', () => {
+    render(
+      <List label="L">
+        <ListRow title="Name" onOpen={() => {}} />
+        <ListRow title="Name with a line under it" meta="2 days ago" onOpen={() => {}} />
+        <ListRow title={LONG} wrapTitle onOpen={() => {}} />
+        <ListRow title={LONG} wrapTitle />
+      </List>,
+    );
+    const room = screen.getAllByRole('listitem').map((li) => classes(li.firstElementChild).filter((c) => c.startsWith('ax-py-')));
+    expect(room).toEqual([['ax-py-xs'], ['ax-py-sm'], ['ax-py-sm'], ['ax-py-sm']]);
+  });
+
+  it.each([
+    ['link', { href: '/x' }, 'link'],
+    ['expand toggle', { expandable: { content: 'c' } }, 'button'],
+  ] as const)('the %s title wraps when asked, like the button', (_n, action, role) => {
+    render(
+      <List label="L">
+        <ListRow title={LONG} wrapTitle {...action} />
+      </List>,
+    );
+    const title = screen.getByRole(role, { name: LONG });
+    expect(classes(title)).toEqual(expect.arrayContaining(['ax-break-words', 'ax-min-w-none', 'ax-text-left']));
+    expect(classes(title)).not.toContain('ax-truncate');
+    expect(title.getAttribute('title')).toBeNull();
+    // The whole row is still the target.
+    expect(classes(title)).toEqual(expect.arrayContaining(['after:ax-absolute', 'after:ax-inset-none', 'after:ax-content-empty']));
+  });
+
   it.each([
     ['button', { onOpen: () => {} }, 'button'],
     ['link', { href: '/x' }, 'link'],
@@ -585,6 +628,19 @@ describe('ListRow onOpen event and below slot', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     expect(onRetry).toHaveBeenCalledTimes(1);
     expect(onOpen).not.toHaveBeenCalled();
+  });
+
+  it('below keeps off the edge of a row that lights up, and only of one', () => {
+    render(
+      <List label="L">
+        <ListRow title="A" onOpen={() => {}} below={<p>under a</p>} />
+        <ListRow title="B" href="/b" below={<p>under b</p>} />
+        <ListRow title="C" expandable={{ content: 'c' }} below={<p>under c</p>} />
+        <ListRow title="D" below={<p>under d</p>} />
+      </List>,
+    );
+    const room = ['a', 'b', 'c', 'd'].map((x) => classes(screen.getByText(`under ${x}`).parentElement).includes('filled:ax-pt-xs'));
+    expect(room).toEqual([true, true, true, false]);
   });
 
   it('a row whose below is nothing adds no box for it', () => {

@@ -712,7 +712,7 @@ line up with the heading above and its highlight starts before them and ends aft
 list needs those 12px inside it. role="list" because Safari/VoiceOver drops list semantics from a ul with list-style
 none.
 
-Source: `src/components/List.tsx`. Stories (`Components/List`): Basic, WithLeadingAvatar, WithStatusMark, Openable, OpenableWithTrailingSwitch, Expandable, Compact, LongTitle, LongTitleWideTrailing, LongTitleSmallTrailing, ContentSized, WithBelowNotice.
+Source: `src/components/List.tsx`. Stories (`Components/List`): Basic, WithLeadingAvatar, WithStatusMark, Openable, OpenableWithTrailingSwitch, Expandable, Compact, LongTitle, LongPressableTitles, LongTitleWideTrailing, LongTitleSmallTrailing, ContentSized, WithBelowNotice.
 
 | Prop | Required | Type | Description |
 |---|---|---|---|
@@ -729,6 +729,7 @@ Source: `src/components/List.tsx`. Stories: under `List`.
 | Prop | Required | Type | Description |
 |---|---|---|---|
 | `title` | required | `string` |  |
+| `wrapTitle` | optional | `boolean` |  |
 | `meta` | optional | `ReactNode` |  |
 | `description` | optional | `string` |  |
 | `leading` | optional | `ReactNode` |  |

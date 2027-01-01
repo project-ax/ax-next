@@ -947,15 +947,11 @@ export interface FactMemoryStatement {
   slot?: string;
   closedBy?: string;
   /**
-   * `overridden` is a history-only mark (TASK-526): set on an ACTIVE row (no
-   * `until`) that the equivalent active read would hide because a
-   * higher-provenance row outranks it. It never appears on an active read.
-   *
-   * `retracted` (TASK-624) is a closed row a person fixed with "It was never
-   * right": the old value was a mistake, not something that used to be true.
+   * `retracted` (TASK-624) is a closed row that was never right, as a person
+   * told the agent: a mistake, not something that used to be true.
    * `forgotten` is a plain Forget; `replaced` is a row a newer one closed.
    */
-  closure?: 'replaced' | 'forgotten' | 'overridden' | 'retracted';
+  closure?: 'replaced' | 'forgotten' | 'retracted';
   whenText?: string;
   aboutText?: string;
   /**
@@ -965,14 +961,6 @@ export interface FactMemoryStatement {
    * `memory_note`. Absent for extracted rows and unknown provenance.
    */
   savedBy?: 'person' | 'agent';
-  /**
-   * `shared` = learned in a shared conversation, where people without access
-   * to this agent could see it (TASK-1091). It is where the row was learned,
-   * with no exceptions (TASK-1209): a team member's fact about themself said in
-   * a channel carries it too. Absent on private memories. Display only: it is
-   * never sent back to the server.
-   */
-  audience?: 'shared';
   /**
    * The id of the turn this row was extracted from (TASK-626) — the person's
    * message OR the agent's reply (TASK-642: the rail reads which from the
@@ -1015,10 +1003,81 @@ export interface MemoryChanged {
   final?: true;
 }
 
+/** One new memory that a correction saved, and the ones it took the place of. */
+export interface CorrectedMemory {
+  id: string;
+  value: string;
+  replaced: string[];
+}
+
+/** Whether this is what a correction saved, with every id its Undo needs. */
+export function areCorrectedMemories(v: unknown): v is CorrectedMemory[] {
+  const isId = (id: unknown) => typeof id === 'string' && id.trim() !== '';
+  return (
+    Array.isArray(v) &&
+    v.length > 0 &&
+    v.every((one: Partial<CorrectedMemory> | null) => {
+      const replaced: unknown = one?.replaced;
+      return isId(one?.id) && typeof one?.value === 'string' && Array.isArray(replaced) && replaced.length > 0 && replaced.every(isId);
+    })
+  );
+}
+
 export interface FactMemoryPage {
   statements: FactMemoryStatement[];
   degraded: string[];
   visibility?: 'personal' | 'team';
+}
+
+/** One memory on the Memory pages, as `memory:pages` sends it. */
+export interface PageMemory {
+  id: string;
+  /** Who or what it is about, as one reads it. */
+  aboutText: string;
+  relation: string;
+  value: string;
+  when: string;
+  savedBy?: 'person' | 'agent';
+}
+
+/**
+ * What an agent knows, by topic and by thing (`GET …/memory/pages`).
+ *
+ * The names and the sentences are a model's words about what people said:
+ * text to show, never markup, an address or a line in a log.
+ */
+export interface MemoryPages {
+  /** More than one person can read this memory. */
+  shared: boolean;
+  canChange: boolean;
+  sorting: 'idle' | 'working' | 'stopped';
+  /** How many memories there are, and how many of them are still to be sorted: not those that a pass leaves out. */
+  total: number;
+  unsorted: number;
+  topics: {
+    id: string;
+    name: string;
+    things: {
+      id: string;
+      name: string;
+      /** Finished. These come last. */
+      over: boolean;
+      /** At least one memory each. Without a `text`: a memory shown as it is. */
+      sentences: { text?: string; memories: PageMemory[] }[];
+      more: PageMemory[];
+    }[];
+    /** What the agent said itself, about any thing in this topic, listed or not. */
+    told: PageMemory[];
+  }[];
+  /** The other topics this memory could have. Their pages are empty, and somebody can still be on one, or come back to it. */
+  emptyTopics: { id: string; name: string }[];
+  /**
+   * What was forgotten in the last 30 days, newest first. Empty when the person
+   * can't change this memory. `thing`: all of it. `text`: a sentence. `memory`:
+   * one that was on a page. None of them: one that never was. `ids`, at least
+   * one, is what `unforgetMemory` takes.
+   */
+  forgotten: { at: string; ids: string[]; thing?: string; text?: string; memory?: PageMemory }[];
 }
 
 /**

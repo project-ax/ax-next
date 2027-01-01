@@ -36,6 +36,9 @@ describe('@ax/memory — manifest', () => {
       'tool:execute:memory_note',
       'tool:execute:memory_forget',
       'tool:execute:memory_fix',
+      // The Memory page.
+      'memory:pages',
+      'memory:forget-thing',
     ]);
   });
 
@@ -89,6 +92,8 @@ describe('@ax/memory — manifest', () => {
         'tool:execute:memory_note',
         'tool:execute:memory_forget',
         'tool:execute:memory_fix',
+        'memory:pages',
+        'memory:forget-thing',
       ].sort(),
     );
   });
@@ -119,6 +124,8 @@ describe('@ax/memory — manifest', () => {
     // without one — a CI host, a canary, an air-gapped install.
     expect(manifest.optionalCalls?.map((oc) => oc.hook)).toEqual([
       'llm:call:openrouter',
+      // What sorts the Memory page.
+      'llm:call:anthropic',
       'conversations:get',
       'storage:get',
       'storage:set',
@@ -161,6 +168,7 @@ describe('@ax/memory — manifest', () => {
     const off = createMemoryPlugin({ incremental: false }).manifest.optionalCalls;
     expect(off?.map((oc) => oc.hook)).toEqual([
       'llm:call:openrouter',
+      'llm:call:anthropic',
       'storage:get',
       'storage:set',
       'auth:get-user',
@@ -207,6 +215,35 @@ describe('@ax/memory — manifest', () => {
       'llm:call:anthropic',
       'conversations:get',
     ]);
+  });
+
+  it('names what sorts the Memory page as OPTIONAL, once also when it is what extracts', () => {
+    const entries = (config: Parameters<typeof createMemoryPlugin>[0]) =>
+      (createMemoryPlugin(config).manifest.optionalCalls ?? []).filter(({ hook }) => hook.startsWith('llm:call:'));
+    const cannotSort = /the Memory page can't sort: it says so, and search still finds everything/;
+    expect(entries({})).toEqual([
+      { hook: 'llm:call:openrouter', degradation: expect.not.stringMatching(cannotSort) },
+      { hook: 'llm:call:anthropic', degradation: expect.stringMatching(cannotSort) },
+    ]);
+    for (const config of [
+      { memoryOpsModel: 'anthropic/claude-haiku-5-5' },
+      { memoryOpsModel: 'anthropic/claude-haiku-5-5', pages: { model: 'anthropic/claude-opus-5-6' } },
+    ]) {
+      expect(entries(config)).toEqual([{ hook: 'llm:call:anthropic', degradation: expect.stringMatching(cannotSort) }]);
+      expect(entries(config)[0]!.degradation).toContain('chat:end');
+    }
+    // It needs the store too.
+    for (const hook of ['storage:get', 'storage:set']) {
+      for (const config of [{}, { incremental: false }] as const) {
+        const entry = createMemoryPlugin(config).manifest.optionalCalls?.find((oc) => oc.hook === hook);
+        expect(entry?.degradation).toMatch(cannotSort);
+      }
+    }
+  });
+
+  it('refuses a bad setting of the Memory page at construction', () => {
+    expect(() => createMemoryPlugin({ pages: { model: 'claude-sonnet-5-6' } })).toThrow(/provider\/model-id/);
+    expect(() => createMemoryPlugin({ pages: { callsPerDay: 5 } })).toThrow(/callsPerDay/);
   });
 
   it('refuses a model ref with no provider AT CONSTRUCTION, not per turn', () => {

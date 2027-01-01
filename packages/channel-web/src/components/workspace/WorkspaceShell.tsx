@@ -1204,6 +1204,10 @@ function Inner({
           onSettingsSection={(section) =>
             navigate({ kind: 'agent-settings', id: route.id, section })
           }
+          memoryTopic={route.kind === 'agent-settings' ? (route.topic ?? null) : null}
+          onMemoryTopic={(topic) =>
+            navigate({ kind: 'agent-settings', id: route.id, section: 'memory', ...(topic !== null && { topic }) })
+          }
           decisions={queue.threadDecisions}
           threadGrants={grantsInThread}
           onGrantResolved={workspaceGrantActions.resolve}

@@ -99,7 +99,7 @@ function pressEnter(input: HTMLElement) {
   fireEvent.submit(input.closest('form')!);
 }
 
-/** Opens a step's options menu from the keyboard (`FactsMemory.test.tsx`'s way) and chooses an item. */
+/** Opens a step's options menu from the keyboard and chooses an item. */
 async function choose(stepText: string, item: 'Edit' | 'Delete') {
   const trigger = options(stepText);
   trigger.focus();

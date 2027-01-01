@@ -1,7 +1,6 @@
 import {
   MEMORY_PRE_CAPTURE_SUBSCRIBER_TIMEOUT_MS as CORE_MEMORY_PRE_CAPTURE_SUBSCRIBER_TIMEOUT_MS,
   PluginError,
-  isOutsiderTurn,
   parseModelRef,
   type AgentContext,
   type AgentContextSource,
@@ -12,10 +11,16 @@ import {
 } from '@ax/core';
 
 import { PLUGIN_NAME } from './plugin-name.js';
-import { AGENTS_RESOLVE_HOOK, memoryReadScope, resolveMemoryAccess, type MemoryAccess } from './access.js';
+import {
+  AGENTS_RESOLVE_HOOK,
+  assertMayChangeMemory,
+  memoryReadScope,
+  resolveMemoryAccess,
+  type MemoryAccess,
+} from './access.js';
 import { recallAudienceScope, recallFacts, recordFacts, speakerScope, type SpeakerScope } from './audience.js';
 import { CAPTURE_REFUSED_EVENT, captureCheck } from './capture.js';
-import { deriveSlot, SLOTS } from './slots.js';
+import { SLOTS } from './slots.js';
 import { rewriteSpeaker, SPEAKER_SUBJECT } from './subject.js';
 import {
   NO_CREDENTIAL_EVENT,
@@ -25,7 +30,7 @@ import {
   memoryFailureEvent,
   noCredentialFields,
 } from './failure.js';
-import { conversationField, conversationOf } from './conversation.js';
+import { conversationOf } from './conversation.js';
 import {
   activityTarget,
   createConversationActivityTracker,
@@ -46,7 +51,7 @@ import {
   type RetractedValueFn,
   type SavableFn,
 } from './observer.js';
-import { isCopyOf, replacedCopiesOfForgotten, type Forgotten, type PriorRow } from './twins.js';
+import { goesWith, isCopyOf, replacedCopiesOfForgotten, stillUnder, type Forgotten, type PriorRow } from './twins.js';
 import {
   canExtractIncrementally,
   CHAT_TURN_END_HOOK,
@@ -72,7 +77,7 @@ import {
   selectProfileRows,
 } from './profile.js';
 import { formatEvidenceWhen } from './evidence.js';
-import { AUTH_GET_USER_HOOK, memberLabels, subjectText, TEAMS_IS_MEMBER_HOOK } from './member-names.js';
+import { AUTH_GET_USER_HOOK, subjectTexts, TEAMS_IS_MEMBER_HOOK } from './member-names.js';
 import { MEMORY_RECALL_TOOL_HOOK, registerMemoryRecall, registerMemoryUse } from './recall-tool.js';
 import { MEMORY_NOTE_TOOL_HOOK, registerMemoryNote } from './note-tool.js';
 import {
@@ -80,8 +85,25 @@ import {
   MEMORY_FORGET_TOOL_HOOK,
   registerMemoryFix,
   registerMemoryForget,
-  type CorrectFn,
 } from './change-tools.js';
+import { invalid, isUsableString, notInUse, rejectPrivilegeFields, requireEngineResult, requireNonEmptyString } from './checks.js';
+import {
+  agentFix,
+  FACTS_REVERT_HOOK,
+  FACTS_SUPERSEDE_HOOK,
+  MEMORY_CORRECT_HOOK,
+  MEMORY_UNCORRECT_HOOK,
+  registerMemoryCorrection,
+} from './correction.js';
+import { FACTS_RECORD_HOOK, recordOne } from './record.js';
+import {
+  createPagesChanges,
+  MEMORY_FORGET_THING_HOOK,
+  MEMORY_PAGES_HOOK,
+  registerMemoryPages,
+  takenWith,
+} from './pages-hooks.js';
+import { createPagesWorker, pagesSettings, type PagesConfig, type PagesWorker } from './pages-worker.js';
 import {
   MAX_CONVERSATION_ID_CHARS,
   MEMORY_RECALL_RECEIPTS_HOOK,
@@ -97,7 +119,7 @@ import {
 import { OUTSIDE_TEXT_NOTE, outsideTextNote } from './outside-text.js';
 import { filterDialogue, filterTranscriptTurns, type DialogueTurn, type UntrustedMessage } from './transcript.js';
 import type { ExportFact } from './export-render.js';
-import { FACTS_SCAN_HOOK, scanFacts } from './facts-scan.js';
+import { FACTS_SCAN_HOOK, readAllRows } from './facts-scan.js';
 import { NOTE_HOOKS, readNotes } from './forgotten-notes.js';
 import {
   createMemoryExporter,
@@ -123,10 +145,6 @@ import {
   type MemoryForgetOutput,
   type MemoryUnforgetInput,
   type MemoryUnforgetOutput,
-  type MemoryUncorrectInput,
-  type MemoryUncorrectOutput,
-  type MemoryCorrectInput,
-  type MemoryCorrectOutput,
   type MemoryRecallInput,
   type MemoryRecallOutput,
   type MemoryRecallReceiptsInput,
@@ -143,10 +161,8 @@ const PLUGIN_VERSION = '0.0.0';
 
 /** The engine hooks this plugin orchestrates. It reimplements none of them. */
 export const FACTS_RECALL_HOOK = 'memory:facts:recall';
-export const FACTS_RECORD_HOOK = 'memory:facts:record';
-export const FACTS_SUPERSEDE_HOOK = 'memory:facts:supersede';
 export const FACTS_REINSTATE_HOOK = 'memory:facts:reinstate';
-export const FACTS_REVERT_HOOK = 'memory:facts:revert';
+export { FACTS_RECORD_HOOK, FACTS_REVERT_HOOK, FACTS_SUPERSEDE_HOOK, MEMORY_CORRECT_HOOK, MEMORY_UNCORRECT_HOOK };
 
 /** The hooks this plugin registers — the caller-facing memory surface. */
 export const MEMORY_RECALL_HOOK = 'memory:recall';
@@ -158,16 +174,6 @@ export const MEMORY_FORGET_HOOK = 'memory:forget';
  * `MemoryUnforgetInput`.
  */
 export const MEMORY_UNFORGET_HOOK = 'memory:unforget';
-/**
- * Undo for a Fix (TASK-634) — takes the Fix's new row back and puts the fixed
- * row back exactly as it was. See `MemoryUncorrectInput`.
- */
-export const MEMORY_UNCORRECT_HOOK = 'memory:uncorrect';
-/**
- * A person's Fix, carrying WHY the old value was wrong — see
- * `MemoryCorrectInput`. Provenance: human, by hook.
- */
-export const MEMORY_CORRECT_HOOK = 'memory:correct';
 /**
  * Whether extraction is paused for the CALLER — see `MemoryStatusOutput`.
  *
@@ -264,60 +270,6 @@ export const DEFAULT_OBSERVER_TIMEOUT_MS = 30_000;
 const MEMORY_OPS_REASONING = 'minimal' as const;
 
 /**
- * Field names a caller may NOT set, on any caller-facing payload.
- *
- * Every one is a privilege field and every one is taken from `ctx` — and for
- * the sharing fields, from `agents:resolve` — instead:
- *
- * - `provenance` decides whether a statement can be overwritten by the next
- *   chat mention. Design §3.4's immunity ordering is `human > agent >
- *   extracted`, and it is the only thing making a person's correction
- *   survive. A caller that could write `provenance: 'human'` could make its
- *   own note immune to correction — so provenance is a property of WHICH HOOK
- *   was called, full stop.
- * - `ownerUserId` decides who a row is attributed to and, on a personal
- *   agent, who can read and retract it.
- * - `scope`, `visibility`, `ownerType`, `teamId` and `agentId` are the
- *   authority fields a caller would reach for to widen a personal agent into
- *   a shared one, borrow another owner, or point at another agent. Sharing
- *   is a property of the RESOLVED agent — `resolveMemoryAccess` asks
- *   `agents:resolve` on every operation — and never of the request, so the
- *   payload cannot carry it. The same goes for `shared` and `isOwner`, the
- *   facts `agents:resolve` answers about an agent and the person asking
- *   (TASK-1246), and for `memberCheck`, how memory proves who may be named
- *   where an agent's memory is shared (TASK-1248).
- * - `audience` decides which rows a turn may recall (TASK-1091). The host
- *   stamps it on `ctx`, and a payload that could set it could widen a shared
- *   turn's read back to every row.
- *
- * We REFUSE rather than ignore. Ignoring is the shape that reads as working:
- * a caller (or an injected tool argument) sets the field, gets a `200`, and
- * believes it took effect — and the test that "asserts the default" passes
- * identically whether the field was stripped or never supported. A refusal is
- * the assertion.
- */
-const FORBIDDEN_PAYLOAD_FIELDS = [
-  'provenance',
-  // The read-only display coarsening of provenance (TASK-526). Refused like
-  // provenance so a caller setting it learns it did nothing.
-  'savedBy',
-  'ownerUserId',
-  'scope',
-  'visibility',
-  'ownerType',
-  'teamId',
-  'agentId',
-  // TASK-1248: sharing facts only `agents:resolve` answers, and memory's own
-  // proof of who may be named.
-  'shared',
-  'isOwner',
-  'memberCheck',
-  // Also the read-only display field on `MemoryStatement`, refused like
-  // `savedBy` so a caller echoing it back learns it did nothing.
-  'audience',
-] as const;
-
-/**
  * The subset of the engine's `FactRecord` this plugin reads back.
  *
  * Declared locally and structurally rather than imported from
@@ -386,10 +338,6 @@ interface EngineRecallOutput {
   degraded: string[];
 }
 
-interface EngineRecordOutput {
-  records: Array<{ id: string }>;
-}
-
 export interface MemoryPluginConfig {
   /**
    * Ceiling applied to `memory:recall`'s `limit` before it reaches the
@@ -445,6 +393,8 @@ export interface MemoryPluginConfig {
    * (default 24 h). `intervalMs: 0` turns it off.
    */
   erase?: { initialDelayMs?: number; intervalMs?: number };
+  /** Sorts what an agent remembers into pages: with which model, when, and how many calls a day (`pages-worker.ts`). */
+  pages?: PagesConfig;
 }
 
 const DEFAULT_MAX_RECALL_LIMIT = 100;
@@ -481,6 +431,8 @@ const NO_RECEIPTS_DEGRADATION =
 const NO_NOTES_DEGRADATION =
   'forgotten memories stay hidden in the database instead of being erased after 30 days';
 
+const NO_PAGES_DEGRADATION = "the Memory page can't sort: it says so, and search still finds everything";
+
 function resolveIncrementalConfig(
   value: MemoryPluginConfig['incremental'],
 ): { idleMs: number; everyUserTurns: number } | undefined {
@@ -509,61 +461,6 @@ function resolveIncrementalConfig(
     });
   }
   return { idleMs, everyUserTurns };
-}
-
-function invalid(message: string, hookName: string): PluginError {
-  return new PluginError({ code: 'invalid-payload', plugin: PLUGIN_NAME, hookName, message });
-}
-
-function requireNonEmptyString(value: unknown, field: string, hookName: string): string {
-  if (typeof value !== 'string' || value.trim() === '') {
-    throw invalid(`${field} must be a non-empty string`, hookName);
-  }
-  return value;
-}
-
-/**
- * Reject a payload carrying a field only `ctx` may decide.
- *
- * Runs on the raw input before anything else, so a refused call has written
- * nothing and read nothing.
- */
-function rejectPrivilegeFields(input: unknown, hookName: string): void {
-  if (input === null || typeof input !== 'object') return;
-  for (const field of FORBIDDEN_PAYLOAD_FIELDS) {
-    if (field in (input as Record<string, unknown>)) {
-      throw invalid(
-        `${field} is not a caller-settable field: it is determined by which hook was called and by ctx, never by a payload`,
-        hookName,
-      );
-    }
-  }
-}
-
-/**
- * Guard for a service-hook response that crossed the bus.
- *
- * `HookBus.call` returns a handler's RAW value when the hook declares no
- * `returns` schema — and none of the `memory:facts:*` hooks declare one — so
- * a handler resolving to `null` arrives here intact and a `=== undefined`
- * check is FALSE for it. Hence `== null`, deliberately, covering both.
- *
- * And it throws rather than substituting an empty answer. "No facts" and
- * "could not read the facts" render identically to a model and to a person,
- * and one of them is a lie (design §4.4: an empty table is a valid answer; a
- * failed store is not). A degradation we can name goes in `degraded`; one we
- * cannot is an error.
- */
-function requireEngineResult<T>(result: T | null | undefined, hookName: string, calledHook: string): T {
-  if (result == null) {
-    throw new PluginError({
-      code: 'invalid-return',
-      plugin: PLUGIN_NAME,
-      hookName,
-      message: `${calledHook} returned no result; memory cannot report an empty answer for a store it could not read`,
-    });
-  }
-  return result;
 }
 
 /**
@@ -614,6 +511,9 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
   const memoryOpsModel = config.memoryOpsModel ?? DEFAULT_MEMORY_OPS_MODEL;
   const parsedMemoryOps = parseModelRef(memoryOpsModel);
   const memoryOpsHook = `llm:call:${parsedMemoryOps.provider}`;
+  // Checked here for the same two reasons.
+  const pagesCfg = config.pages ?? {};
+  const pagesHook = pagesSettings(pagesCfg).modelHook;
 
   const exportsCfg = config.exports;
   if (
@@ -636,6 +536,7 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
   if (exportsCfg !== undefined) validateVolumeConfig(exportsCfg.volume);
   let exporterRef: ReturnType<typeof createMemoryExporter> | undefined;
   let schedulerRef: IncrementalScheduler | undefined;
+  let pagesRef: PagesWorker | undefined;
   // userIds whose last observer LLM call failed for want of a credential.
   // Per plugin INSTANCE (not module-global) so two instances never share it.
   // Set by the observer's missing-credential catch; cleared only by an
@@ -670,6 +571,9 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
         MEMORY_NOTE_TOOL_HOOK,
         MEMORY_FORGET_TOOL_HOOK,
         MEMORY_FIX_TOOL_HOOK,
+        // The Memory page, for a person who looks at it.
+        MEMORY_PAGES_HOOK,
+        MEMORY_FORGET_THING_HOOK,
         ...(exportsCfg !== undefined ? [MEMORY_EXPORT_FLUSH_HOOK, 'sandbox:memory-mounts'] : []),
       ],
       // Hard dependencies, all eight: this plugin has nothing to fall back
@@ -704,8 +608,10 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
         {
           hook: memoryOpsHook,
           degradation:
-            'no memory is extracted from conversations at chat:end; memory:remember and memory:forget are unaffected, and every skipped turn emits memory_observer_failed',
+            'no memory is extracted from conversations at chat:end; memory:remember and memory:forget are unaffected, and every skipped turn emits memory_observer_failed' +
+            (pagesHook === memoryOpsHook ? `; ${NO_PAGES_DEGRADATION}` : ''),
         },
+        ...(pagesHook === memoryOpsHook ? [] : [{ hook: pagesHook, degradation: NO_PAGES_DEGRADATION }]),
         // TASK-625. All three are needed together; without any one of them
         // the plugin keeps the chat:end-only path it always had.
         //
@@ -716,11 +622,11 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
               hook,
               degradation:
                 'memory is extracted only at chat:end, from that session\'s own messages, with no source turn on the stored statements; nothing is extracted during a conversation' +
-                (hook === CONVERSATIONS_GET_HOOK ? '' : `; ${NO_RECEIPTS_DEGRADATION}; ${NO_NOTES_DEGRADATION}`),
+                (hook === CONVERSATIONS_GET_HOOK ? '' : `; ${NO_RECEIPTS_DEGRADATION}; ${NO_NOTES_DEGRADATION}; ${NO_PAGES_DEGRADATION}`),
             }))
           : [STORAGE_GET_HOOK, STORAGE_SET_HOOK].map((hook) => ({
               hook,
-              degradation: `${NO_RECEIPTS_DEGRADATION}; ${NO_NOTES_DEGRADATION}`,
+              degradation: `${NO_RECEIPTS_DEGRADATION}; ${NO_NOTES_DEGRADATION}; ${NO_PAGES_DEGRADATION}`,
             }))),
         // TASK-1209: on a team agent another member's memories read by their
         // display name (`member-names.ts`), asked only about a proven current
@@ -764,8 +670,12 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
       const exporter =
         exportsCfg === undefined ? undefined : createMemoryExporter(bus, exportsCfg);
       exporterRef = exporter;
+      const worker = createPagesWorker(bus, pagesCfg);
+      pagesRef = worker;
+      const pages = createPagesChanges(bus, worker);
       const onFactsChanged = (ctx: AgentContext): void => {
         exporter?.schedule(ctx);
+        worker.soon(ctx);
       };
 
       if (exportsCfg !== undefined && exporter !== undefined) {
@@ -1166,26 +1076,9 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
             }
           }
           const visibleIds = new Set(page.map((row) => row.id));
-          // The person talking, rendered `you`. In an outsider's turn
-          // (TASK-1204) that is never the caller: the turn runs as the
-          // requester who answers for the channel. So there no row is `you`,
-          // and the requester's key reads as any other member's. On a team
-          // agent an outsider's turn reads every row (TASK-1209), the
-          // requester's own included, so this is what keeps their memory
-          // from reading as the person talking.
-          // (`about: 'user'` and `profile: true` above still mean the caller's
-          // own key: only owner routes send them.)
-          const ownSubject = isOutsiderTurn(ctx) ? undefined : rewriteSpeaker(SPEAKER_SUBJECT, ownerUserId);
-          // Every other member's key on this page, by their display name
-          // (TASK-1209): only on an agent whose memory is shared (a team
-          // agent, or a personal agent shared with other people, TASK-1248),
-          // only in a turn whose recall reads everything, only for someone
-          // who can use the agent now, and never failing the read. The
-          // caller (`ownSubject`) is asked too when another member key is on
-          // the page, only so a teammate who takes their name reads "a
-          // teammate" (TASK-1213). Empty on a Just-me agent, which asks
-          // nobody.
-          const labels = await memberLabels(bus, ctx, access, page.map((row) => row.about), ownSubject);
+          // How each subject reads. (`about: 'user'` and `profile: true` above
+          // still mean the caller's own key: only owner routes send them.)
+          const aboutText = await subjectTexts(bus, ctx, access, page.map((row) => row.about));
 
           // Per-answer conversation ordinals (design doc "Signal" section,
           // TASK-611): a copy of `page` sorted chronologically the same way
@@ -1224,14 +1117,7 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
                     : undefined;
               return {
                 ...mapped,
-                // Another person's speaker subject is `user:<their id>`; a
-                // caller is never handed that id. On an agent whose memory is
-                // shared a current member's reads as their display name where
-                // `memberLabels` has one; anyone else's, "a teammate". Only
-                // the caller's own key reads `you`.
-                aboutText:
-                  (row.about === ownSubject ? undefined : labels.get(row.about)) ??
-                  subjectText(row.about, ownSubject),
+                aboutText: aboutText(row.about),
                 // No until suffix: `closure` owns closure, and a "→ superseded"
                 // beside a Forgotten badge is the contradiction TASK-526 fixed.
                 whenText: formatEvidenceWhen({ when: mapped.when }, asOf),
@@ -1270,109 +1156,6 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
       );
 
       // ---------------------------------------------------------------
-      // One statement saved on purpose, shared by memory:remember and a Fix.
-      // Validates its own fields; the caller has already refused privilege
-      // fields and resolved access, and says whose write it is.
-      // ---------------------------------------------------------------
-      const recordOne = async (
-        ctx: AgentContext,
-        access: MemoryAccess,
-        input: { about?: unknown; relation?: unknown; value?: unknown; when?: unknown },
-        hookName: string,
-        provenance: 'agent' | 'human',
-        speakerNames?: readonly string[],
-      ): Promise<string> => {
-        const ownerUserId = access.userId;
-
-        const about = requireNonEmptyString(input?.about, 'about', hookName);
-        const relation = requireNonEmptyString(input?.relation, 'relation', hookName);
-        const value = requireNonEmptyString(input?.value, 'value', hookName);
-        if (input.when !== undefined && !isUsableString(input.when)) {
-          throw invalid('when must be a non-empty string when set', hookName);
-        }
-        // The engine is the authority on what a valid instant is (it
-        // rejects an offsetless local time rather than guess a timezone),
-        // so we do not re-validate the format here — two validators for one
-        // rule is exactly the drift invariant 4 is about. We only supply a
-        // default, and the default is unambiguous by construction.
-        const when = (input.when as string | undefined) ?? new Date().toISOString();
-
-        // Derived here, in the product layer, not in the engine: the engine
-        // takes a slot it is given (design §3.3/§3.5) and has no vocabulary
-        // of its own. Cannot throw and cannot reach a network — see
-        // `deriveSlot`.
-        const slot = deriveSlot(relation);
-
-        // `recordFacts`, like every engine write here: it stamps the turn's
-        // audience on the statement (TASK-1091). In a turn that isn't
-        // private it refuses, before anything is written, a statement the
-        // speaker rule doesn't file as written: in a turn that keeps the
-        // rule, the rewritten speaker below included. Handed the access
-        // already resolved, so it knows whose memory this is (TASK-1204).
-        const raw = await recordFacts<EngineRecordOutput>(
-          bus,
-          ctx,
-          access,
-          FACTS_RECORD_HOOK,
-          {
-            // No `batchKey`. Idempotency keys exist because `chat:end` can
-            // fire twice on the same dialogue; a person pressing "remember"
-            // twice means it twice, and dedup here would silently discard
-            // the second one.
-            statements: [
-              {
-                about: rewriteSpeaker(about, ownerUserId),
-                relation,
-                value,
-                when,
-                // The derived supersession key. OMITTED, not nulled, when
-                // the relation has no slot: `FactStatementInput.slot` is
-                // optional and absent means "no slot" — stored, retrievable,
-                // inert. Sending `slot: null` would be a different (and
-                // unsupported) claim.
-                //
-                // Most relations land here with no slot and that is the
-                // measured baseline, not a gap: a false positive
-                // (`visited` -> `lives_in`) CLOSES a true fact and no read
-                // path recovers it, while a false negative merely leaves two
-                // rows. See `slots.ts` for the rung-0 numbers that killed the
-                // embedding half.
-                //
-                // Never `PENDING_SLOT` either — and here it is unreachable
-                // rather than merely declined, because `deriveSlot` is a
-                // synchronous table lookup with no producer to be unavailable.
-                ...(slot !== null ? { slot } : {}),
-                // The provenance rule: `human` from the hooks a person's own
-                // write comes through (`memory:remember`, `memory:correct`),
-                // which hardcode it. `memory_fix` picks its own. Nothing
-                // reachable from a payload can change it.
-                provenance,
-                ownerUserId,
-                // Provenance only, never a retrieval key — and absent
-                // rather than faked when the turn has no conversation
-                // (a canary, an admin probe) or is a routine run
-                // (`conversationOf`, TASK-616).
-                ...conversationField(ctx),
-              },
-            ],
-          },
-          speakerNames,
-        );
-
-        const result = requireEngineResult(raw, hookName, FACTS_RECORD_HOOK);
-        const id = result.records?.[0]?.id;
-        if (typeof id !== 'string' || id === '') {
-          throw new PluginError({
-            code: 'invalid-return',
-            plugin: PLUGIN_NAME,
-            hookName,
-            message: `${FACTS_RECORD_HOOK} recorded no statement for a single-statement batch`,
-          });
-        }
-        return id;
-      };
-
-      // ---------------------------------------------------------------
       // memory:remember — the human write. Provenance: human.
       // ---------------------------------------------------------------
       bus.registerService<MemoryRememberInput, MemoryRememberOutput>(
@@ -1381,120 +1164,97 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
         async (ctx: AgentContext, input: MemoryRememberInput) => {
           rejectPrivilegeFields(input, MEMORY_REMEMBER_HOOK);
           const access = await resolveMemoryAccess(bus, ctx);
-          const id = await recordOne(ctx, access, input, MEMORY_REMEMBER_HOOK, 'human');
+          assertMayChangeMemory(ctx, access, MEMORY_REMEMBER_HOOK);
+          const id = await recordOne(bus, ctx, access, input, MEMORY_REMEMBER_HOOK, 'human');
           onFactsChanged(ctx);
           return { id };
         },
       );
 
-      // ---------------------------------------------------------------
-      // A Fix, with WHY the old memory was wrong. The body of
-      // `memory:correct`, and what `memory_fix` is handed. `trusted` is this
-      // plugin's own word and never comes from a payload.
-      // ---------------------------------------------------------------
-      const correct: CorrectFn = async (ctx, access, input, trusted) => {
-        // Everything is validated BEFORE the retract, so a refused call
-        // has written nothing. `when` is not a field of the hook: a
-        // correction is true from now, unless this plugin's own caller
-        // says otherwise.
-        const id = requireNonEmptyString(input?.id, 'id', MEMORY_CORRECT_HOOK);
-        requireNonEmptyString(input?.about, 'about', MEMORY_CORRECT_HOOK);
-        requireNonEmptyString(input?.relation, 'relation', MEMORY_CORRECT_HOOK);
-        requireNonEmptyString(input?.value, 'value', MEMORY_CORRECT_HOOK);
-        const reason: unknown = input?.reason;
-        if (reason !== 'changed' && reason !== 'never-right') {
-          throw invalid("reason must be 'changed' or 'never-right'", MEMORY_CORRECT_HOOK);
-        }
-
-        try {
-          if (reason === 'never-right') {
-            // Retract FIRST. `supersede` acts only on ACTIVE rows, and the
-            // write below closes the old row by slot — so recording first
-            // would leave nothing for the retract to mark and the mistake
-            // would read "Replaced". Retracting first re-opens whatever the
-            // mistake had closed, and the write then closes THAT row.
-            //
-            // Scoped exactly like `memory:forget`: on a personal agent an id
-            // owned by somebody else is refused by not taking effect (no
-            // oracle), and on a team agent a member may retract any row of
-            // the agent's shared memory.
-            await bus.call<unknown, unknown>(FACTS_SUPERSEDE_HOOK, ctx, {
-              ids: [id],
-              neverTrue: true,
-              ...memoryReadScope(access),
-            });
-          }
-          // Failure window: if this write fails after a never-right retract,
-          // the retract stands and the error propagates. A retry converges —
-          // the second retract is a no-op on a row no longer active. The one
-          // refusal a retry can't clear is `recordFacts` refusing a person in
-          // a shared turn (TASK-1091): the owner routes' ctx carries no
-          // audience, and `memory_fix` checks for it before it calls this.
-          const newId = await recordOne(
+      const forgetRows = async (
+        ctx: AgentContext,
+        access: MemoryAccess,
+        ids: readonly string[],
+        along: ReadonlySet<string> = new Set(),
+        read?: readonly ExportFact[],
+      ): Promise<string[]> => {
+        // Both scopes go down with the call, and BOTH are refusals rather
+        // than filters: the engine closes an id only when it belongs to
+        // this tenant AND this owner, so a foreign id has no effect. On a
+        // team agent the owner scope is omitted ON PURPOSE — a member may
+        // retract any row of the agent's shared memory — while the tenant
+        // check still refuses ids from another agent.
+        const close = async (some: string[]): Promise<{ closed: string[]; resettled: string[] }> => {
+          const out = await bus.call<unknown, { closed?: unknown; resettled?: unknown } | null>(
+            FACTS_SUPERSEDE_HOOK,
             ctx,
-            access,
-            {
-              about: input.about,
-              relation: input.relation,
-              value: input.value,
-              ...(trusted.when !== undefined ? { when: trusted.when } : {}),
-            },
-            MEMORY_CORRECT_HOOK,
-            trusted.provenance,
-            trusted.speakerNames,
+            { ids: some, ...memoryReadScope(access) },
           );
-          if (reason === 'changed') {
-            // The write above closes a SLOTTED old row through the slot rule.
-            // A slot-less old row is in no chain, so nothing closed it — we
-            // close it here, BY the new row, so it reads "Replaced" rather
-            // than staying active beside it (TASK-632).
-            //
-            // Sent unconditionally, because the engine decides and this layer
-            // does not know the old row's slot: `by` closes only a row that is
-            // still active AND slot-less. A slotted row the slot rule already
-            // closed is not active; one in a different chain is refused (its
-            // closure belongs to that chain). Either way it is left exactly as
-            // the write left it — slot-ful rows behave as before.
-            //
-            // Same scope as the never-right retract and `memory:forget`: a
-            // foreign id on a personal agent is refused by not taking effect.
-            //
-            // ⚠ The two closures differ on undo. Forgetting the new row later
-            // re-opens a SLOTTED old row (the chain re-settles, TASK-448) but
-            // NOT a slot-less one closed here — the person said it changed.
-            // And `memory:facts:reinstate` re-opens neither (both have a
-            // successor). Undo for a Fix is `memory:uncorrect` (TASK-634),
-            // over `memory:facts:revert`, which re-opens either.
-            //
-            // Failure window: if this call fails, the new row stands and the
-            // old one stays active (the pre-TASK-632 state) and the error
-            // propagates.
-            await bus.call<unknown, unknown>(FACTS_SUPERSEDE_HOOK, ctx, {
-              ids: [id],
-              by: newId,
-              ...memoryReadScope(access),
-            });
+          // An answer without the lists means nothing more to do, not an
+          // error: the close itself is done, and a Forget must not fail
+          // over what the engine says about it.
+          return { closed: stringsIn(out?.closed), resettled: stringsIn(out?.resettled) };
+        };
+
+        // A fact can have several rows: another chat saved it too, or the
+        // agent and the observer both did. The person asked for the fact to
+        // go, so every active row saying the same thing (`isCopyOf`) goes
+        // with the ones they named. Closing a slot's current row also
+        // re-opens the one it had closed (TASK-448). That is right for a
+        // different value, and wrong for the same one, for one they forgot
+        // before, or for what they had corrected to that one, so those go
+        // too, until what comes back is neither.
+        //
+        // Rows are compared with the ones NAMED, never with a copy of them:
+        // "Portland, Maine" takes "Portland" with it, and that must not go
+        // on to take "Portland, Oregon".
+        //
+        // One read, before anything is written: a store that can't be read
+        // refuses the Forget whole. It holds the named rows whether they
+        // are open or closed by now, so pressing Forget again after a
+        // failure, or on a page a moment old, still finds what is left.
+        const rows = read ?? (await readAllRows(bus, ctx, access));
+        const named = rows.filter((row) => ids.includes(row.id));
+        const copies = rows.filter((row) => named.some((n) => isCopyOf(row, n)));
+        // Not under a copy that was forgotten or never right before: what was under that is gone, or has been in use again.
+        const covers = copies.filter((row) => row.until === undefined || row.closedBy !== undefined);
+        const mustGo = new Set([
+          ...[...copies, ...covers.flatMap((row) => stillUnder(row, rows)), ...replacedCopiesOfForgotten(rows)].map((row) => row.id),
+          ...along,
+        ]);
+        const gone: string[] = [];
+        try {
+          const others = [...copies, ...rows.filter((row) => along.has(row.id))];
+          const current = others.filter((row) => row.until === undefined).map((row) => row.id);
+          let next = [...new Set([...ids, ...current])];
+          while (next.length > 0) {
+            const { closed, resettled } = await close(next);
+            gone.push(...closed);
+            // Closed now, so nothing re-opens it: every round leaves fewer,
+            // and one that closed none is the last.
+            if (closed.filter((id) => mustGo.delete(id)).length === 0) break;
+            next = resettled.filter((id) => mustGo.has(id));
           }
-          return { id: newId };
         } finally {
-          // Even when a later step failed: the old memory may be closed
+          // Even when a later step failed: something may be forgotten
           // already, and the files must not keep it.
           onFactsChanged(ctx);
         }
+        return gone;
       };
 
-      // ---------------------------------------------------------------
-      // memory:correct — a person's own Fix. Provenance: human.
-      // ---------------------------------------------------------------
-      bus.registerService<MemoryCorrectInput, MemoryCorrectOutput>(
-        MEMORY_CORRECT_HOOK,
-        PLUGIN_NAME,
-        async (ctx: AgentContext, input: MemoryCorrectInput) => {
-          rejectPrivilegeFields(input, MEMORY_CORRECT_HOOK);
-          const access = await resolveMemoryAccess(bus, ctx);
-          return correct(ctx, access, input, { provenance: 'human' });
-        },
-      );
+      /**
+       * What a person had corrected to these: what goes along with what they
+       * say, or with one of them that is forgotten already. That press may have
+       * failed before it got to the old value.
+       */
+      const correctedTo = (ids: readonly string[], rows: readonly ExportFact[]): ExportFact[] => {
+        const named = rows.filter((row) => ids.includes(row.id));
+        const going = rows.filter((row) =>
+          row.until === undefined ? named.some((n) => isCopyOf(row, n)) : named.includes(row) && isForgotten(row),
+        );
+        return going.flatMap((row) => goesWith(row, rows));
+      };
 
       // ---------------------------------------------------------------
       // memory:forget — the explicit retraction. Provenance: human.
@@ -1505,6 +1265,7 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
         async (ctx: AgentContext, input: MemoryForgetInput) => {
           rejectPrivilegeFields(input, MEMORY_FORGET_HOOK);
           const access = await resolveMemoryAccess(bus, ctx);
+          assertMayChangeMemory(ctx, access, MEMORY_FORGET_HOOK);
 
           if (!Array.isArray(input?.ids)) {
             throw invalid('ids must be an array', MEMORY_FORGET_HOOK);
@@ -1515,62 +1276,25 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
           input.ids.forEach((id, i) => {
             requireNonEmptyString(id, `ids[${i}]`, MEMORY_FORGET_HOOK);
           });
-
-          // Both scopes go down with the call, and BOTH are refusals rather
-          // than filters: the engine closes an id only when it belongs to
-          // this tenant AND this owner, so a foreign id has no effect. On a
-          // team agent the owner scope is omitted ON PURPOSE — a member may
-          // retract any row of the agent's shared memory — while the tenant
-          // check still refuses ids from another agent. We do not report
-          // which ids were refused — see `MemoryForgetOutput`; reporting it
-          // would hand a hostile caller an existence oracle.
-          const close = async (ids: string[]): Promise<{ closed: string[]; resettled: string[] }> => {
-            const out = await bus.call<unknown, { closed?: unknown; resettled?: unknown } | null>(
-              FACTS_SUPERSEDE_HOOK,
-              ctx,
-              { ids, ...memoryReadScope(access) },
-            );
-            // An answer without the lists means nothing more to do, not an
-            // error: the close itself is done, and a Forget must not fail
-            // over what the engine says about it.
-            return { closed: stringsIn(out?.closed), resettled: stringsIn(out?.resettled) };
-          };
-
-          // A fact can have several rows: another chat saved it too, or the
-          // agent and the observer both did. The person asked for the fact to
-          // go, so every active row saying the same thing (`isCopyOf`) goes
-          // with the ones they named. Closing a slot's current row also
-          // re-opens the one it had closed (TASK-448). That is right for a
-          // different value, and wrong for the same one or for one they
-          // forgot before, so those go too, until what comes back is neither.
-          //
-          // Rows are compared with the ones NAMED, never with a copy of them:
-          // "Portland, Maine" takes "Portland" with it, and that must not go
-          // on to take "Portland, Oregon".
-          //
-          // One read, before anything is written: a store that can't be read
-          // refuses the Forget whole. It holds the named rows whether they
-          // are open or closed by now, so pressing Forget again after a
-          // failure, or on a page a moment old, still finds what is left.
-          const rows = await readAllRows(bus, ctx, access);
-          const named = rows.filter((row) => input.ids.includes(row.id));
-          const copies = rows.filter((row) => named.some((n) => isCopyOf(row, n)));
-          const mustGo = new Set([...copies, ...replacedCopiesOfForgotten(rows)].map((row) => row.id));
-          try {
-            const current = copies.filter((row) => row.until === undefined).map((row) => row.id);
-            let next = [...new Set([...input.ids, ...current])];
-            while (next.length > 0) {
-              const { closed, resettled } = await close(next);
-              // Closed now, so nothing re-opens it: every round leaves fewer,
-              // and one that closed none is the last.
-              if (closed.filter((id) => mustGo.delete(id)).length === 0) break;
-              next = resettled.filter((id) => mustGo.has(id));
-            }
-          } finally {
-            // Even when a later step failed: something may be forgotten
-            // already, and the files must not keep it.
-            onFactsChanged(ctx);
+          if (input.correctedToo !== undefined && input.correctedToo !== true) {
+            throw invalid('correctedToo must be true or left out', MEMORY_FORGET_HOOK);
           }
+          const rows = await readAllRows(bus, ctx, access);
+          // One replaced since the page was read says nothing that is in use,
+          // unless an open row says it again: that one goes. Forgotten already
+          // is done already, for a second press after a lost answer.
+          const canGo = (id: string): boolean => {
+            const row = rows.find((one) => one.id === id);
+            if (row === undefined) return false;
+            return (
+              row.until === undefined ||
+              isForgotten(row) ||
+              rows.some((one) => one.until === undefined && isCopyOf(one, row))
+            );
+          };
+          if (!input.ids.every(canGo)) throw notInUse(MEMORY_FORGET_HOOK);
+          const along = input.correctedToo === true ? correctedTo(input.ids, rows) : [];
+          await forgetRows(ctx, access, input.ids, new Set(along.map((row) => row.id)), rows);
           return {};
         },
       );
@@ -1590,6 +1314,7 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
         async (ctx: AgentContext, input: MemoryUnforgetInput) => {
           rejectPrivilegeFields(input, MEMORY_UNFORGET_HOOK);
           const access = await resolveMemoryAccess(bus, ctx);
+          assertMayChangeMemory(ctx, access, MEMORY_UNFORGET_HOOK);
 
           if (!Array.isArray(input?.ids)) {
             throw invalid('ids must be an array', MEMORY_UNFORGET_HOOK);
@@ -1601,19 +1326,14 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
             requireNonEmptyString(id, `ids[${i}]`, MEMORY_UNFORGET_HOOK);
           });
 
-          // The copies that Forget closed come back with it. Left forgotten,
-          // they would show as such in History and keep the value from being
-          // learned again. A copy forgotten BEFORE this one, or saved after it,
-          // was its own Forget, and stays.
-          const rows = (await readAllRows(bus, ctx, access)).filter(isForgotten);
-          const named = rows.filter((row) => input.ids.includes(row.id));
-          const copies = rows.filter((row) =>
-            named.some(
-              (n) =>
-                isCopyOf(row, n) &&
-                Date.parse(row.until!) >= Date.parse(n.until!) &&
-                Date.parse(row.recordedAt) <= Date.parse(n.until!),
-            ),
+          // All that the Forget took comes back, whichever of them it was
+          // pressed on. Left forgotten, the copies would stay under
+          // "Recently forgotten" and keep the value from being learned again.
+          const rows = await readAllRows(bus, ctx, access);
+          const taken = new Map(
+            rows
+              .filter((row) => input.ids.includes(row.id))
+              .map((row) => [row.id, takenWith(row, rows).map((one) => one.id)]),
           );
 
           // The SAME scope `memory:forget` sends, for the same reasons: owner
@@ -1624,7 +1344,7 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
             FACTS_REINSTATE_HOOK,
             ctx,
             {
-              ids: [...new Set([...input.ids, ...copies.map((row) => row.id)])],
+              ids: [...new Set([...input.ids, ...[...taken.values()].flat()])],
               ...memoryReadScope(access),
             },
           );
@@ -1642,56 +1362,18 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
           }
           const reinstated = result.reinstated as string[];
 
-          if (reinstated.length > 0) onFactsChanged(ctx);
-          // Only what was asked about: the copies are bookkeeping.
-          return { restored: reinstated.filter((id) => input.ids.includes(id)) };
-        },
-      );
-
-      // ---------------------------------------------------------------
-      // memory:uncorrect — Undo for a Fix (TASK-634). Provenance: UNCHANGED.
-      // ---------------------------------------------------------------
-      //
-      // Nothing is recorded. The engine retracts the Fix's new row and
-      // re-opens the fixed one as the SAME row — in one transaction, whether
-      // the Fix said "it changed" (replaced, slotted or slot-less) or "it was
-      // never right" (a never-true retraction). Unforget cannot do this: a
-      // replaced row is not a retraction, and forgetting the new row alone
-      // re-opens a slotted old row but never a slot-less one.
-      bus.registerService<MemoryUncorrectInput, MemoryUncorrectOutput>(
-        MEMORY_UNCORRECT_HOOK,
-        PLUGIN_NAME,
-        async (ctx: AgentContext, input: MemoryUncorrectInput) => {
-          rejectPrivilegeFields(input, MEMORY_UNCORRECT_HOOK);
-          const access = await resolveMemoryAccess(bus, ctx);
-          const id = requireNonEmptyString(input?.id, 'id', MEMORY_UNCORRECT_HOOK);
-          const restore = requireNonEmptyString(input?.restore, 'restore', MEMORY_UNCORRECT_HOOK);
-
-          // The SAME scope `memory:forget` sends: whoever could forget the
-          // Fix's row can undo the Fix; a foreign id is refused by not taking
-          // effect.
-          const raw = await bus.call<unknown, { reverted?: unknown; restored?: unknown } | null>(
-            FACTS_REVERT_HOOK,
-            ctx,
-            { id, restore, ...memoryReadScope(access) },
-          );
-          const result = requireEngineResult(raw, MEMORY_UNCORRECT_HOOK, FACTS_REVERT_HOOK);
-          if (
-            !Array.isArray(result.reverted) ||
-            result.reverted.some((v) => typeof v !== 'string') ||
-            !Array.isArray(result.restored) ||
-            result.restored.some((v) => typeof v !== 'string')
-          ) {
-            throw new PluginError({
-              code: 'invalid-return',
-              plugin: PLUGIN_NAME,
-              hookName: MEMORY_UNCORRECT_HOOK,
-              message: `${FACTS_REVERT_HOOK} returned no reverted/restored lists`,
-            });
+          if (reinstated.length > 0) {
+            onFactsChanged(ctx);
+            await pages.unforgot(ctx, reinstated);
           }
-          const undone = result.reverted.length > 0;
-          if (undone) onFactsChanged(ctx);
-          return { undone };
+          // Only what was asked about: the copies are bookkeeping. One that was
+          // replaced is back when what says it again is.
+          const back = new Set(reinstated);
+          return {
+            restored: [...new Set(input.ids)].filter(
+              (id) => back.has(id) || taken.get(id)?.some((copy) => back.has(copy)) === true,
+            ),
+          };
         },
       );
 
@@ -1952,11 +1634,13 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
         notes,
         askFirst,
       );
+      registerMemoryCorrection(bus, onFactsChanged, allRows, pages);
+      registerMemoryPages(bus, worker, pages, forgetRows);
       await registerMemoryForget(bus, allRows);
-      await registerMemoryFix(bus, allRows, correct, notes, askFirst);
+      await registerMemoryFix(bus, allRows, agentFix(bus, onFactsChanged, pages), notes, askFirst);
 
       bus.subscribe<unknown>('agents:deleted', PLUGIN_NAME, async (ctx, payload) => {
-        await forgetDeletedAgent(bus, ctx, payload, exporter);
+        await forgetDeletedAgent(bus, ctx, payload, worker, exporter);
         return undefined;
       });
 
@@ -1988,13 +1672,14 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
       shuttingDown = true;
       clearTimeout(eraseStart);
       clearInterval(eraseTimer);
-      // All three at once: the kernel gives a plugin only so long, and a sweep
+      // All at once: the kernel gives a plugin only so long, and a sweep
       // finishing its agent must not use up the time the exports need. Only that
       // agent's own export waits, while the sweep clears its files and erases.
       const done = await Promise.allSettled([
         erasing,
         (async () => schedulerRef?.shutdown())(),
         (async () => exporterRef?.shutdown())(),
+        (async () => pagesRef?.shutdown())(),
       ]);
       const broke = done.find((one) => one.status === 'rejected');
       if (broke !== undefined) throw broke.reason;
@@ -2576,35 +2261,6 @@ async function readRetractedValue(
   return isRetractedValue(raw.statements, query.about, query.slot, query.value);
 }
 
-/**
- * Every row this caller may change, open and closed: what `memory:forget` and
- * its Undo compare to find the copies of a fact. With `retracted`, only those
- * somebody took back, which is what the observer checks before it learns
- * something again. Else the whole store, because the row that
- * matters can sit under any number of newer ones, and the export reads as much
- * after every change. The scope is the one the Forget itself is sent with: where
- * one memory serves everyone who uses the agent, what one of them forgot must
- * not be learned again in another's chat.
- *
- * Audience-scoped like every other read (`recallFacts`), here by filtering,
- * since a scan has no audience of its own: a shared turn compares shared rows
- * only. A row whose text can't be read matches nothing.
- */
-async function readAllRows(
-  bus: HookBus,
-  ctx: AgentContext,
-  access: MemoryAccess,
-  only: { retracted?: true } = {},
-): Promise<ExportFact[]> {
-  const sharedOnly = recallAudienceScope(ctx, access).audience === 'shared';
-  return (await scanFacts(bus, ctx, { ...memoryReadScope(access), ...only })).filter((row: unknown) => {
-    if (row === null || typeof row !== 'object') return false;
-    const { id, about, relation, value, audience } = row as Record<string, unknown>;
-    if ([id, about, relation, value].some((field) => typeof field !== 'string')) return false;
-    return !sharedOnly || audience === 'shared';
-  });
-}
-
 /** The notes of erased rows that count where {@link readAllRows} would have read the row. */
 function readForgottenNotes(bus: HookBus, ctx: AgentContext, access: MemoryAccess): Promise<Forgotten | undefined> {
   return readNotes(bus, ctx, {
@@ -2779,10 +2435,6 @@ function logTwinCheckFailed(
     reason: 'twin-check-failed',
     ...(err !== undefined ? { err } : {}),
   });
-}
-
-function isUsableString(v: unknown): v is string {
-  return typeof v === 'string' && v.trim() !== '';
 }
 
 /** The fields every engine row must carry, per `FactRecord`. */

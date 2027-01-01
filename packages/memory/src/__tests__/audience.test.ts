@@ -657,18 +657,20 @@ describe('@ax/memory — a shared turn recalls shared statements only (TASK-1091
 
   const REMEMBER = { about: 'launch_plan', relation: 'date', value: PUBLIC };
   /**
-   * Every hook `rejectPrivilegeFields` guards in `plugin.ts`, each with a
+   * Every hook `rejectPrivilegeFields` guards, each with a
    * payload that is otherwise well formed, so the field is the only thing
    * left to refuse.
    */
   const GUARDED_HOOKS: ReadonlyArray<readonly [string, Record<string, unknown>]> = [
     ['memory:recall', {}],
     ['memory:remember', REMEMBER],
-    ['memory:correct', { id: 'row-1', ...REMEMBER, reason: 'changed' }],
+    ['memory:correct', { ids: ['row-1'], value: PUBLIC }],
     ['memory:forget', { ids: ['row-1'] }],
     ['memory:unforget', { ids: ['row-1'] }],
-    ['memory:uncorrect', { id: 'row-2', restore: 'row-1' }],
+    ['memory:uncorrect', { saved: [{ id: 'row-2', replaced: ['row-1'] }] }],
     ['memory:recall-receipts', { conversationId: CHANNEL }],
+    ['memory:pages', {}],
+    ['memory:forget-thing', { thing: 'thing-1' }],
   ];
   it.each(
     GUARDED_HOOKS.flatMap(([hook, payload]) => [
@@ -1189,7 +1191,7 @@ describe("@ax/memory — every write carries its turn's audience; a shared turn 
 
     // The person's writes...
     const { id } = await h.remember({ about: 'launch_plan', relation: 'date', value: 'March' }, ctx);
-    await h.correct({ id, about: 'launch_plan', relation: 'date', value: 'April', reason: 'changed' }, ctx);
+    await h.correct({ ids: [id], value: 'April' }, ctx);
     // ...the agent's note...
     expect(
       await h.bus.call(MEMORY_NOTE_TOOL_HOOK, ctx, {
@@ -1216,7 +1218,9 @@ describe("@ax/memory — every write carries its turn's audience; a shared turn 
     async (about) => {
       const h = await makeHarness();
       const spy = vi.spyOn(h.bus, 'call');
-      const failure: unknown = await h.remember({ about, relation: 'lives_in', value: 'Paris' }, sharedCtx(h)).then(
+      // The owner's own turn in a channel: an outsider's is refused before this.
+      const own = h.ctx({ conversationId: CHANNEL, source: 'user', audience: 'shared' });
+      const failure: unknown = await h.remember({ about, relation: 'lives_in', value: 'Paris' }, own).then(
         () => undefined,
         (err: unknown) => err,
       );

@@ -224,6 +224,7 @@ const WRITES_SOMETHING_ELSE = [
   'POST /api/workspace/agents/:agentId/grants/revoke',
   'POST /api/workspace/agents/:agentId/memory/correct',
   'POST /api/workspace/agents/:agentId/memory/forget',
+  'POST /api/workspace/agents/:agentId/memory/forget-thing',
   'POST /api/workspace/agents/:agentId/memory/recall',
   'POST /api/workspace/agents/:agentId/memory/remember',
   'POST /api/workspace/agents/:agentId/memory/uncorrect',

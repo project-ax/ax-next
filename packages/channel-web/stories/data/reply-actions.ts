@@ -11,6 +11,7 @@ let ids = 0;
 const memory = (about: string, relation: string, value: string, over: Partial<MemoryUsedStatement> = {}): MemoryUsedStatement => ({
   id: `memory-${++ids}`,
   about,
+  aboutText: about,
   relation,
   value,
   when: ago(6 * DAY),
@@ -45,8 +46,13 @@ export const replied = (memories: MemoryUsedStatement[] = [], over: Partial<Repl
     ],
     ...chat,
   }),
-  'POST /api/workspace/agents/:agentId/memory/correct': { id: 'memory-fixed' },
+  'POST /api/workspace/agents/:agentId/memory/correct': ({ body }) => {
+    const { ids, value } = body as { ids: string[]; value: string };
+    return { saved: [{ id: 'memory-fixed', value, replaced: ids }] };
+  },
   'POST /api/workspace/agents/:agentId/memory/uncorrect': { undone: true },
+  'POST /api/workspace/agents/:agentId/memory/forget': { forgotten: true },
+  'POST /api/workspace/agents/:agentId/memory/unforget': ({ body }) => ({ restored: (body as { ids: string[] }).ids }),
 });
 
 const invoiceDay = memory('Harbor Dental', 'invoice_day', 'the 28th of each month');

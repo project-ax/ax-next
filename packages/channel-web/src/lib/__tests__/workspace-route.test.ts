@@ -308,6 +308,7 @@ describe('the two halves agree', () => {
         { kind: 'agent', id: 'a1', tab: 'chat' },
         { kind: 'agent', id: 'a1', tab: 'files' },
     { kind: 'agent-settings', id: 'a1', section: 'memory' },
+    { kind: 'agent-settings', id: 'a/1', section: 'memory', topic: 'customers' },
     { kind: 'agent', id: 'agent with spaces/and-slash', tab: 'files' },
   ];
 
@@ -382,6 +383,35 @@ describe('agent settings (TASK-888)', () => {
       id: 'a1',
       section: 'model',
     });
+  });
+
+  // A topic is a word of ours, never a name somebody made up.
+  it.each(['customers', 'x', 'y'.repeat(32)])('reads the topic %s of the Memory section, there and back', (topic) => {
+    const path = `/workspace/agents/a1/settings/memory/${topic}`;
+    const route = { kind: 'agent-settings', id: 'a1', section: 'memory', topic } as const;
+    expect(parseWorkspaceRoute(path)).toEqual(route);
+    expect(workspaceRoutePath(route)).toBe(path);
+    expect(parseWorkspaceRoute(`${path}/more`)).toEqual(route);
+  });
+
+  it.each(['..%2F', '..', '.', '%E0%A4%A', 'Customers', 'customers2', 'about-you', 'y'.repeat(33), '%63ustomers'])(
+    'drops %s after the Memory section, which is no topic',
+    (last) => {
+      expect(parseWorkspaceRoute(`/workspace/agents/a1/settings/memory/${last}`)).toEqual({
+        kind: 'agent-settings',
+        id: 'a1',
+        section: 'memory',
+      });
+    },
+  );
+
+  it.each(AGENT_SETTINGS_SECTIONS.filter((section) => section !== 'memory'))('gives the %s section no topic', (section) => {
+    expect(parseWorkspaceRoute(`/workspace/agents/a1/settings/${section}/customers`)).toEqual({ kind: 'agent-settings', id: 'a1', section });
+  });
+
+  it('gives a section it does not know no topic either, and the old memory address none', () => {
+    expect(parseWorkspaceRoute('/workspace/agents/a1/settings/bogus/customers')).toEqual({ kind: 'agent-settings', id: 'a1', section: 'instructions' });
+    expect(parseWorkspaceRoute('/workspace/agents/a1/memory/customers')).toEqual({ kind: 'agent-settings', id: 'a1', section: 'memory' });
   });
 
   it('percent-encodes the agent id and decodes it back', () => {

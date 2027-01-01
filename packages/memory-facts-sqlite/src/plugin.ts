@@ -1748,7 +1748,7 @@ export function createMemoryFactsSqlitePlugin(config: MemoryFactsSqliteConfig): 
         'memory:facts:revert',
         PLUGIN_NAME,
         async (ctx, input) => {
-          // Validation before the store region. Both ids name rows, so `''`
+          // Validation before the store region. Every id names a row, so `''`
           // names nothing; and an `ownerUserId` of `''` must not read as "no
           // owner check", or an owner-scoped undo would fail OPEN.
           if (!isNonEmptyString(input?.id)) {
@@ -1758,11 +1758,12 @@ export function createMemoryFactsSqlitePlugin(config: MemoryFactsSqliteConfig): 
               message: 'id must be a non-empty string',
             });
           }
-          if (!isNonEmptyString(input.restore)) {
+          const restore: unknown = input.restore;
+          if (!Array.isArray(restore) || restore.length === 0 || !restore.every(isNonEmptyString)) {
             throw new PluginError({
               code: 'invalid-payload',
               plugin: PLUGIN_NAME,
-              message: 'restore must be a non-empty string',
+              message: 'restore must be a non-empty array of non-empty strings',
             });
           }
           if (input.ownerUserId !== undefined && !isNonEmptyString(input.ownerUserId)) {
@@ -1777,7 +1778,7 @@ export function createMemoryFactsSqlitePlugin(config: MemoryFactsSqliteConfig): 
           // `reverted: []` is a legitimate answer, so a store failure must be
           // an error rather than an empty list — same as `supersede`.
           return inStore('memory:facts:revert', () =>
-            revertIds(requireDriver(), agentKey, input.id, input.restore, at, input.ownerUserId),
+            revertIds(requireDriver(), agentKey, input.id, restore, at, input.ownerUserId),
           );
         },
       );

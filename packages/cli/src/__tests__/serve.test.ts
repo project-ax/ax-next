@@ -197,7 +197,7 @@ describe('serve command — argument parsing', () => {
     expect(required).not.toContain('AX_MEMORY_EXPORT_');
     expect(help).toMatch(/set all three or none/);
     expect(help).toContain('no read-only /memory mount');
-    expect(help).toContain('recall and the\n  Memory tab still work');
+    expect(help).toContain('recall and the\n  Memory page still work');
     expect(help).toContain("deploy/README.md\n  'Switching an existing deployment to facts memory'");
     expect(help).not.toMatch(/permanently deletes|first boot/i);
   });

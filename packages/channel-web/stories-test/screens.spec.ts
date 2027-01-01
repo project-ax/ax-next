@@ -61,8 +61,7 @@ test('the index has stories', () => {
 // The screenshots stop at three widths; a table can come apart between them, where the sidebar leaves it little room.
 test('tables fit at the widths between the screenshots', async ({ page }) => {
   const widths = [600, 640, 900, 1024, 1100, 1200];
-  // Memory is a list, not a table, below 768px.
-  const screens = { 'admin--slack': widths, 'settings--storage': widths, 'agent-settings--memory': widths.filter((w) => w >= 768) };
+  const screens = { 'admin--slack': widths, 'settings--storage': widths };
   for (const [id, at] of Object.entries(screens)) {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(`/iframe.html?id=${id}&viewMode=story`);

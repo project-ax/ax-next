@@ -65,12 +65,16 @@ function Harness({
   startOnList = true,
   memory = null,
   onBack = vi.fn(),
+  inPlace,
+  onList,
 }: {
   initial?: AgentSettingsSection;
   stacked?: boolean;
   startOnList?: boolean;
   memory?: React.ReactNode;
   onBack?: () => void;
+  inPlace?: React.ReactNode;
+  onList?: (isOnScreen: boolean | null) => void;
 }) {
   const [section, setSection] = useState<AgentSettingsSection>(initial);
   return (
@@ -84,6 +88,8 @@ function Harness({
       busy={false}
       instructions={<textarea aria-label="Instructions for Quill" />}
       memory={memory}
+      inPlace={inPlace}
+      {...(onList !== undefined && { onList })}
     />
   );
 }
@@ -218,6 +224,11 @@ describe('AgentSettings — desktop', () => {
     expect(screen.getByText('the memories list')).toBeTruthy();
   });
 
+  it('says nothing over the memories: their page does', () => {
+    render(<Harness initial="memory" memory={<p>the memories list</p>} />);
+    expect(screen.getByRole('region', { name: 'Memory' }).textContent).toBe('Memorythe memories list');
+  });
+
   it('never leaves Memory blank on a deployment that keeps no memories', () => {
     render(<Harness initial="memory" memory={null} />);
     expect(screen.getByText('No memories to show')).toBeTruthy();
@@ -299,6 +310,26 @@ describe('AgentSettings — phone', () => {
 
     const back = within(screen.getByRole('list', { name: 'Settings sections' })).getByRole('button', { name: /^Model/u });
     expect(document.activeElement).toBe(back);
+  });
+
+  it('gives its place to a page inside a section, and has the section open when that goes', () => {
+    const view = render(<Harness stacked initial="memory" memory={<p>the memories list</p>} />);
+    fireEvent.click(screen.getByRole('button', { name: /^Memory/u }));
+    view.rerender(<Harness stacked initial="memory" memory={<p>the memories list</p>} inPlace={<h1>Customers</h1>} />);
+    expect(headingOutline()).toEqual(['h1: Customers']);
+    expect(screen.queryByText('the memories list')).toBeNull();
+    view.rerender(<Harness stacked initial="memory" memory={<p>the memories list</p>} />);
+    expect(screen.getByText('the memories list')).toBeInTheDocument();
+  });
+
+  it('says when its list is on screen instead of a section', () => {
+    const onList = vi.fn();
+    render(<Harness stacked initial="memory" onList={onList} />);
+    expect(onList).toHaveBeenLastCalledWith(true);
+    fireEvent.click(screen.getByRole('button', { name: /^Memory/u }));
+    expect(onList).toHaveBeenLastCalledWith(false);
+    fireEvent.click(screen.getByRole('button', { name: 'Back to Settings' }));
+    expect(onList).toHaveBeenLastCalledWith(true);
   });
 
   it('does not move focus when it opens on a section (a deep link) or on the list', () => {

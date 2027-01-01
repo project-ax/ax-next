@@ -128,6 +128,7 @@
 import {
   clampCodeUnits,
   faultLogFields,
+  isOutsiderTurn,
   PluginError,
   toWellFormedText,
   type AgentContext,
@@ -139,7 +140,7 @@ import { AGENTS_RESOLVE_HOOK, type MemoryAccess } from './access.js';
 import { isPersonSubject, nameWords, recallAudienceScope, recallFacts } from './audience.js';
 import { PLUGIN_NAME } from './plugin-name.js';
 import { isAgentSubject } from './self-report.js';
-import { SPEAKER_SUBJECT } from './subject.js';
+import { rewriteSpeaker, SPEAKER_SUBJECT } from './subject.js';
 
 /** The hook that names an account by id (`@ax/auth-better`). */
 export const AUTH_GET_USER_HOOK = 'auth:get-user';
@@ -161,6 +162,32 @@ export const TEAMMATE_TEXT = 'a teammate';
 export function subjectText(about: string, ownSubject: string | undefined): string {
   if (ownSubject !== undefined && about === ownSubject) return 'you';
   return about.startsWith(`${SPEAKER_SUBJECT}:`) ? TEAMMATE_TEXT : about.replace(/_/g, ' ');
+}
+
+/**
+ * How each of these subjects reads to the caller, names looked up: what
+ * `aboutText` says of a row.
+ *
+ * The person talking is `you`. In an outsider's turn (TASK-1204) that is never
+ * the caller: the turn runs as the requester who answers for the channel. So
+ * there no row is `you`, and the requester's key reads as any other member's.
+ * On a team agent an outsider's turn reads every row (TASK-1209), the
+ * requester's own included, so this is what keeps their memory from reading as
+ * the person talking.
+ *
+ * Another person's key is `user:<their id>`, and a caller is never handed that
+ * id. It reads as the name {@link memberLabels} has for it, and otherwise as
+ * {@link TEAMMATE_TEXT}. Never fails.
+ */
+export async function subjectTexts(
+  bus: HookBus,
+  ctx: AgentContext,
+  access: MemoryAccess,
+  abouts: readonly string[],
+): Promise<(about: string) => string> {
+  const own = isOutsiderTurn(ctx) ? undefined : rewriteSpeaker(SPEAKER_SUBJECT, access.userId);
+  const labels = await memberLabels(bus, ctx, access, abouts, own);
+  return (about) => (about === own ? undefined : labels.get(about)) ?? subjectText(about, own);
 }
 
 /**

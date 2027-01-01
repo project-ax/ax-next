@@ -44,26 +44,27 @@ export const OneMemory = chat(replied(one), () => press('Memories used'));
 export const SomeMemories = chat(replied(some), () => press('Memories used'));
 export const ManyMemories = chat(replied(many), () => press('Memories used'));
 
-const fix = async (value: string, to: string) => {
+const fix = async (memory: string, to: string) => {
   await press('Memories used');
-  await press(`Fix: ${value}`);
-  const field = await body.findByRole('textbox', { name: 'What should I remember?' });
+  await press(memory);
+  const field = await body.findByRole('textbox', { name: 'What Juniper should remember' });
   await userEvent.clear(field);
   await userEvent.type(field, to);
 };
-export const Fixing = chat(replied(some), () => fix('Theo Okafor', 'Noor Haddad'));
+const CONTACT = 'Harbor Dental main contact: Theo Okafor';
+export const Fixing = chat(replied(some), () => fix(CONTACT, 'Noor Haddad'));
 export const Fixed = chat(replied(some), async () => {
-  await fix('Theo Okafor', 'Noor Haddad');
+  await fix(CONTACT, 'Noor Haddad');
   await press('Save');
   await body.findByText('Updated.');
 });
 export const FixedInALongList = chat(replied(many), async () => {
-  await fix('Theo’s answer', 'the next release');
+  await fix('Ticket 410 waits for: Theo’s answer', 'the next release');
   await press('Save');
   await body.findByText('Updated.');
 });
 export const FixUndone = chat(replied(some), async () => {
-  await fix('Theo Okafor', 'Noor Haddad');
+  await fix(CONTACT, 'Noor Haddad');
   await press('Save');
   await press('Undo fix: Noor Haddad');
   await body.findAllByText(/^Fix undone\./);
@@ -71,7 +72,7 @@ export const FixUndone = chat(replied(some), async () => {
 export const UndoFailed = chat(
   { ...replied(some), 'POST /api/workspace/agents/:agentId/memory/uncorrect': status(500) },
   async () => {
-    await fix('Theo Okafor', 'Noor Haddad');
+    await fix(CONTACT, 'Noor Haddad');
     await press('Save');
     await press('Undo fix: Noor Haddad');
     await body.findByRole('button', { name: 'Try again' });

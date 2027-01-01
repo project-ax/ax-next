@@ -156,6 +156,24 @@ export const LongTitle: Story = {
   ),
 };
 
+// Sentences as titles: each shows in full, and the whole row is still the thing to press.
+export const LongPressableTitles: Story = {
+  decorators: [phoneWidth],
+  render: () => (
+    <List label="Memories">
+      <ListRow title="The finance team sends the quarterly export to leadership on the first Monday after the books close." wrapTitle onOpen={() => {}} />
+      <ListRow
+        title="Invoices over ten thousand dollars need a second approval before anyone pays them, even when the supplier is one we know."
+        meta="Updated yesterday"
+        wrapTitle
+        onOpen={() => {}}
+        trailing={<IconButton label="Remove the approval rule" icon={Trash2} />}
+      />
+      <ListRow title={`The export is saved as ${LONG.replace(/\W+/g, '_')}.csv`} wrapTitle onOpen={() => {}} />
+    </List>
+  ),
+};
+
 const wideTrailing = (
   <>
     <Button size="sm" intent="quiet" icon={Plus}>

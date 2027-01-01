@@ -9,7 +9,6 @@ import {
   connectorsAnswers,
   housekeepingAnswers,
   instructionsAnswers,
-  memoryAnswers,
   sharingAnswers,
   suggestionsOffForAll,
 } from './data/agent-settings';
@@ -52,7 +51,6 @@ export const AddConnector = screen({
 });
 export const Slack = section('slack', 'Slack', fernInSlack, FERN);
 export const Apps = section('apps', 'Apps', appsAnswers);
-export const Memory = section('memory', 'Memory', memoryAnswers);
 export const Housekeeping = section('routines', 'Housekeeping', housekeepingAnswers);
 
 const advanced = (answers: Answers) =>

@@ -17,6 +17,12 @@ const COPIED = 'Copied';
 const COPIED_MS = 2_000;
 const COPY_REFUSED = 'We couldn’t copy that. Select the text and copy it instead.';
 
+/** What a reply used of its agent's memory, and what it changed there, when there is any of it. */
+function memoriesOf({ memoryUsed, memoryChanged: changes = [] }: ReplyGroup) {
+  const used = memoryUsed !== undefined && memoryUsed.statements.length > 0 ? memoryUsed : undefined;
+  return used !== undefined || changes.length > 0 ? { used, changes } : undefined;
+}
+
 export function ReplyActions({
   reply,
   agent,
@@ -24,19 +30,22 @@ export function ReplyActions({
   onCopied,
 }: {
   reply: ReplyGroup;
-  agent: Pick<WorkspaceAgent, 'id' | 'name'>;
+  agent: Pick<WorkspaceAgent, 'id' | 'name' | 'access'>;
   isFinished: boolean;
   /** Once for each copy: a screen reader hears it from the chat's own voice (`useCopiedNews`). */
   onCopied: () => void;
 }) {
   const [isOpen, setIsOpen] = useState(false);
-  const used = reply.memoryUsed !== undefined && reply.memoryUsed.statements.length > 0 ? reply.memoryUsed : undefined;
-  const changes = reply.memoryChanged ?? [];
-  const hasMemories = used !== undefined || changes.length > 0;
+  /** What the open list had when somebody began to correct a memory in it. */
+  const [inUse, setInUse] = useState<ReturnType<typeof memoriesOf>>(undefined);
+  // A read can come without them. These stay then, until the list is closed: what is being typed is in there, and its Undo.
+  const memories = memoriesOf(reply) ?? inUse;
+  const hasMemories = memories !== undefined;
   useEffect(() => {
     // A read can come without them. When the next one has them again, their list doesn't open by itself.
     if (!hasMemories) setIsOpen(false);
-  }, [hasMemories]);
+    if (!isOpen) setInUse(undefined);
+  }, [hasMemories, isOpen]);
   // `reply` is a new object on each draw, so with each letter typed under it. What it says isn't.
   const said = reply.parts.map((p) => (p.kind === 'text' ? p.text : '')).join('\0');
   const words = useMemo(() => (isFinished ? replyWords(reply) : ''), [isFinished, said]);
@@ -50,8 +59,8 @@ export function ReplyActions({
       <ReplyActionRow
         copy={words === '' ? undefined : <CopyReply words={words} onCopied={onCopied} />}
         memories={
-          hasMemories ? (
-            <MemoriesUsed used={used} changes={changes} agent={agent} isOpen={isOpen} onOpenChange={setIsOpen} />
+          memories !== undefined ? (
+            <MemoriesUsed {...memories} agent={agent} isOpen={isOpen} onOpenChange={setIsOpen} onCorrect={() => setInUse(memories)} />
           ) : undefined
         }
         time={hasTime ? <Timestamp value={reply.at} format="clock" /> : undefined}

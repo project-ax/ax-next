@@ -22,7 +22,7 @@ import type {
   MemoryRecallReceiptsOutput,
   MemoryUsedStatement,
 } from '../types.js';
-import { BOB, eventsNamed, makeMemoryHarness, type MemoryHarness } from './harness.js';
+import { BOB, eventsNamed, fixWithReason, makeMemoryHarness, type MemoryHarness } from './harness.js';
 import { registerNoteStorage } from './notes-harness.js';
 
 /**
@@ -130,7 +130,7 @@ async function fix(
   value: string,
   reason: 'changed' | 'never-right' = 'changed',
 ): Promise<MemoryUsedStatement> {
-  const { id } = await env.h.correct({ id: old.id, about: 'user', relation: 'lives_in', value, reason });
+  const { id } = await fixWithReason(env.h, { id: old.id, relation: 'lives_in', value, reason });
   await aMoment();
   return statement(id, value);
 }
@@ -377,7 +377,7 @@ describe('memory:recall-receipts says what changed', () => {
     const lisbon = await fix(env, porto, 'Lisbon', reason);
     const fixed = await record(env, change('fixed', [porto], lisbon));
 
-    await env.h.uncorrect({ id: lisbon.id, restore: porto.id });
+    await env.h.uncorrect({ saved: [{ id: lisbon.id, replaced: [porto.id] }] });
 
     expect(await env.changes()).toEqual([{ ...fixed, undone: true }]);
   });

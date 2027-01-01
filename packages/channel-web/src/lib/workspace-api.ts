@@ -107,6 +107,7 @@ import type {
   AgentConnectorsRead,
   AgentMemoryRead,
   AgentRailData,
+  CorrectedMemory,
 CounterRow,
   Decision,
   DecisionCheckIn,
@@ -115,6 +116,8 @@ CounterRow,
   GrantRef,
   GrantRow,
   MemoryDoc,
+  MemoryPages,
+  PageMemory,
   PastConversation,
   PermissionRow,
   RailActivity,
@@ -138,6 +141,8 @@ CounterRow,
   WorkspaceAgent,
   WorkspaceReadStatus,
 } from '@/lib/workspace-types';
+import { isMemoryPages } from '@/lib/memory-pages';
+import { areCorrectedMemories } from '@/lib/workspace-types';
 
 export type {
   AgentMemoryRead,
@@ -149,6 +154,8 @@ export type {
   GrantRef,
   GrantRow,
   MemoryDoc,
+  MemoryPages,
+  PageMemory,
   PastConversation,
   PermissionRow,
   RailActivity,
@@ -879,6 +886,9 @@ export const AGENT_READ_TIMEOUT_MS = 60_000;
  */
 export const HELD_SEND_READ_TIMEOUT_MS = 15_000;
 
+/** How long a read of the Memory pages may take. Longer than `REQUEST_TIMEOUT_MS`: it goes through all of the memory. */
+export const MEMORY_PAGES_READ_TIMEOUT_MS = 30_000;
+
 /**
  * `req` for a request to one task's own address (TASK-937): it gives up after
  * `REQUEST_TIMEOUT_MS`, so a host that stops answering ends as an ordinary
@@ -890,17 +900,12 @@ function taskReq<T>(path: string, init?: { method?: string; body?: unknown }): P
 }
 
 
-export interface FactRecallQuery {
-  query?: string;
-  profile?: boolean;
-  history?: boolean;
-  /**
-   * Only the rows extracted from this conversation (TASK-626) — the feed
-   * behind the rail's "What I learned in this chat". Stands alone: the
-   * server refuses it combined with `query` or `profile`.
-   */
-  conversationId?: string;
-}
+/**
+ * What to look for, or which conversation (TASK-626): only the rows extracted
+ * from that one, the feed behind the rail's "What I learned in this chat". One
+ * of them, and never neither: the server refuses that.
+ */
+export type FactRecallQuery = { query: string } | { conversationId: string };
 
 const OPTIONAL_STATEMENT_STRINGS = [
   'until',
@@ -924,7 +929,6 @@ function isFactMemoryStatement(v: unknown): v is FactMemoryStatement {
     v.closure !== undefined &&
     v.closure !== 'replaced' &&
     v.closure !== 'forgotten' &&
-    v.closure !== 'overridden' &&
     v.closure !== 'retracted'
   ) {
     return false;
@@ -932,7 +936,6 @@ function isFactMemoryStatement(v: unknown): v is FactMemoryStatement {
   if (v.savedBy !== undefined && v.savedBy !== 'person' && v.savedBy !== 'agent') {
     return false;
   }
-  if (v.audience !== undefined && v.audience !== 'shared') return false;
   return true;
 }
 
@@ -2081,53 +2084,35 @@ export const workspaceApi = {
       ),
     ),
 
-  rememberMemory: (
-    agentId: string,
-    input: { about: string; relation: string; value: string; when?: string },
-  ) =>
-    req<unknown>(`/agents/${encodeURIComponent(agentId)}/memory/remember`, {
-      method: 'POST',
-      body: input,
-    }).then((body) =>
-      checkedRead<{ id: string }>(
-        `/agents/${encodeURIComponent(agentId)}/memory/remember`,
-        body,
-        (v): v is { id: string } =>
-          isRecord(v) && !Array.isArray(v) && typeof v.id === 'string' && v.id.trim() !== '',
-      ),
-    ),
-
   /**
-   * The Fix dialog's save (TASK-624). Unlike `rememberMemory` it names the
-   * row being fixed and why: `changed` keeps the old value in History as what
-   * used to be true; `never-right` marks it as a mistake.
+   * Says what is right instead of the memories in `ids`. `saved` is the new
+   * memory in place of them, or one for each thing they are about, and all
+   * that `uncorrectMemory` needs. A label typed before the value is left out,
+   * so its `value` is what to show. A 409 means that one of them isn't in use
+   * any more.
    */
-  correctMemory: (
-    agentId: string,
-    input: {
-      id: string;
-      about: string;
-      relation: string;
-      value: string;
-      reason: 'changed' | 'never-right';
-    },
-  ) =>
+  correctMemory: (agentId: string, input: { ids: string[]; value: string }) =>
     req<unknown>(`/agents/${encodeURIComponent(agentId)}/memory/correct`, {
       method: 'POST',
       body: input,
     }).then((body) =>
-      checkedRead<{ id: string }>(
+      checkedRead<{ saved: CorrectedMemory[] }>(
         `/agents/${encodeURIComponent(agentId)}/memory/correct`,
         body,
-        (v): v is { id: string } =>
-          isRecord(v) && !Array.isArray(v) && typeof v.id === 'string' && v.id.trim() !== '',
+        (v) => isRecord(v) && !Array.isArray(v) && areCorrectedMemories(v.saved),
       ),
     ),
 
-  forgetMemory: (agentId: string, ids: string[]) =>
+  /**
+   * `correctedToo` is for "Forget this": what somebody had corrected to these
+   * goes too, instead of being in use again. Not for an Undo, which wants it
+   * back. A 409 means that nothing was forgotten: one of them was replaced
+   * since it was read.
+   */
+  forgetMemory: (agentId: string, ids: string[], more: { correctedToo?: true } = {}) =>
     req<unknown>(`/agents/${encodeURIComponent(agentId)}/memory/forget`, {
       method: 'POST',
-      body: { ids },
+      body: { ids, ...more },
     }).then((body) =>
       checkedRead<{ forgotten: true }>(
         `/agents/${encodeURIComponent(agentId)}/memory/forget`,
@@ -2138,9 +2123,34 @@ export const workspaceApi = {
     ),
 
   /**
-   * The Forget receipt's Undo (TASK-630). Brings the forgotten memories back
-   * as they were — same row, same "saved by" — instead of re-saving them as
-   * the person. `restored` names the ids that are in effect again.
+   * What this agent knows, by topic and by thing. Only for a page that is
+   * open: reading can start a sort, which the person who asks pays for.
+   * `sorting: 'working'` means more to come, so ask again.
+   */
+  readMemoryPages: (agentId: string, timeoutMs = MEMORY_PAGES_READ_TIMEOUT_MS) => {
+    const path = `/agents/${encodeURIComponent(agentId)}/memory/pages`;
+    return req<unknown>(path, { timeoutMs, cache: 'no-store' }).then((body) =>
+      checkedRead<MemoryPages>(path, body, isMemoryPages),
+    );
+  },
+
+  /**
+   * Forgets everything about one thing on the pages, by its id there. `ids` is
+   * all it closed, for `unforgetMemory`. A 409 means that the thing isn't on
+   * the page any more, and nothing was forgotten.
+   */
+  forgetMemoryThing: (agentId: string, thing: string) => {
+    const path = `/agents/${encodeURIComponent(agentId)}/memory/forget-thing`;
+    return req<unknown>(path, { method: 'POST', body: { thing } }).then((body) =>
+      checkedRead<{ ids: string[] }>(path, body, (v) => isRecord(v) && Array.isArray(v.ids) && v.ids.every(isString)),
+    );
+  },
+
+  /**
+   * The Forget receipt's Undo (TASK-630), and of `forgetMemoryThing`: up to
+   * 1000 ids. Brings the forgotten memories back as they were — same row, same
+   * "saved by" — instead of re-saving them as the person. `restored` names the
+   * ids that are in effect again.
    */
   unforgetMemory: (agentId: string, ids: string[]) =>
     req<unknown>(`/agents/${encodeURIComponent(agentId)}/memory/unforget`, {
@@ -2159,16 +2169,17 @@ export const workspaceApi = {
     ),
 
   /**
-   * The Fix receipt's Undo (TASK-634). `id` is the row the Fix wrote and
-   * `restore` the row it fixed; the old one comes back as it was. `undone:
-   * false` means there was nothing to undo: the fix was already undone (a
-   * retry after a lost response), a newer value has replaced it since, or the
-   * row is not one this caller may touch — deliberately indistinguishable.
+   * The Undo of `correctMemory` (TASK-634), and of a fix the agent made. Every
+   * memory that was replaced comes back as it was. `undone: false` means there
+   * was nothing to undo: it was already undone (a retry after a lost
+   * response), a newer value has replaced it since, or the memory is not one
+   * this caller may touch — deliberately indistinguishable.
    */
-  uncorrectMemory: (agentId: string, input: { id: string; restore: string }) =>
+  uncorrectMemory: (agentId: string, input: { saved: readonly Pick<CorrectedMemory, 'id' | 'replaced'>[] }) =>
     req<unknown>(`/agents/${encodeURIComponent(agentId)}/memory/uncorrect`, {
       method: 'POST',
-      body: { id: input.id, restore: input.restore },
+      // Without the values, which the server would refuse.
+      body: { saved: input.saved.map(({ id, replaced }) => ({ id, replaced })) },
     }).then((body) =>
       checkedRead<{ undone: boolean }>(
         `/agents/${encodeURIComponent(agentId)}/memory/uncorrect`,

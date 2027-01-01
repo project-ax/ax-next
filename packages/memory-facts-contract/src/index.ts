@@ -517,6 +517,9 @@ export interface FactScanOutput {
  * row can open again. That takes a later, back-dated arrival first, and is the
  * one exception. "For good" means the text itself is gone from the store, not merely
  * unreachable through the hooks.
+ *
+ * An erase may fail as a whole because a row is in use at that moment, and
+ * calling it again later is safe.
  */
 export interface EraseInput {
   ids: string[];
@@ -726,9 +729,9 @@ export interface ReinstateOutput extends ResettleOutcome {
 }
 
 /**
- * `memory:facts:revert` — undo a person's Fix (TASK-634). A Fix corrected an
- * old row `restore` (O) by recording a new person-saved row `id` (N), and it
- * closed O in one of three ways depending on why:
+ * `memory:facts:revert` — undo a person's Fix (TASK-634). A Fix corrected one
+ * or more old rows `restore` (each an O) by recording a new person-saved row
+ * `id` (N), and it closed each O in one of three ways depending on why:
  *
  * - **"It changed", O slotted:** N joined O's `(about, slot)` chain and the
  *   slot rule closed O (`closedBy: N`).
@@ -745,48 +748,56 @@ export interface ReinstateOutput extends ResettleOutcome {
  * would leave N standing beside it. This hook does the whole undo as ONE
  * write, so the store ends exactly as it was before the Fix, except that N is
  * kept as a plain retraction (so History still shows the Fix happened and was
- * taken back).
+ * taken back). That is also why `restore` is a list: a second call finds N
+ * closed and opens nothing.
  *
  * In one transaction:
  *
  * 1. N is retracted exactly like a plain `supersede` (`until` set, `closedBy`
  *    absent, NOT `neverTrue`) — only if it is in this tenant (and owner scope)
  *    and still ACTIVE. If it is not (missing, foreign, already closed — which
- *    includes "already reverted"), or `id` equals `restore`, nothing else is
- *    touched and every list in the answer is empty. That is what makes a
+ *    includes "already reverted"), or `restore` holds `id` itself, nothing else
+ *    is touched and every list in the answer is empty. That is what makes a
  *    second revert a no-op and a foreign `id` a refusal with no oracle.
- *    The same when `restore` names no row in that scope. O can have been
- *    erased, 30 days after a Forget, and without it N is all that is left.
- * 2. O is re-opened, as the same row with its own provenance, iff N closed it
- *    (`closedBy: N`) or it is a never-true retraction. A plain Forget of O
+ *    The same when none of `restore` names a row in that scope. An O can have
+ *    been erased, 30 days after a Forget, and without any of them N is all
+ *    that is left.
+ * 2. Each O is re-opened, as the same row with its own provenance, iff N closed
+ *    it (`closedBy: N`) or it is a never-true retraction. A plain Forget of O
  *    (retracted without `neverTrue`) is NOT re-opened: that is not something
- *    the Fix did. Same tenant and owner scope as step 1. `neverTrue` is
- *    cleared on the re-opened row, as `reinstate` clears it.
- * 3. The `(about, slot)` chains of N and O are re-derived (tenant-scoped, as
- *    every re-settle is), so a row the Fix's retraction had re-opened is
- *    closed by O again and O itself is bounded by any newer row.
+ *    the Fix did. Same tenant and owner scope as step 1. One that fails this is
+ *    left out, and the others still open. `neverTrue` is cleared on a re-opened
+ *    row, as `reinstate` clears it.
+ * 3. The `(about, slot)` chains of N and of every O are re-derived once, at the
+ *    end (tenant-scoped, as every re-settle is), so a row the Fix's retraction
+ *    had re-opened is closed by its O again and each O is bounded by any newer
+ *    row.
  */
 export interface RevertInput {
   /** The row the Fix recorded (N). It is retracted. */
   id: string;
-  /** The row the Fix corrected (O). It is re-opened when the Fix closed it. */
-  restore: string;
+  /**
+   * The rows the Fix corrected, each re-opened when the Fix closed it. At least
+   * one, each a non-empty string, else `invalid-payload`.
+   */
+  restore: string[];
   /**
    * Revert only rows stamped with this owner; omitted = no owner check. The
    * same SCOPE, enforced the same way (in the UPDATEs' own predicates), as
-   * {@link SupersedeInput.ownerUserId}: both `id` and `restore` must carry it.
+   * {@link SupersedeInput.ownerUserId}: `id` must carry it, and so must each of
+   * `restore` that is to open.
    */
   ownerUserId?: string;
 }
 
 /**
  * What one revert did. `resettled` is the chain repair of step 3 — see
- * {@link ResettleOutcome}; it can name a row re-closed by the restored one.
+ * {@link ResettleOutcome}; it can name a row re-closed by a restored one.
  */
 export interface RevertOutput extends ResettleOutcome {
   /** `[id]` when this call retracted it, else `[]` (and nothing else moved). */
   reverted: string[];
-  /** `[restore]` when this call re-opened it, else `[]`. */
+  /** Those of `restore` this call opened again, in the order asked, each once. */
   restored: string[];
 }
 
@@ -6008,6 +6019,8 @@ export function runFactsContract(label: string, factory: FactsBackendFactory): v
           return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
         };
         const pick = <T>(from: readonly T[]): T => from[Math.floor(random() * from.length)]!;
+        /** How many Undos opened no row, one, or two. */
+        const reverts = [0, 0, 0];
         const years = ['2018', '2019', '2020', '2021', '2022', '2023'];
         const provenances: Provenance[] = ['extracted', 'agent', 'human'];
         // A chain replays in `transaction_time` order. Two records in one
@@ -6016,6 +6029,32 @@ export function runFactsContract(label: string, factory: FactsBackendFactory): v
         vi.useFakeTimers({ toFake: ['Date'] });
         onTestFinished(() => void vi.useRealTimers());
         let clock = Date.parse('2024-01-01T00:00:00.000Z');
+
+        /**
+         * Undo with one old row, two, or one and an id that names no row, and
+         * hold the answer against the rows as they stood. No step here says a
+         * value was never right, so an old row opens only when `id` closed it.
+         */
+        async function revertSome(ctx: AgentContext, ids: string[]): Promise<void> {
+          const before = await history(ctx);
+          const rows = new Map(before.map((r) => [r.id, r]));
+          const closedBy = (id: string) => ids.filter((o) => rows.get(o)?.closedBy === id);
+          // Any id, but more often one that fits: by chance alone almost none do.
+          const lean = (fits: string[]) => pick(fits.length > 0 && random() < 0.7 ? fits : ids);
+          const open = before.filter((r) => r.until === undefined).map((r) => r.id);
+          const id = lean(ids.filter((n) => open.includes(n) && closedBy(n).length > 0));
+          const restore = [lean(closedBy(id))];
+          const more = random();
+          if (more < 0.5) restore.push(lean(closedBy(id).filter((o) => !restore.includes(o))));
+          else if (more < 0.7) restore.push('no-such-row');
+
+          const goes = open.includes(id) && !restore.includes(id) && restore.some((o) => rows.has(o));
+          const opens = goes ? [...new Set(restore)].filter((o) => closedBy(id).includes(o)) : [];
+          const out = await bus.call<RevertInput, RevertOutput>('memory:facts:revert', ctx, { id, restore });
+          expect([out.reverted, out.restored]).toEqual([goes ? [id] : [], opens]);
+          if (!goes) expect(await history(ctx)).toEqual(before);
+          reverts[opens.length]!++;
+        }
 
         /** `second` keeps `when` unique, so no closure turns on an id tie-break. */
         async function step(ctx: AgentContext, ids: string[], second: number): Promise<void> {
@@ -6038,9 +6077,13 @@ export function runFactsContract(label: string, factory: FactsBackendFactory): v
           } else if (roll < 0.7) {
             await supersede([pick(ids)], ctx);
           } else if (roll < 0.8) {
-            await bus.call('memory:facts:supersede', ctx, { ids: [pick(ids)], by: pick(ids) });
+            // In the place of one row, or of every open one it can close. An
+            // Undo of several needs the second, so one follows it.
+            const all = random() < 0.5;
+            await bus.call('memory:facts:supersede', ctx, { ids: all ? ids : [pick(ids)], by: pick(ids) });
+            if (all) await revertSome(ctx, ids);
           } else if (roll < 0.9) {
-            await bus.call('memory:facts:revert', ctx, { id: pick(ids), restore: pick(ids) });
+            await revertSome(ctx, ids);
           } else {
             await bus.call('memory:facts:reinstate', ctx, { ids: [pick(ids)] });
           }
@@ -6061,7 +6104,7 @@ export function runFactsContract(label: string, factory: FactsBackendFactory): v
           return closed.length === 0 ? undefined : pick(closed);
         }
 
-        return { step, build, pickClosed };
+        return { step, build, pickClosed, reverts };
       }
 
       it('erase changes no other row', { timeout: 300_000 }, async () => {
@@ -6080,7 +6123,7 @@ export function runFactsContract(label: string, factory: FactsBackendFactory): v
       });
 
       it('what an erased row had ended stays ended as the history goes on', { timeout: 300_000 }, async () => {
-        const { step, build, pickClosed } = randomHistories();
+        const { step, build, pickClosed, reverts } = randomHistories();
         let checked = 0;
         let replaced = 0;
         for (let h = 0; h < 300; h++) {
@@ -6124,6 +6167,7 @@ export function runFactsContract(label: string, factory: FactsBackendFactory): v
         // Proof the histories produce what this is about.
         expect(checked).toBeGreaterThan(300);
         expect(replaced).toBeGreaterThan(0);
+        expect(reverts[2]).toBeGreaterThan(0);
       });
     });
 
@@ -6252,6 +6296,62 @@ export function runFactsContract(label: string, factory: FactsBackendFactory): v
         expect(await historyRow(seattle.id)).toEqual(seattleBefore);
         const active = await recall({ about: 'user', limit: 10 });
         expect(active.statements.map((s) => s.value)).toEqual(['Seattle']);
+      });
+
+      it('two retracted one after the other, newest first, settle again as they were', async () => {
+        const home = { about: 'user', relation: 'lives_in', slot: 'lives_in' };
+        // ONE batch: two `record` calls in the same millisecond would replay in random-id order.
+        const { records } = await record({
+          statements: [
+            { ...home, value: 'Austin', when: JAN },
+            { ...home, value: 'Boston', when: JUN },
+            { ...home, value: 'Denver', when: SEP, provenance: 'human' },
+          ],
+        });
+        const [austin, boston, denver] = [records[0]!, records[1]!, records[2]!];
+        const all = [austin.id, boston.id, denver.id];
+        const before = await Promise.all(all.map((id) => historyRow(id)));
+
+        // Each opens the one before it, and that one is retracted then.
+        expect((await supersede([denver.id])).resettled).toEqual([boston.id]);
+        expect((await supersede([boston.id])).resettled).toEqual([austin.id]);
+        expect((await supersede([austin.id])).resettled).toEqual([]);
+        expect((await recall({ about: 'user', limit: 10 })).statements).toEqual([]);
+
+        expect([...(await reinstate([austin.id, denver.id, boston.id])).reinstated].sort()).toEqual([...all].sort());
+        expect(await Promise.all(all.map((id) => historyRow(id)))).toEqual(before);
+        expect((await recall({ about: 'user', limit: 10 })).statements.map((s) => s.value)).toEqual(['Denver']);
+      });
+
+      it('retractions tell by their times which came first, and all of one call have the same', async () => {
+        const boston = { about: 'user', relation: 'lives_in', value: 'Boston' };
+        const moment = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 5));
+        const stored = async (id: string): Promise<ScannedFactRecord> =>
+          (await scan({ limit: 50 })).statements.find((s) => s.id === id)!;
+        const alone = await recordOne({ ...boston, slot: 'lives_in', when: JAN });
+        await moment();
+        await supersede([alone.id]);
+        await moment();
+        // Neither ends the other: one is in no slot.
+        const again = await recordOne({ ...boston, slot: 'lives_in', when: JUN });
+        const slotless = await recordOne({ ...boston, when: JUN });
+        await moment();
+        await supersede([again.id, slotless.id]);
+
+        const first = await stored(alone.id);
+        const both = [await stored(again.id), await stored(slotless.id)];
+        const [at] = both.map((row) => row.until!);
+        expect(both.map((row) => row.until)).toEqual([at, at]);
+        for (const { recordedAt } of both) {
+          expect(Date.parse(first.until!)).toBeLessThan(Date.parse(recordedAt));
+          expect(Date.parse(recordedAt)).toBeLessThan(Date.parse(at!));
+        }
+
+        // Undone together, and the one before them stays retracted.
+        expect((await reinstate([again.id, slotless.id])).reinstated).toEqual([again.id, slotless.id]);
+        expect((await stored(alone.id)).until).toBe(first.until);
+        const active = await recall({ about: 'user', limit: 10 });
+        expect(active.statements.map((s) => s.id).sort()).toEqual([again.id, slotless.id].sort());
       });
 
       it('a newer row that arrived meanwhile closes the reinstated one', async () => {
@@ -6423,11 +6523,12 @@ export function runFactsContract(label: string, factory: FactsBackendFactory): v
     // memory:facts:revert — undoing a person's Fix (TASK-634)
     //
     // Each case simulates the Fix through the engine hooks exactly as
-    // `memory:correct` drives them: "changed" records the person-saved row N
-    // and then supersedes O `by` N; "never right" retracts O with `neverTrue`
-    // FIRST and records N after. The assertion that matters is the whole-store
-    // one: after the revert every pre-existing row reads back byte-for-byte as
-    // it did BEFORE the Fix, and N is a plain retraction.
+    // `memory_fix` drives them, and `memory:correct` too for "changed": that
+    // records the person-saved row N and then supersedes O `by` N; "never
+    // right" retracts O with `neverTrue` FIRST and records N after. The
+    // assertion that matters is the whole-store one: after the revert every
+    // pre-existing row reads back byte-for-byte as it did BEFORE the Fix, and N
+    // is a plain retraction.
     //
     // Replay is path-dependent under ties (two `record` calls landing in the
     // same millisecond fall back to comparing random ids), so whenever a case
@@ -6466,7 +6567,7 @@ export function runFactsContract(label: string, factory: FactsBackendFactory): v
         return out.statements.map((s) => s.id).sort();
       }
 
-      /** memory:correct, reason 'changed', as engine calls. */
+      /** A Fix, "it changed", as engine calls. */
       async function fixChanged(
         o: string,
         statement: FactStatementInput,
@@ -6478,7 +6579,7 @@ export function runFactsContract(label: string, factory: FactsBackendFactory): v
         return n.id;
       }
 
-      /** memory:correct, reason 'never-right', as engine calls. */
+      /** A Fix, "it was never right", as engine calls. */
       async function fixNeverRight(
         o: string,
         statement: FactStatementInput,
@@ -6558,7 +6659,7 @@ export function runFactsContract(label: string, factory: FactsBackendFactory): v
         const n = await fixChanged(o.id, DENVER);
         expect((await rows()).get(o.id)!.closedBy).toBe(n);
 
-        const out = await revert({ id: n, restore: o.id });
+        const out = await revert({ id: n, restore: [o.id] });
         expect(out).toEqual({ reverted: [n], restored: [o.id], resettled: [] });
         await expectUndone(before, activeBefore, n);
         expect((await rows()).get(p.id)!.closedBy).toBe(o.id);
@@ -6583,7 +6684,7 @@ export function runFactsContract(label: string, factory: FactsBackendFactory): v
         });
         expect((await rows()).get(o.id)!.closedBy).toBe(n);
 
-        const out = await revert({ id: n, restore: o.id });
+        const out = await revert({ id: n, restore: [o.id] });
         expect(out).toEqual({ reverted: [n], restored: [o.id], resettled: [] });
         await expectUndone(before, activeBefore, n);
       });
@@ -6598,7 +6699,7 @@ export function runFactsContract(label: string, factory: FactsBackendFactory): v
         expect(mid.get(o.id)!.neverTrue).toBe(true);
         expect(mid.get(p.id)!.closedBy).toBe(n);
 
-        const out = await revert({ id: n, restore: o.id });
+        const out = await revert({ id: n, restore: [o.id] });
         expect(out).toEqual({ reverted: [n], restored: [o.id], resettled: [p.id] });
         await expectUndone(before, activeBefore, n);
         expect((await rows()).get(p.id)!.closedBy).toBe(o.id);
@@ -6622,7 +6723,7 @@ export function runFactsContract(label: string, factory: FactsBackendFactory): v
         });
         expect((await rows()).get(o.id)!.neverTrue).toBe(true);
 
-        const out = await revert({ id: n, restore: o.id });
+        const out = await revert({ id: n, restore: [o.id] });
         expect(out).toEqual({ reverted: [n], restored: [o.id], resettled: [] });
         await expectUndone(before, activeBefore, n);
       });
@@ -6635,7 +6736,7 @@ export function runFactsContract(label: string, factory: FactsBackendFactory): v
         const settled = await rows();
         expect(settled.get(n)!.closedBy).toBe(later.id);
 
-        expect(await revert({ id: n, restore: o.id })).toEqual({
+        expect(await revert({ id: n, restore: [o.id] })).toEqual({
           reverted: [],
           restored: [],
           resettled: [],
@@ -6658,7 +6759,7 @@ export function runFactsContract(label: string, factory: FactsBackendFactory): v
         });
         expect('until' in (await rows()).get(o.id)!).toBe(false);
 
-        expect(await revert({ id: n, restore: o.id })).toEqual({
+        expect(await revert({ id: n, restore: [o.id] })).toEqual({
           reverted: [n],
           restored: [],
           resettled: [],
@@ -6670,10 +6771,10 @@ export function runFactsContract(label: string, factory: FactsBackendFactory): v
       it('a second revert is a no-op', async () => {
         const [, o] = await slottedChain();
         const n = await fixNeverRight(o.id, DENVER);
-        expect((await revert({ id: n, restore: o.id })).reverted).toEqual([n]);
+        expect((await revert({ id: n, restore: [o.id] })).reverted).toEqual([n]);
 
         const settled = await rows();
-        expect(await revert({ id: n, restore: o.id })).toEqual({
+        expect(await revert({ id: n, restore: [o.id] })).toEqual({
           reverted: [],
           restored: [],
           resettled: [],
@@ -6719,16 +6820,16 @@ export function runFactsContract(label: string, factory: FactsBackendFactory): v
         const mid = await rows(team);
 
         const empty = { reverted: [], restored: [], resettled: [] };
-        expect(await revert({ id: n, restore: o.id, ownerUserId: 'owner-bob' }, team)).toEqual(
+        expect(await revert({ id: n, restore: [o.id], ownerUserId: 'owner-bob' }, team)).toEqual(
           empty,
         );
-        expect(await revert({ id: n, restore: o.id }, makeCtx('agent-b', 'user-b'))).toEqual(
+        expect(await revert({ id: n, restore: [o.id] }, makeCtx('agent-b', 'user-b'))).toEqual(
           empty,
         );
         expect(await rows(team)).toEqual(mid);
 
         // The owner herself can.
-        const out = await revert({ id: n, restore: o.id, ownerUserId: 'owner-alice' }, team);
+        const out = await revert({ id: n, restore: [o.id], ownerUserId: 'owner-alice' }, team);
         expect(out).toEqual({ reverted: [n], restored: [o.id], resettled: [] });
         await expectUndone(before, activeBefore, n, team);
       });
@@ -6750,7 +6851,7 @@ export function runFactsContract(label: string, factory: FactsBackendFactory): v
           provenance: 'human',
         });
 
-        const out = await revert({ id: n.id, restore: o.id });
+        const out = await revert({ id: n.id, restore: [o.id] });
         expect(out).toEqual({ reverted: [n.id], restored: [], resettled: [] });
         const after = await rows();
         expect(after.get(o.id)).toEqual(oBefore);
@@ -6779,7 +6880,7 @@ export function runFactsContract(label: string, factory: FactsBackendFactory): v
         const restore = await restoreFor(o.id);
         const before = await rows();
 
-        expect(await revert({ id: n, restore, ownerUserId: 'owner-alice' })).toEqual({
+        expect(await revert({ id: n, restore: [restore], ownerUserId: 'owner-alice' })).toEqual({
           reverted: [],
           restored: [],
           resettled: [],
@@ -6788,22 +6889,156 @@ export function runFactsContract(label: string, factory: FactsBackendFactory): v
         expect(await activeIds()).toEqual([n]);
       });
 
+      /**
+       * `a` and `b`, two artists without a slot, and `n`, which a Fix saves in
+       * their place. Each case closes the ones its Fix would.
+       */
+      async function twoAndTheirFix(): Promise<{ a: string; b: string; n: string }> {
+        const artist = { about: 'user', relation: 'likes_artist', ownerUserId: 'owner-alice' };
+        const { records } = await record({
+          statements: [
+            { ...artist, value: 'Khalid', when: JAN },
+            { ...artist, value: 'Adele', when: JUN },
+          ],
+        });
+        const [a, b] = records.map((r) => r.id) as [string, string];
+        const n = (await recordOne({ ...artist, value: 'Sade', when: SEP, provenance: 'human' })).id;
+        return { a, b, n };
+      }
+
+      it('opens every memory the correction closed', async () => {
+        const { a, b, n } = await twoAndTheirFix();
+        const before = await rows();
+        before.delete(n);
+        expect((await supersedeBy([a, b], n)).closed).toEqual([a, b]);
+        expect(await activeIds()).toEqual([n]);
+
+        expect(await revert({ id: n, restore: [a, b] })).toEqual({
+          reverted: [n],
+          restored: [a, b],
+          resettled: [],
+        });
+        await expectUndone(before, [a, b].sort(), n);
+      });
+
+      it('answers in the order asked, each memory once', async () => {
+        const { a, b, n } = await twoAndTheirFix();
+        await supersedeBy([a, b], n);
+        expect((await revert({ id: n, restore: [b, a, b] })).restored).toEqual([b, a]);
+      });
+
+      it('settles the chain of every memory it opens', async () => {
+        const home = { about: 'user', relation: 'lives_in', slot: 'lives_in' };
+        const job = { about: 'user', relation: 'works_at', slot: 'works_at' };
+        const { records } = await record({
+          statements: [
+            { ...home, value: 'Boston', when: JAN },
+            { ...home, value: 'Seattle', when: JUN },
+            { ...job, value: 'Acme', when: JAN },
+            { ...job, value: 'Globex', when: JUN },
+          ],
+        });
+        const [boston, seattle, acme, globex] = records.map((r) => r.id) as [string, string, string, string];
+        const before = await rows();
+        const activeBefore = await activeIds();
+        expect(activeBefore).toEqual([seattle, globex].sort());
+
+        // Never right, both of them: what each had closed is open again.
+        await supersedeNeverTrue([seattle, globex]);
+        const n = (await recordOne({ ...DENVER, provenance: 'human' })).id;
+        expect(await activeIds()).toEqual([n, acme].sort());
+
+        expect(await revert({ id: n, restore: [seattle, globex] })).toEqual({
+          reverted: [n],
+          restored: [seattle, globex],
+          resettled: [boston, acme],
+        });
+        await expectUndone(before, activeBefore, n);
+      });
+
+      it("leaves alone what the correction didn't close", async () => {
+        const { a, b, n } = await twoAndTheirFix();
+        await supersede([b]);
+        const forgotten = (await rows()).get(b);
+        expect((await supersedeBy([a, b], n)).closed).toEqual([a]);
+
+        expect(await revert({ id: n, restore: [a, b] })).toEqual({
+          reverted: [n],
+          restored: [a],
+          resettled: [],
+        });
+        expect((await rows()).get(b)).toEqual(forgotten);
+        expect(await activeIds()).toEqual([a]);
+      });
+
+      it("someone else's memory in the list stays closed", async () => {
+        const { a, n } = await twoAndTheirFix();
+        const theirs = await recordOne({
+          about: 'user',
+          relation: 'likes_artist',
+          value: 'Bowie',
+          when: JUN,
+          ownerUserId: 'owner-bob',
+        });
+        // Closed by `n` as well, so only its owner keeps it closed.
+        expect((await supersedeBy([a, theirs.id], n)).closed).toEqual([a, theirs.id]);
+        const closed = (await rows()).get(theirs.id);
+
+        expect(await revert({ id: n, restore: [theirs.id, a], ownerUserId: 'owner-alice' })).toEqual({
+          reverted: [n],
+          restored: [a],
+          resettled: [],
+        });
+        expect((await rows()).get(theirs.id)).toEqual(closed);
+      });
+
+      it('opens the ones that are left, and changes nothing once all are erased', async () => {
+        const erase = (ids: string[]) =>
+          bus.call<EraseInput, EraseOutput>('memory:facts:erase', makeCtx(), { ids });
+
+        const one = await twoAndTheirFix();
+        await supersedeBy([one.a, one.b], one.n);
+        expect(await erase([one.a])).toEqual({ erased: [one.a] });
+        expect(await revert({ id: one.n, restore: [one.a, one.b] })).toEqual({
+          reverted: [one.n],
+          restored: [one.b],
+          resettled: [],
+        });
+        expect(await activeIds()).toEqual([one.b]);
+
+        const both = await twoAndTheirFix();
+        await supersedeBy([both.a, both.b], both.n);
+        expect(await erase([both.a, both.b])).toEqual({ erased: [both.a, both.b] });
+        const before = await rows();
+        expect(await revert({ id: both.n, restore: [both.a, both.b] })).toEqual({
+          reverted: [],
+          restored: [],
+          resettled: [],
+        });
+        expect(await rows()).toEqual(before);
+        expect(await activeIds()).toEqual([one.b, both.n].sort());
+      });
+
       it.each(['extracted', 'agent'] as const)(
         'the restored row keeps its own provenance (%s)',
         async (provenance) => {
           const [, o] = await slottedChain(provenance);
           const n = await fixChanged(o.id, DENVER);
-          expect((await revert({ id: n, restore: o.id })).restored).toEqual([o.id]);
+          expect((await revert({ id: n, restore: [o.id] })).restored).toEqual([o.id]);
           const row = (await rows()).get(o.id)!;
           expect(row.provenance).toBe(provenance);
           expect('until' in row).toBe(false);
         },
       );
 
-      it('id equal to restore is a no-op', async () => {
-        const n = await recordOne({ ...DENVER, provenance: 'human' });
+      it.each<[string, (n: string, a: string) => string[]]>([
+        ['alone', (n) => [n]],
+        ['beside another', (n, a) => [a, n]],
+      ])('a list that holds `id` itself is a no-op: %s', async (_label, restoreFor) => {
+        const { a, n } = await twoAndTheirFix();
+        await supersedeBy([a], n);
         const before = await rows();
-        expect(await revert({ id: n.id, restore: n.id })).toEqual({
+        expect(await revert({ id: n, restore: restoreFor(n, a) })).toEqual({
           reverted: [],
           restored: [],
           resettled: [],
@@ -6812,13 +7047,16 @@ export function runFactsContract(label: string, factory: FactsBackendFactory): v
       });
 
       it.each([
-        ['id missing', (n: string, o: string) => ({ restore: o })],
-        ['id empty', (_n: string, o: string) => ({ id: '', restore: o })],
-        ['id not a string', (_n: string, o: string) => ({ id: 7, restore: o })],
+        ['id missing', (n: string, o: string) => ({ restore: [o] })],
+        ['id empty', (_n: string, o: string) => ({ id: '', restore: [o] })],
+        ['id not a string', (_n: string, o: string) => ({ id: 7, restore: [o] })],
         ['restore missing', (n: string) => ({ id: n })],
-        ['restore empty', (n: string) => ({ id: n, restore: '' })],
-        ['ownerUserId empty', (n: string, o: string) => ({ id: n, restore: o, ownerUserId: '' })],
-        ['ownerUserId not a string', (n: string, o: string) => ({ id: n, restore: o, ownerUserId: 7 })],
+        ['restore not a list', (n: string, o: string) => ({ id: n, restore: o })],
+        ['restore empty', (n: string) => ({ id: n, restore: [] })],
+        ['an empty id in restore', (n: string, o: string) => ({ id: n, restore: [o, ''] })],
+        ['a number in restore', (n: string, o: string) => ({ id: n, restore: [o, 7] })],
+        ['ownerUserId empty', (n: string, o: string) => ({ id: n, restore: [o], ownerUserId: '' })],
+        ['ownerUserId not a string', (n: string, o: string) => ({ id: n, restore: [o], ownerUserId: 7 })],
       ])('rejects %s with invalid-payload, changing nothing', async (_label, payloadFor) => {
         const o = await recordOne({
           about: 'user',

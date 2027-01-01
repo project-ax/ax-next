@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type Anthropic from '@anthropic-ai/sdk';
-import { PluginError } from '@ax/core';
-import { fromAnthropicResponse, toAnthropicRequest } from '../translate.js';
+import { PluginError, type LlmCallInput } from '@ax/core';
+import { fromAnthropicResponse, takesThinkingBudget, toAnthropicRequest } from '../translate.js';
 
 describe('toAnthropicRequest', () => {
   it('uses the default model and the input maxTokens, copies messages through', () => {
@@ -212,10 +212,10 @@ function makeMessage(opts: {
 }
 
 // ---------------------------------------------------------------------------
-// reasoningEffort — TASK-348. Anthropic has no `effort` parameter; it has an
-// explicit thinking BUDGET, so the normalized ladder maps onto token counts.
-// The interesting half is `'minimal'`: extended thinking is off by default on
-// the Messages API, so the minimal-effort request is the ABSENCE of the field.
+// reasoningEffort — TASK-348. These tests run on the default model, an older
+// one, which takes an explicit thinking BUDGET. So the ladder maps onto token
+// counts, and `'minimal'` is the ABSENCE of the field. Current models take an
+// effort instead; see the describe block below.
 // ---------------------------------------------------------------------------
 describe('toAnthropicRequest — reasoningEffort', () => {
   it("omits `thinking` ENTIRELY for 'minimal' — absence IS Anthropic's floor", () => {
@@ -320,4 +320,46 @@ describe('toAnthropicRequest — reasoningEffort', () => {
     );
     expect(req.temperature).toBe(0.2);
   });
+});
+
+// ---------------------------------------------------------------------------
+// Claude 4.7 and newer refuse a thinking budget and a temperature. They take
+// adaptive thinking and `output_config.effort` instead. 4.6 takes either, and
+// is treated like them on purpose.
+// ---------------------------------------------------------------------------
+describe('takesThinkingBudget', () => {
+  it.each([
+    'claude-3-5-sonnet-20241022', 'claude-3-7-sonnet-latest', 'claude-opus-4-20250514', 'claude-sonnet-4-0',
+    'claude-opus-4-1', 'claude-opus-4-1-20250805', 'claude-sonnet-4-5', 'claude-haiku-4-5-20251001', 'claude-opus-4-5-20251101',
+  ])('%s takes a thinking budget', (model) => expect(takesThinkingBudget(model)).toBe(true));
+
+  it.each([
+    'claude-opus-4-6', 'claude-sonnet-4-6', 'claude-opus-4-7', 'claude-opus-4-8', 'claude-opus-5', 'claude-sonnet-5',
+    'claude-sonnet-5-6', 'claude-haiku-5-5', 'claude-fable-5-2', 'claude-something-9',
+  ])('%s takes an effort', (model) => expect(takesThinkingBudget(model)).toBe(false));
+});
+
+describe('toAnthropicRequest — current models', () => {
+  const ask = (o: Partial<LlmCallInput>) =>
+    toAnthropicRequest({ model: 'claude-sonnet-5-6', messages: [{ role: 'user', content: 'hi' }], maxTokens: 512, ...o }, {});
+
+  it('asks a current model for an effort', () => {
+    expect(ask({ reasoningEffort: 'low', temperature: 0, maxTokens: 16_000 })).toEqual({
+      model: 'claude-sonnet-5-6', max_tokens: 17_024, messages: [{ role: 'user', content: 'hi' }],
+      thinking: { type: 'adaptive' }, output_config: { effort: 'low' },
+    });
+    expect(ask({ reasoningEffort: 'medium' }).max_tokens).toBe(512 + 4096);
+  });
+
+  it("'minimal' on a current model is effort low, with no thinking field", () => {
+    const req = ask({ reasoningEffort: 'minimal' });
+    expect(req.output_config).toEqual({ effort: 'low' });
+    expect('thinking' in req).toBe(false);
+    expect(req.max_tokens).toBe(512 + 1024);
+  });
+
+  it('never sends a current model a temperature', () => expect('temperature' in ask({ temperature: 0.2 })).toBe(false));
+
+  it('refuses an unknown rung on a current model too', () =>
+    expect(() => ask({ reasoningEffort: 'constructor' as never })).toThrow(expect.objectContaining({ code: 'invalid-payload' })));
 });

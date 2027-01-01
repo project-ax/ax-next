@@ -7,8 +7,8 @@
  *
  * `onChosen` (or `onCancel`) runs from the dialog's `onClosed`, after the
  * dialog has closed and focus is back on the button that opened us, so
- * Cancel leaves focus there. Same shape as MemoryActions (TASK-949). The
- * editor page takes focus to its own title.
+ * Cancel leaves focus there (TASK-949). The editor page takes focus to its
+ * own title.
  *
  * Fixed copy only. @project-ax/ui components (invariant 6).
  */

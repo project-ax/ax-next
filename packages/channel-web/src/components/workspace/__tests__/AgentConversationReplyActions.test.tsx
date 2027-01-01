@@ -259,9 +259,9 @@ describe('a reply that changed something in memory because it was asked to', () 
   const forgot: MemoryChanged = { id: 'c1', kind: 'forgot', before: [boston, tea] };
   const fixed: MemoryChanged = { id: 'c2', kind: 'fixed', before: [boston], after: denver };
   const saved: MemoryChanged = { id: 'c3', kind: 'saved', before: [], after: denver };
-  const BOSTON = 'You — lives in: Boston';
-  const TEA = 'You — likes: tea';
-  const DENVER = 'You — lives in: Denver';
+  const BOSTON = 'Lives in: Boston';
+  const TEA = 'Likes: tea';
+  const DENVER = 'Lives in: Denver';
 
   const unforget = vi.spyOn(workspaceApi, 'unforgetMemory');
   const uncorrect = vi.spyOn(workspaceApi, 'uncorrectMemory');
@@ -398,7 +398,7 @@ describe('a reply that changed something in memory because it was asked to', () 
       const html = '<img src=x onerror=alert(1)> **bold**';
       renderThread([person, reply({ ...saved, after: memory('m9', html) })], { agent: { ...quill, name: '<b>Quill</b>' } });
       open();
-      expect(line(`You — lives in: ${html}`)).toBeInTheDocument();
+      expect(line(`Lives in: ${html}`)).toBeInTheDocument();
       expect(popover().querySelector('img, b')).toBeNull();
       expect(within(popover()).getByText('<b>Quill</b>').tagName).toBe('BDI');
     });
@@ -407,7 +407,7 @@ describe('a reply that changed something in memory because it was asked to', () 
   describe('Undo puts it back', () => {
     it.each<[string, MemoryChanged, () => void, string]>([
       ['forgot', forgot, () => expect(unforget.mock.calls).toEqual([['a1', ['m1', 'm2']]]), 'Quill remembers this again.'],
-      ['fixed', fixed, () => expect(uncorrect.mock.calls).toEqual([['a1', { id: 'm3', restore: 'm1' }]]), 'Changed back.'],
+      ['fixed', fixed, () => expect(uncorrect.mock.calls).toEqual([['a1', { saved: [{ id: 'm3', replaced: ['m1'] }] }]]), 'Changed back.'],
       ['saved', saved, () => expect(forget.mock.calls).toEqual([['a1', ['m3']]]), 'Changed back.'],
     ])('what it %s, and says so where Undo was, once', async (_kind, change, asked, words) => {
       renderThread([person, reply(change)]);

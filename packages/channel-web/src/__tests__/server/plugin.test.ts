@@ -18,7 +18,7 @@ vi.mock('../../server/chunk-buffer', async (importActual) => {
     },
   };
 });
-import type { AgentMemoryRead } from '../../lib/workspace-types';
+import type { AgentMemoryRead, MemoryPages } from '../../lib/workspace-types';
 import { registerIdentityStoreFake, type IdentityStoreFake } from './identity-store-fake';
 
 // ---------------------------------------------------------------------------
@@ -35,6 +35,7 @@ import { registerIdentityStoreFake, type IdentityStoreFake } from './identity-st
 // ---------------------------------------------------------------------------
 
 const COOKIE_KEY = randomBytes(32);
+const NO_PAGES: MemoryPages = { shared: false, canChange: true, sorting: 'idle', total: 0, unsorted: 0, topics: [], emptyTopics: [], forgotten: [] };
 
 function authMockPlugin(args: {
   user: { id: string; isAdmin: boolean } | null;
@@ -422,6 +423,8 @@ function memoryMockPlugin(state: {
               'memory:unforget',
               'memory:correct',
               'memory:uncorrect',
+              'memory:pages',
+              'memory:forget-thing',
             ]),
       ],
       calls: [],
@@ -473,7 +476,7 @@ function memoryMockPlugin(state: {
             userId: ctx.userId ?? '',
             input,
           });
-          return { id: 'mem-fixed' };
+          return { saved: [{ id: 'mem-fixed', value: 'Denver', replaced: ['mem-1'] }] };
         });
         bus.registerService('memory:uncorrect', 'mock-memory', async (ctx, input) => {
           facts.calls.push({
@@ -483,6 +486,24 @@ function memoryMockPlugin(state: {
             input,
           });
           return { undone: true };
+        });
+        bus.registerService('memory:pages', 'mock-memory', async (ctx, input) => {
+          facts.calls.push({
+            hook: 'pages',
+            agentId: ctx.agentId,
+            userId: ctx.userId ?? '',
+            input,
+          });
+          return NO_PAGES;
+        });
+        bus.registerService('memory:forget-thing', 'mock-memory', async (ctx, input) => {
+          facts.calls.push({
+            hook: 'forget-thing',
+            agentId: ctx.agentId,
+            userId: ctx.userId ?? '',
+            input,
+          });
+          return { ids: ['mem-1'] };
         });
       }
     },
@@ -1032,7 +1053,7 @@ describe('@ax/channel-web server plugin (integration)', () => {
         {
           hook: 'memory:recall',
           degradation:
-            'the Memory tab shows facts as unavailable and POST …/memory/recall answers 503 memory-unavailable',
+            'the Memory page says memory is not switched on and POST …/memory/recall answers 503 memory-unavailable',
         },
         {
           hook: 'memory:recall-receipts',
@@ -1042,7 +1063,7 @@ describe('@ax/channel-web server plugin (integration)', () => {
         {
           hook: 'memory:status',
           degradation:
-            'the Memory tab never says extraction is paused; the memory activity stream answers 503 memory-unavailable',
+            'the Memory page never says nothing new is being remembered; the memory activity stream answers 503 memory-unavailable',
         },
         {
           hook: 'memory:remember',
@@ -1063,6 +1084,14 @@ describe('@ax/channel-web server plugin (integration)', () => {
         {
           hook: 'memory:uncorrect',
           degradation: 'POST …/memory/uncorrect answers 503 memory-unavailable',
+        },
+        {
+          hook: 'memory:pages',
+          degradation: 'GET …/memory/pages answers 503 memory-unavailable',
+        },
+        {
+          hook: 'memory:forget-thing',
+          degradation: 'POST …/memory/forget-thing answers 503 memory-unavailable',
         },
         {
           hook: 'agents:identity:get',
@@ -1551,13 +1580,7 @@ describe('@ax/channel-web server plugin (integration)', () => {
       expect(memory.facts.calls[1]).toMatchObject({ hook: 'remember', userId: 'userA' });
       expect(memory.facts.calls[2]).toMatchObject({ hook: 'forget', userId: 'userA' });
 
-      const correctBody = {
-        id: 'mem-1',
-        about: 'user',
-        relation: 'lives_in',
-        value: 'Denver',
-        reason: 'never-right',
-      };
+      const correctBody = { ids: ['mem-1'], value: 'Denver' };
       const correctNoCsrf = await fetch(`${base}/correct`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
@@ -1571,7 +1594,7 @@ describe('@ax/channel-web server plugin (integration)', () => {
         body: JSON.stringify(correctBody),
       });
       expect(correct.status).toBe(200);
-      expect(await correct.json()).toEqual({ id: 'mem-fixed' });
+      expect(await correct.json()).toEqual({ saved: [{ id: 'mem-fixed', value: 'Denver', replaced: ['mem-1'] }] });
       expect(memory.facts.calls[3]).toEqual({
         hook: 'correct',
         agentId: 'agt_test',
@@ -1601,16 +1624,17 @@ describe('@ax/channel-web server plugin (integration)', () => {
       });
 
       // TASK-634: the Fix receipt's Undo, mounted and CSRF-guarded like correct.
+      const uncorrectBody = { saved: [{ id: 'mem-fixed', replaced: ['mem-1'] }] };
       const uncorrectNoCsrf = await fetch(`${base}/uncorrect`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ id: 'mem-fixed', restore: 'mem-1' }),
+        body: JSON.stringify(uncorrectBody),
       });
       expect(uncorrectNoCsrf.status).toBe(403);
       const uncorrect = await fetch(`${base}/uncorrect`, {
         method: 'POST',
         headers: { 'content-type': 'application/json', 'x-requested-with': 'ax-admin' },
-        body: JSON.stringify({ id: 'mem-fixed', restore: 'mem-1' }),
+        body: JSON.stringify(uncorrectBody),
       });
       expect(uncorrect.status).toBe(200);
       expect(await uncorrect.json()).toEqual({ undone: true });
@@ -1618,8 +1642,27 @@ describe('@ax/channel-web server plugin (integration)', () => {
         hook: 'uncorrect',
         agentId: 'agt_test',
         userId: 'userA',
-        input: { id: 'mem-fixed', restore: 'mem-1' },
+        input: uncorrectBody,
       });
+
+      // The Memory pages, and "Forget everything about" on them.
+      const pages = await fetch(`${base}/pages`);
+      expect(pages.status).toBe(200);
+      expect(await pages.json()).toEqual(NO_PAGES);
+      expect(memory.facts.calls[6]).toEqual({ hook: 'pages', agentId: 'agt_test', userId: 'userA', input: {} });
+      const forgetThing = (headers: Record<string, string>) =>
+        fetch(`${base}/forget-thing`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', ...headers },
+          body: JSON.stringify({ thing: 'thing-1' }),
+        });
+      expect((await forgetThing({})).status).toBe(403);
+      const forgot = await forgetThing({ 'x-requested-with': 'ax-admin' });
+      expect(forgot.status).toBe(200);
+      expect(await forgot.json()).toEqual({ ids: ['mem-1'] });
+      expect(memory.facts.calls.slice(7)).toEqual([
+        { hook: 'forget-thing', agentId: 'agt_test', userId: 'userA', input: { thing: 'thing-1' } },
+      ]);
     });
 
     it('mounts the Files routes and the rest of the surface with no flag passed', async () => {

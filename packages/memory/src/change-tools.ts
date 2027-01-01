@@ -41,17 +41,16 @@ import {
   sameValue,
   savedByPerson,
 } from './profile.js';
-import { inWriteOrder, recalledStatements } from './recall-receipts.js';
+import { recalledStatements } from './recall-receipts.js';
 import { deriveSlot } from './slots.js';
 import { isCopyOf, saysGoneAgain, saysTheSame, wasNeverRight, type Forgotten } from './twins.js';
 import type {
   MemoryChange,
-  MemoryCorrectInput,
-  MemoryCorrectOutput,
   MemoryForgetInput,
   MemoryForgetOutput,
   MemoryUsedStatement,
 } from './types.js';
+import { inCorrectionOrder } from './write-order.js';
 
 /**
  * `memory_forget` and `memory_fix`: the agent changes memory because the person
@@ -73,21 +72,31 @@ export type MemoryChangeToolResult =
   | { ok: true; done: string }
   | { ok: false; error: MemoryNoteErrorCode; message: string };
 
-/** Every row the caller may change, open and closed: plugin.ts's `readAllRows`. */
+/** Every row the caller may change, open and closed: facts-scan.ts's `readAllRows`. */
 type AllRowsFn = (ctx: AgentContext, access: MemoryAccess) => Promise<readonly ExportFact[]>;
 
+/** One memory the agent corrects, with why the old one was wrong. */
+export interface FixInput {
+  id: string;
+  about: string;
+  relation: string;
+  value: string;
+  reason: 'changed' | 'never-right';
+}
+
 /**
- * A Fix as plugin.ts makes it. `trusted` is what only this plugin may decide,
- * so it is no part of the `memory:correct` hook: whose word the new row is,
- * when it is true from if not now, and the names a `captureCheck` already
- * answered.
+ * A fix as correction.ts makes it, answering the new row's id. `trusted` is what
+ * only this plugin may decide: whose word the new row is, when it is true from
+ * if not now, and the names a `captureCheck` already answered.
+ *
+ * Not the `memory:correct` hook, which is the person's own and gives no reason.
  */
 export type CorrectFn = (
   ctx: AgentContext,
   access: MemoryAccess,
-  input: MemoryCorrectInput,
+  input: FixInput,
   trusted: { provenance: 'agent' | 'human'; when?: string; speakerNames?: readonly string[] },
-) => Promise<MemoryCorrectOutput>;
+) => Promise<{ id: string }>;
 
 const MAX_IDS = 40;
 const MAX_ID_CHARS = 256;
@@ -209,10 +218,10 @@ function isId(v: unknown): v is string {
 
 /**
  * Whether the engines take this as a value: at most 8192 characters, and no
- * control characters but a tab or a new line. Asked here because a never-right
- * fix closes the old memory before an engine sees the new value.
+ * control characters but a tab or a new line. Asked before the write, because a
+ * never-right fix closes the old memory before an engine sees the new value.
  */
-function isStorable(value: string): boolean {
+export function isStorable(value: string): boolean {
   return value.length <= 8192 && !/[^\P{Cc}\t\n]/u.test(value);
 }
 
@@ -228,16 +237,20 @@ function labelOf(value: string): string[] {
 }
 
 /**
- * The new value without the label a model may write before it, though it is
- * told not to: "Fellside offsite city: Lisbon", where Lisbon was meant. A label
- * has only words of the memory's subject and relation. For the person's own,
- * those include `user`, from the key, and `you`, from the text.
+ * The new value without the label before it: "Fellside offsite city: Lisbon",
+ * where Lisbon was meant. A model may write one though it is told not to, and a
+ * person may leave the one a page shows. A label has only words of the memory's
+ * subject and relation. For the person's own, those include `user`, from the
+ * key, and `you`, from the text.
  *
  * Not when the old value starts the same way: then that is how this memory is
  * written. Nor when another label follows, as in "Rex: Monday, Miso: Tuesday":
  * then each belongs to its own part.
  */
-function withoutLabel(value: string, old: MemoryUsedStatement): string {
+export function withoutLabel(
+  value: string,
+  old: Pick<MemoryUsedStatement, 'about' | 'aboutText' | 'relation' | 'value'>,
+): string {
   const label = labelOf(value);
   const known = new Set(labelWords(`${old.about} ${old.aboutText ?? ''} ${old.relation}`));
   if (label.length === 0 || !label.every((word) => known.has(word))) return value;
@@ -340,7 +353,8 @@ export async function registerMemoryForget(bus: HookBus, allRows: AllRowsFn): Pr
 
     const rows = await allRows(ctx, access);
     let change: MemoryChange | undefined;
-    if (ids.every((id) => openRow(rows, id) !== undefined)) {
+    const isNew = ids.every((id) => openRow(rows, id) !== undefined);
+    if (isNew) {
       change = { id: randomUUID(), at: new Date().toISOString(), kind: 'forgot', before };
       await recordMemoryChange(bus, ctx, change);
     } else {
@@ -369,6 +383,11 @@ export async function registerMemoryForget(bus: HookBus, allRows: AllRowsFn): Pr
     try {
       await bus.call<MemoryForgetInput, MemoryForgetOutput>(FORGET_HOOK, ctx, { ids });
     } catch (err) {
+      // Replaced since the read above: nothing was forgotten.
+      if (err instanceof PluginError && err.code === 'not-in-use') {
+        if (isNew) await quietly(ctx, removeMemoryChange(bus, ctx, change.id));
+        throw new MemoryToolRefusal(FORGET, ALREADY_CLOSED_MESSAGE);
+      }
       const failed = toolFailure(ctx, err, 'forget', CHANGE_FAILED_EVENT, NOT_CHANGED);
       const now = await allRows(ctx, access).catch(() => undefined);
       // The memories named go first, so while they are open nothing changed.
@@ -493,8 +512,9 @@ export async function registerMemoryFix(
       }
     }
     const provenance = row.provenance === 'human' || neverRight ? 'human' : 'agent';
-    // True from now, or from just after a memory dated ahead, to take its place.
-    const when = new Date(Math.max(Date.now(), Date.parse(row.when) + 1)).toISOString();
+    // True from now. In a slot, or from just after a memory dated ahead, to take its place.
+    const after = slot === null ? 0 : Date.parse(row.when) + 1;
+    const when = new Date(Math.max(Date.now(), after)).toISOString();
 
     if (change === undefined) {
       change = { id: randomUUID(), at: new Date().toISOString(), kind: 'fixed', before: [old] };
@@ -551,9 +571,8 @@ export async function registerMemoryFix(
     );
     return { ok: true, done: copyLeft === true ? CORRECTED_COPY_LEFT : CORRECTED };
   };
-  // One reply can fix several memories at once. One after the other, so each
-  // sees what the one before it closed.
+  // One reply can fix several memories at once.
   await registerChangeTool(bus, MEMORY_FIX_DESCRIPTOR, 'fix', (ctx, input) =>
-    inWriteOrder(bus, `memory:fix:${conversationOf(ctx) ?? ''}`, () => fix(ctx, input)),
+    inCorrectionOrder(bus, ctx.agentId, () => fix(ctx, input)),
   );
 }

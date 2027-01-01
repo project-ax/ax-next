@@ -352,9 +352,9 @@ kubectl -n ax-next rollout status deploy/ax-next-host
 ### Step 7 — Check it worked
 
 - `kubectl -n ax-next logs deploy/ax-next-host -c host | grep -iE 'error|fail'` shows nothing new.
-- Open an agent. Its Files tab is empty, and the Memory tab has nothing remembered yet.
-- Have one chat that states a fact. Wait about 5 minutes after the chat goes idle, then check that the Memory tab shows it.
-- Rules went with the workspace, so re-enter any that are still wanted in the Memory tab.
+- Open an agent. Its Files tab is empty, and its Memory page (in the agent's settings) says `Nothing yet`.
+- Have one chat that states a fact. Wait about 5 minutes after the chat goes idle, then open the Memory page and search for the fact. Search finds it as soon as it's remembered. The fact shows on the page itself once it has been sorted, in a short list (topics appear once there are more than eight lines). Opening the page starts the sorting, which takes a few minutes the first time and needs a second, optional credential (`provider:anthropic`). Without that one, the page says the agent can't sort what it remembers, and search still works.
+- Rules went with the workspace, so re-enter any that are still wanted under **Instructions** in the agent's settings.
 
 ### Facts memory that ran routines on an image older than TASK-616
 

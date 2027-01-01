@@ -6,12 +6,12 @@ import {
   type MemoryEventFrame,
   type MemoryEventsEnd,
 } from '../workspace-api';
-import { useConversationMemory } from '../use-conversation-memory';
+import { saveFix, useConversationMemory, type SavedFix } from '../use-conversation-memory';
 import type { MemoryChanged } from '../workspace-types';
 
 vi.mock('../workspace-api', async () => {
   const actual = await vi.importActual<Record<string, unknown>>('../workspace-api');
-  return { ...actual, workspaceApi: { recallMemory: vi.fn(), memoryEvents: vi.fn() } };
+  return { ...actual, workspaceApi: { recallMemory: vi.fn(), memoryEvents: vi.fn(), correctMemory: vi.fn() } };
 });
 
 const recall = vi.mocked(workspaceApi.recallMemory);
@@ -26,6 +26,11 @@ function st(id: string, over: Partial<FactMemoryStatement> = {}): FactMemoryStat
     when: '2026-09-01T00:00:00.000Z',
     ...over,
   };
+}
+
+/** A fix of `row`, saved as the memory `id`. */
+function fixOf(row: FactMemoryStatement, id: string, value: string): SavedFix {
+  return { row, id, value, saved: [{ id, value, replaced: [row.id] }] };
 }
 
 function page(...statements: FactMemoryStatement[]) {
@@ -243,21 +248,15 @@ describe('useConversationMemory — the fix ledger', () => {
 
     // "Memories used" hands in ITS copy of the row, which carries no source turn.
     act(() =>
-      result.current.recordFix({ row: st('a', { value: 'Boston' }), id: 'a2', value: 'Denver' }, 'changed'),
+      result.current.recordFix(fixOf(st('a', { value: 'Boston' }), 'a2', 'Denver')),
     );
-    expect(result.current.fixes.get('a')).toEqual({ kind: 'replaced', id: 'a2', value: 'Denver' });
+    expect(result.current.fixes.get('a')).toEqual({ id: 'a2', value: 'Denver' });
     expect(result.current.rows.map((r) => r.row.id)).toEqual(['a2', 'b']);
     // The rail keeps its own fields (the source link) on the fixed row.
     expect(result.current.rows[0]?.row).toMatchObject({ id: 'a2', value: 'Denver', sourceTurnId: 't1' });
-  });
-
-  it('"It was never right" is recorded as retracted', async () => {
-    controllableStream();
-    recall.mockResolvedValueOnce(page(st('a')));
-    const { result } = mount();
-    await waitFor(() => expect(result.current.rows).toHaveLength(1));
-    act(() => result.current.recordFix({ row: st('a'), id: 'a2', value: 'x' }, 'never-right'));
-    expect(result.current.fixes.get('a')?.kind).toBe('retracted');
+    // As the server has it: the person's own word, from now.
+    expect(result.current.rows[0]?.row.savedBy).toBe('person');
+    expect(Date.now() - Date.parse(result.current.rows[0]!.row.when)).toBeLessThan(60_000);
   });
 
   it('records a fix to a row the rail does not list, without adding it to the list', async () => {
@@ -265,9 +264,39 @@ describe('useConversationMemory — the fix ledger', () => {
     recall.mockResolvedValueOnce(page(st('b')));
     const { result } = mount();
     await waitFor(() => expect(result.current.rows).toHaveLength(1));
-    act(() => result.current.recordFix({ row: st('elsewhere'), id: 'e2', value: 'x' }, 'changed'));
+    act(() => result.current.recordFix(fixOf(st('elsewhere'), 'e2', 'x')));
     expect(result.current.fixes.has('elsewhere')).toBe(true);
     expect(result.current.rows.map((r) => r.row.id)).toEqual(['b']);
+  });
+
+  it('nor is it kept listed after an Undo, once the feed has had it and has it no more', async () => {
+    const stream = controllableStream();
+    recall.mockResolvedValueOnce(page(st('b')));
+    const { result } = mount();
+    await waitFor(() => expect(result.current.rows).toHaveLength(1));
+    const fix = fixOf(st('elsewhere'), 'e2', 'x');
+    act(() => result.current.recordFix(fix));
+    act(() => result.current.undoFix(fix));
+    recall.mockResolvedValueOnce(page(st('b'), st('elsewhere')));
+    stream.push({ kind: 'activity', state: 'recorded', statementIds: ['elsewhere'] });
+    await waitFor(() => expect(result.current.rows).toHaveLength(2));
+    recall.mockResolvedValueOnce(page(st('b')));
+    stream.push({ kind: 'activity', state: 'recorded', statementIds: [] });
+    await waitFor(() => expect(result.current.rows.map((r) => r.row.id)).toEqual(['b']));
+  });
+
+  it('a read that still has the correction after its Undo doesn’t list it again', async () => {
+    const stream = controllableStream();
+    recall.mockResolvedValueOnce(page(st('a'), st('b')));
+    const { result } = mount();
+    await waitFor(() => expect(result.current.rows).toHaveLength(2));
+    const fix = fixOf(st('a'), 'e1', 'x');
+    act(() => result.current.recordFix(fix));
+    act(() => result.current.undoFix(fix));
+    recall.mockResolvedValueOnce(page(st('e1'), st('b'), st('c')));
+    stream.push({ kind: 'activity', state: 'recorded', statementIds: ['c'] });
+    await waitFor(() => expect(result.current.rows).toHaveLength(3));
+    expect(result.current.rows.map((r) => r.row.id)).toEqual(['c', 'a', 'b']);
   });
 
   it('undoFix drops the entry and puts back the row the rail listed, not the caller’s copy', async () => {
@@ -276,11 +305,79 @@ describe('useConversationMemory — the fix ledger', () => {
     recall.mockResolvedValueOnce(page(listed));
     const { result } = mount();
     await waitFor(() => expect(result.current.rows).toHaveLength(1));
-    const fix = { row: st('a', { value: 'Boston' }), id: 'a2', value: 'Denver' };
-    act(() => result.current.recordFix(fix, 'changed'));
+    const fix = fixOf(st('a', { value: 'Boston' }), 'a2', 'Denver');
+    act(() => result.current.recordFix(fix));
     act(() => result.current.undoFix(fix));
     expect(result.current.fixes.has('a')).toBe(false);
     expect(result.current.rows.map((r) => r.row)).toEqual([listed]);
+  });
+
+  describe('one correction in the place of two memories', () => {
+    /** As the Memory page tells it: a fix for each memory behind the sentence, all with the one that was saved. */
+    const fixes = [fixOf(st('a'), 'n', 'N'), fixOf(st('c'), 'n', 'N')];
+    async function corrected() {
+      const stream = controllableStream();
+      recall.mockResolvedValueOnce(page(...['a', 'b', 'c', 'd'].map((id) => st(id, { sourceTurnId: `t-${id}` }))));
+      const { result } = mount();
+      await waitFor(() => expect(result.current.rows).toHaveLength(4));
+      act(() => fixes.forEach((fix) => result.current.recordFix(fix)));
+      const said = () => result.current.rows.map((r) => `${r.row.id}: ${r.row.value}`);
+      return { stream, result, said, undo: () => act(() => fixes.forEach((fix) => result.current.undoFix(fix))) };
+    }
+
+    it('is listed once, where the first of them was, and each is there again after its Undo', async () => {
+      const { result, said, undo } = await corrected();
+      expect(said()).toEqual(['n: N', 'b: b', 'd: d']);
+      expect([...result.current.fixes.keys()]).toEqual(['a', 'c']);
+      undo();
+      expect(said()).toEqual(['a: a', 'b: b', 'c: c', 'd: d']);
+      expect(result.current.rows.map((r) => r.row.sourceTurnId)).toEqual(['t-a', 't-b', 't-c', 't-d']);
+      expect(result.current.fixes.size).toBe(0);
+    });
+
+    it('a batch that lands meanwhile changes nothing about that, and after the Undo both go by what is read', async () => {
+      const { stream, said, undo } = await corrected();
+      recall.mockResolvedValueOnce(page(st('b'), st('d'), st('e')));
+      stream.push({ kind: 'activity', state: 'recorded', statementIds: ['e'] });
+      await waitFor(() => expect(said()).toEqual(['e: e', 'n: N', 'b: b', 'd: d']));
+      undo();
+      expect(said()).toEqual(['e: e', 'a: a', 'b: b', 'c: c', 'd: d']);
+      recall.mockResolvedValueOnce(page(...['a', 'b', 'c', 'd', 'e'].map((id) => st(id, { value: `${id} now` }))));
+      stream.push({ kind: 'activity', state: 'recorded', statementIds: [] });
+      await waitFor(() => expect(said()).toEqual(['e: e now', 'a: a now', 'b: b now', 'c: c now', 'd: d now']));
+    });
+
+    it('is corrected again, and that is taken back', async () => {
+      const { result, said, undo } = await corrected();
+      const again = fixOf(st('n'), 'n2', 'N2');
+      act(() => result.current.recordFix(again));
+      expect(said()).toEqual(['n2: N2', 'b: b', 'd: d']);
+      act(() => result.current.undoFix(again));
+      expect(said()).toEqual(['n: N', 'b: b', 'd: d']);
+      undo();
+      expect(said()).toEqual(['a: a', 'b: b', 'c: c', 'd: d']);
+    });
+
+    it('is forgotten as one, and comes back as one', async () => {
+      const { result, said } = await corrected();
+      act(() => result.current.recordForget?.(st('n')));
+      expect(said()).toEqual(['b: b', 'd: d']);
+      act(() => result.current.undoForget?.(st('n')));
+      expect(said()).toEqual(['n: N', 'b: b', 'd: d']);
+      act(() => result.current.removeRow('n'));
+      expect(said()).toEqual(['b: b', 'd: d']);
+    });
+
+    it('when only one of them is of this chat, that one comes back', async () => {
+      controllableStream();
+      recall.mockResolvedValueOnce(page(st('c'), st('b')));
+      const { result } = mount();
+      await waitFor(() => expect(result.current.rows).toHaveLength(2));
+      act(() => fixes.forEach((fix) => result.current.recordFix(fix)));
+      expect(result.current.rows.map((r) => r.row.id)).toEqual(['n', 'b']);
+      act(() => fixes.forEach((fix) => result.current.undoFix(fix)));
+      expect(result.current.rows.map((r) => r.row.id)).toEqual(['c', 'b']);
+    });
   });
 
   it('shares settings Forget and Undo without losing a corrected conversation row or restarting its feed', async () => {
@@ -289,7 +386,7 @@ describe('useConversationMemory — the fix ledger', () => {
       agentId: 'a1', conversationId: 'c1', enabled: true, announce,
     }));
     await waitFor(() => expect(result.current.status).toBe('ready'));
-    act(() => result.current.recordFix({ row: st('a'), id: 'a2', value: 'Denver' }, 'changed'));
+    act(() => result.current.recordFix(fixOf(st('a'), 'a2', 'Denver')));
     const corrected = result.current.rows[0]!;
     const subscriptions = events.mock.calls.length;
     act(() => result.current.recordForget?.(corrected.row));
@@ -316,6 +413,52 @@ describe('useConversationMemory — the fix ledger', () => {
     expect(events).toHaveBeenCalledTimes(1);
   });
 
+  it('a Forget of the rail’s own is known everywhere at once, and stays listed for its receipt until that is gone', async () => {
+    const stream = controllableStream();
+    recall.mockResolvedValue(page(st('a'), st('b')));
+    const { result } = mount();
+    await waitFor(() => expect(events).toHaveBeenCalled());
+    const listed = () => result.current.rows.map((r) => r.row.id);
+    act(() => result.current.forgetRow(st('a')));
+    expect(result.current.forgotten?.has('a')).toBe(true);
+    expect(listed()).toEqual(['a', 'b']);
+
+    // Something new is learned meanwhile, and the list that is read has it no more.
+    recall.mockResolvedValue(page(st('b'), st('new')));
+    await stream.push({ kind: 'activity', state: 'recorded', statementIds: ['new'] });
+    await waitFor(() => expect(listed()).toContain('new'));
+    expect(listed()).toContain('a');
+
+    act(() => result.current.removeRow('a'));
+    expect(listed()).not.toContain('a');
+    expect(result.current.forgotten?.has('a')).toBe(true);
+  });
+
+  it('only the last one forgotten in the rail has a receipt there', async () => {
+    controllableStream();
+    recall.mockResolvedValue(page(st('a'), st('b')));
+    const { result } = mount();
+    await waitFor(() => expect(result.current.rows).toHaveLength(2));
+    const listed = () => result.current.rows.map((r) => r.row.id);
+    act(() => result.current.forgetRow(st('a')));
+    act(() => result.current.forgetRow(st('b')));
+    expect(listed()).toEqual(['b']);
+    // Undone, and then forgotten where the receipt is somewhere else.
+    act(() => result.current.undoForget?.(st('b')));
+    expect(listed()).toEqual(['b']);
+    act(() => result.current.recordForget?.(st('b')));
+    expect(listed()).toEqual([]);
+  });
+
+  it('saveFix answers with what the server saved, not with what it was sent', async () => {
+    vi.mocked(workspaceApi.correctMemory).mockResolvedValue({ saved: [{ id: 'a2', value: 'Denver', replaced: ['a'] }] });
+    const row = st('a', { relation: 'lives_in', value: 'Boston' });
+    await expect(saveFix('a1', row, 'Lives in: Denver')).resolves.toEqual({
+      row, id: 'a2', value: 'Denver', saved: [{ id: 'a2', value: 'Denver', replaced: ['a'] }],
+    });
+    expect(workspaceApi.correctMemory).toHaveBeenCalledWith('a1', { ids: ['a'], value: 'Lives in: Denver' });
+  });
+
   it('keeps the ledger through a retry, and starts over for another conversation', async () => {
     controllableStream();
     recall.mockResolvedValue(page(st('a')));
@@ -325,7 +468,7 @@ describe('useConversationMemory — the fix ledger', () => {
       { initialProps: { conversationId: 'c1' } },
     );
     await waitFor(() => expect(result.current.rows).toHaveLength(1));
-    act(() => result.current.recordFix({ row: st('a'), id: 'a2', value: 'x' }, 'changed'));
+    act(() => result.current.recordFix(fixOf(st('a'), 'a2', 'x')));
 
     act(() => result.current.retry());
     await waitFor(() => expect(recall).toHaveBeenCalledTimes(2));
@@ -424,6 +567,16 @@ describe('useConversationMemory — after a reply changed memory, or its Undo di
     expect(ids(result)).toEqual(['z', 'a']);
   });
 
+  it('and when that was in the rail, whose receipt has gone', async () => {
+    const { result } = await mounted(st('a'), st('z'));
+    act(() => result.current.forgetRow(st('a')));
+    act(() => result.current.removeRow('a'));
+    recall.mockResolvedValue(page(st('a'), st('z')));
+    await act(async () => result.current.followChanges([{ id: 'c2', kind: 'forgot', before: [st('a')], undone: true }]));
+    expect(ids(result)).toEqual(['z', 'a']);
+    expect(result.current.forgotten?.has('a')).toBe(false);
+  });
+
   it('and when it was forgotten in settings before, which hides it', async () => {
     const { result } = await mounted(st('a'), st('z'));
     act(() => result.current.recordForget?.(st('a')));
@@ -455,8 +608,8 @@ describe('useConversationMemory — after a reply changed memory, or its Undo di
 
   it('what the change wrote goes also when a fix of it was undone here, which keeps a memory listed', async () => {
     const { result } = await mounted(st('b'));
-    const fix = { row: st('b'), id: 'f', value: 'F' };
-    act(() => result.current.recordFix(fix, 'changed'));
+    const fix = fixOf(st('b'), 'f', 'F');
+    act(() => result.current.recordFix(fix));
     act(() => result.current.undoFix(fix));
     expect(ids(result)).toEqual(['b']);
     recall.mockResolvedValueOnce(page(st('a')));
@@ -470,7 +623,7 @@ describe('useConversationMemory — after a reply changed memory, or its Undo di
     ['fixed', { id: 'c4', kind: 'fixed', before: [st('f')], after: st('g') }, [st('g')]],
   ])('what a reply %s goes, also when a fix here keeps it listed', async (_kind, change, left) => {
     const { result } = await mounted(st('b'));
-    act(() => result.current.recordFix({ row: st('b'), id: 'f', value: 'F' }, 'changed'));
+    act(() => result.current.recordFix(fixOf(st('b'), 'f', 'F')));
     expect(ids(result)).toEqual(['f']);
     recall.mockResolvedValueOnce(page(...left));
     await act(async () => result.current.followChanges([change]));

@@ -86,6 +86,9 @@ const CONTENT = cx(
 // by maxWidth.popover so it fits a 320px screen.
 const ANCHORED = cx(CONTENT, 'ax-w-narrow');
 
+// The least room it keeps to every edge of the screen, in px: on a phone it is nearly as wide as that, and would touch one.
+const EDGE = 8;
+
 /**
  * A small dialog beside its trigger, in one of two forms.
  *
@@ -134,7 +137,7 @@ function SummaryPopover({ summary, 'aria-label': ariaLabel, children }: SummaryP
         <span className={SUMMARY}>{summary}</span>
       </RadixPopover.Trigger>
       <RadixPopover.Portal>
-        <RadixPopover.Content align="start" sideOffset={4} aria-labelledby={triggerId} className={CONTENT}>
+        <RadixPopover.Content align="start" sideOffset={4} collisionPadding={EDGE} aria-labelledby={triggerId} className={CONTENT}>
           <TightRowContext.Provider value={false}>{children}</TightRowContext.Provider>
         </RadixPopover.Content>
       </RadixPopover.Portal>
@@ -176,6 +179,7 @@ function AnchoredPopover({
         <RadixPopover.Content
           align="start"
           sideOffset={4}
+          collisionPadding={EDGE}
           aria-label={label}
           className={ANCHORED}
           onOpenAutoFocus={(event) => {

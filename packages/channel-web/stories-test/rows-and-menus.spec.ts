@@ -57,13 +57,16 @@ function near(seen: string, wanted: string): string {
   return a.every((channel, i) => Math.abs(channel - b[i]!) <= 1) ? wanted : seen;
 }
 
-/** A point near each end of a row, outside its words and buttons. 17px down is inside the shortest row there is. */
-async function ends(row: Locator): Promise<[left: Point, right: Point]> {
+/**
+ * A point near each end of a row, outside its words and buttons. 17px down is inside the shortest row there is. 16px from
+ * the right, because on a phone WebKit's scrollbar covers the last 11px of a row once the page has scrolled.
+ */
+async function ends(row: Locator, fromRight = 16): Promise<[left: Point, right: Point]> {
   const box = (await row.boundingBox())!;
   const y = box.y + 17;
   return [
     { x: box.x + 4, y },
-    { x: box.x + box.width - 4, y },
+    { x: box.x + box.width - fromRight, y },
   ];
 }
 
@@ -73,19 +76,27 @@ async function onTop(row: Locator, points: Point[]): Promise<Point[]> {
   return points.filter((_, i) => on[i]);
 }
 
-const ROWS: { what: string; id: string; row: string; opened: (page: Page) => Locator }[] = [
+const ROWS: { what: string; id: string; row: string; fromRight?: number; opened: (page: Page) => Locator }[] = [
   // The sample data has no answer for this one task, so its page says it couldn't load. It did open.
   { what: 'a task', id: 'workspace-tasks--list', row: 'Launch the new scheduling page', opened: (p) => p.getByRole('link', { name: 'Back to Tasks' }) },
   { what: 'a skill', id: 'workspace-skills--list', row: 'Friday client update', opened: (p) => p.getByRole('heading', { name: 'Friday client update', level: 1 }) },
-  // This one ends in a menu button.
-  { what: 'a connector', id: 'agent-settings--connectors', row: 'Calendar', opened: (p) => p.getByRole('heading', { name: 'Calendar' }) },
+  // This one ends in a menu button on a phone, which begins 12px from the end. It is the page's first row, so nothing has to scroll.
+  { what: 'a connector', id: 'agent-settings--connectors', row: 'Calendar', fromRight: 4, opened: (p) => p.getByRole('heading', { name: 'Calendar' }) },
   // What it opens is under it, in the same list.
   { what: 'a row that unfolds', id: 'settings--storage', row: 'Storage limits', opened: (p) => p.getByRole('button', { name: 'Storage limits', expanded: true }) },
   { what: 'a file in the side panel', id: 'workspace-files--folder', row: 'email-draft.md', opened: (p) => p.getByText('Hi all,') },
+  // Its title is a sentence that takes several lines, all of them part of the row.
+  {
+    what: 'a sentence in memory',
+    id: 'workspace-memory--customers',
+    row: 'They asked for one contract at one price instead of eight separate site licences, and want an answer before the end of January so their board can vote on it at its first meeting of the year.',
+    opened: (p) => p.getByRole('dialog', { name: 'Is this right?' }),
+  },
+  { what: 'a memory under a reply', id: 'workspace-under-a-reply--some-memories', row: 'Harbor Dental main contact: Theo Okafor', opened: (p) => p.getByRole('dialog', { name: 'Is this right?' }) },
 ];
 
 for (const size of WIDTHS) {
-  for (const { what, id, row: name, opened } of ROWS) {
+  for (const { what, id, row: name, fromRight, opened } of ROWS) {
     test(`${what} lights up and opens from its empty end, at ${size.width}`, async ({ page }) => {
       await open(page, id, size);
       await expect(opened(page)).toHaveCount(0);
@@ -93,7 +104,7 @@ for (const size of WIDTHS) {
       const row = rows.filter({ has: page.getByRole('link', { name, exact: true }).or(page.getByRole('button', { name, exact: true })) });
       await row.scrollIntoViewIfNeeded();
       const hover = await colour(page, 'hsl(--ax-bg-hover)');
-      const [left, right] = await ends(row);
+      const [left, right] = await ends(row, fromRight);
       expect((await painted(page, [left, right])).map((c) => near(c, hover)), 'before anything points at it').not.toContain(hover);
 
       await page.mouse.move(right.x, right.y);
@@ -208,6 +219,8 @@ const PLACES: { where: string; id: string; list: string; press?: string }[] = [
   { where: 'the approvals in a chat', id: 'workspace-chat--connector-asked', list: 'Waiting on you in this chat' },
   { where: 'a dialog', id: 'agent-settings--sharing', press: 'Change', list: 'Who can use it' },
   { where: 'the side panel', id: 'workspace-chat--memory-panel', list: 'Learned in this chat' },
+  { where: 'what opens under a reply', id: 'workspace-under-a-reply--some-memories', list: 'Memories used' },
+  { where: 'the dialog for a memory', id: 'workspace-memory--is-this-right', list: 'What this is based on' },
 ];
 
 // Also the narrowest phone, which is what a page zoomed in a lot gets too.
@@ -225,6 +238,18 @@ for (const size of [...WIDTHS, { width: 320, height: 568 }]) {
       expect(found.flatMap(({ row, problems }) => problems.map((p) => `“${row}”: ${p}`))).toEqual([]);
     });
   }
+}
+
+// It opens beside its icon, and a phone hasn't the room for that.
+for (const size of [WIDTHS[1]!, { width: 320, height: 568 }]) {
+  test(`what opens under a reply keeps off the edges of the screen, at ${size.width}`, async ({ page }) => {
+    for (const id of ['workspace-under-a-reply--some-memories', 'workspace-under-a-reply--used-and-changed']) {
+      await open(page, id, size);
+      const box = (await page.getByRole('dialog').boundingBox())!;
+      const room = { left: box.x, top: box.y, right: size.width - box.x - box.width, bottom: size.height - box.y - box.height };
+      for (const [side, left] of Object.entries(room)) expect.soft(left, `${id}: ${side}`).toBeGreaterThanOrEqual(8);
+    }
+  });
 }
 
 const MENUS = [

@@ -2857,15 +2857,23 @@ sqlite facts database. It's separate from the workspace PVC and keeps
 uninstall` doesn't take it with it. Raise `memory.facts.storageClassName`
 if you want faster storage than the cluster default.
 
-### The one credential it needs
+### The credentials it uses
 
-Facts memory needs exactly one credential: `provider:openrouter`, stored
-through **Admin → AI model keys** after you're through the first-run wizard
-(Step 8). It drives the extraction model, embeddings, and reranking. Without
-it, nothing new is remembered — the host logs `memory_no_llm_credential` and
-the Memory tab says "Memory is paused" — and recall still answers, lexically,
-saying so (`degraded: ["semantic", "ranking"]`). There's no field for this in
-the chart; the key lives in the credential store, not in values.
+Facts memory needs one credential: `provider:openrouter`, stored through
+**Admin → AI model keys** after you're through the first-run wizard (Step 8).
+It drives the extraction model, embeddings, and reranking. Without it,
+nothing new is learned from chats — the host logs `memory_no_llm_credential`
+and the Memory page says the agent isn't remembering anything new — and recall
+still answers, lexically, saying so (`degraded: ["semantic", "ranking"]`).
+There's no field for this one in the chart; the key lives in the credential
+store, not in values.
+
+A second one is optional: `provider:anthropic`, from the same screen (the
+chart's `anthropic.apiKey` counts too). It sorts what an agent remembers into
+the topics and sentences on its Memory page, with Claude Sonnet, at most 150
+model calls per person per day. Without it the page says the agent can't sort
+what it remembers, and lists no topics (topics sorted earlier stay, and newer
+memories wait). Search, learning and forgetting work as before.
 
 ### Switching an existing deployment from Strata
 
@@ -3174,7 +3182,7 @@ rehearsed it as written, so read it twice, ideally with a second pair of eyes.
    PersistentVolume and the Helm release exactly as they are. The snapshot from
    step 2 is your undo.
 6. **Start the host** (`kubectl -n ax-next scale deploy/ax-next-host --replicas=1`),
-   open an agent, and check its files and the Memory tab. Then
+   open an agent, and check its files and its Memory page. Then
    `bash deploy/gke/backups.sh drill-cleanup --drill-namespace ax-next`.
 
 If the database also needs restoring, do it into a **new** instance, never over the

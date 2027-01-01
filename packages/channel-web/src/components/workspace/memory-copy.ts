@@ -1,103 +1,80 @@
 /**
- * What memory correction SAYS — in one place, for every surface that offers it.
+ * What memory SAYS — in one place, for every surface that shows or corrects it.
  *
- * Correcting a memory is about to show up in three places: the Memory tab
- * (`FactsMemory`), the "What I learned in this chat" block in the agent rail,
- * and the "Memories used" list under an answer. If each of them picked its own
- * words, a person would meet "Edit" in one, "That's wrong" in another and
- * "Undo" as a row button in a third — three vocabularies for two operations —
- * and would reasonably wonder whether they do three different things. So the
- * words live here and the components render them. `decision-copy.ts` does the
- * same job for decisions; this is its sibling.
+ * Correcting a memory shows up in three places: the Memory pages, the "What I
+ * learned in this chat" block in the agent rail, and the "Memories used" list
+ * under an answer. If each of them picked its own words, a person would meet
+ * "Edit" in one, "That's wrong" in another and "Undo" as a row button in a
+ * third — three vocabularies for two operations — and would reasonably wonder
+ * whether they do three different things. So the words live here and the
+ * components render them. `decision-copy.ts` does the same job for decisions;
+ * this is its sibling.
  *
  * THE VOCABULARY, which is small on purpose:
  *
- *   - **Fix** and **Forget** are the only row verbs. "Edit" is gone: it names
- *     the mechanism (change the text), where Fix names the reason a person is
- *     here (the memory is wrong).
+ *   - **Fix** is the only row verb, where a row can't be pressed itself. "Edit"
+ *     is gone: it names the mechanism (change the text), where Fix names the
+ *     reason a person is here (the memory is wrong). **Forget** is in the
+ *     dialog it opens.
  *   - **Undo** is never a row verb. It exists only on a receipt for something
  *     that just happened, and only for `UNDO_WINDOW_MS` — the same ten seconds
- *     an approval gets, so the app has one idea of "just happened". A change
- *     the AGENT made because it was asked to is the exception: its reply stays
- *     in the chat, and so does its Undo, for as long as it can be undone.
- *   - History says **Replaced / Forgotten / Overridden / Retracted**. Fix
- *     asks one question — "It changed" or "It was never right" — and the
- *     answer decides which of the first and last a fixed memory gets:
- *     Replaced keeps the old version as something that used to be true,
- *     Retracted marks it as a mistake (TASK-624).
+ *     an approval gets, so the app has one idea of "just happened". There are
+ *     two exceptions. A change the AGENT made because it was asked to: its reply
+ *     stays in the chat, and so does its Undo, for as long as it can be undone.
+ *     And the Memory pages, where a change stands on its own line, with its Undo,
+ *     until the next one or until the person leaves.
  *
  * Every string is a constant or a function of the row, never a sentence built
- * by string surgery out of another sentence. A test renders the Memory tab and
- * compares what it shows with these constants; that test is the reason this
- * file exists, and a second test scans the components so a correction string
- * cannot quietly move back inline.
+ * by string surgery out of another sentence. A test scans the components, so a
+ * string from here cannot quietly move back inline.
  */
 import { UNDO_WINDOW_MS, type FactMemoryStatement, type MemoryChanged } from '@/lib/workspace-types';
 
-// ── Row verbs ────────────────────────────────────────────────────────────────
+// ── The row verb ─────────────────────────────────────────────────────────────
 
 export const MEMORY_FIX = 'Fix';
-export const MEMORY_FORGET = 'Forget';
 
 /** Each row button's accessible name carries the memory it acts on. */
 export function memoryFixLabel(subject: string): string {
   return `${MEMORY_FIX}: ${subject}`;
 }
-export function memoryForgetLabel(subject: string): string {
-  return `${MEMORY_FORGET}: ${subject}`;
-}
-
-// ── The Fix dialog ───────────────────────────────────────────────────────────
-
-export const MEMORY_FIX_TITLE = 'Fix this memory';
-export const MEMORY_FIX_FIELD_LABEL = 'What should I remember?';
-export const MEMORY_FIX_HELPER =
-  'Saving replaces what I remembered. The earlier version stays in History.';
-/** A shared agent: the fix lands for everyone who uses it, so say so first. */
-export const MEMORY_FIX_HELPER_TEAM =
-  'Saving replaces it for the team. The earlier version stays in History.';
-export const MEMORY_FIX_SAVE = 'Save';
-export const MEMORY_FIX_SAVE_FAILED =
-  'We could not save this fix. Your changes are still here.';
-
-export function memoryFixHelper(visibility: MemoryVisibility): string {
-  return visibility === 'team' ? MEMORY_FIX_HELPER_TEAM : MEMORY_FIX_HELPER;
-}
-
-/**
- * Fix's one question: did this memory change, or was it never right? The
- * answer is sent as `MemoryFixReason`; "It changed" is the default because it
- * is the common case (people move, jobs change) and the gentler claim.
- *
- * The two helpers are written as a pair on purpose. The difference between
- * the options is exactly what happens to the OLD version, so each one says
- * that and nothing else.
- */
-export type MemoryFixReason = 'changed' | 'never-right';
-
-export const MEMORY_FIX_REASON_LEGEND = 'What happened?';
-export const MEMORY_FIX_REASON_CHANGED = 'It changed';
-export const MEMORY_FIX_REASON_CHANGED_HELPER =
-  "I'll keep the old version as something that used to be true.";
-export const MEMORY_FIX_REASON_NEVER_RIGHT = 'It was never right';
-export const MEMORY_FIX_REASON_NEVER_RIGHT_HELPER =
-  "I'll treat the old version as a mistake, not as something that used to be true.";
 
 /** Said once a Fix has been saved. */
 export const MEMORY_UPDATED = 'Updated.';
 
-// ── The Forget dialog ────────────────────────────────────────────────────────
+// ── The one dialog, "Is this right?" ─────────────────────────────────────────
 
-export const MEMORY_FORGET_TITLE = 'Forget this memory?';
-export const MEMORY_FORGET_HELPER =
-  "This memory will be removed from active results. It stays in History for 30 days, then it's erased for good. Past conversations do not change.";
-export const MEMORY_FORGET_HELPER_TEAM =
-  "This memory will be removed from active results for the team. It stays in History for 30 days, then it's erased for good. Past conversations do not change.";
-export const MEMORY_FORGET_FAILED = 'We could not forget this memory. Try again.';
-
-export function memoryForgetHelper(visibility: MemoryVisibility): string {
-  return visibility === 'team' ? MEMORY_FORGET_HELPER_TEAM : MEMORY_FORGET_HELPER;
+export const MEMORY_DIALOG_TITLE = 'Is this right?';
+export const MEMORY_FIX_SAVE = 'Save';
+export function memoryDialogField(agentName: string): string {
+  return `What ${agentName} should remember`;
 }
+/** Trying again can help. After the three below it can't. */
+export const MEMORY_SAVE_FAILED = 'We couldn’t save this. Your words are still here.';
+export const MEMORY_SAVE_CHANGED =
+  'This memory has changed in the meantime, so we couldn’t save this. Copy your words, then reload the page to see what’s there now.';
+export const MEMORY_SAVE_NOT_YOURS =
+  'We couldn’t save this. You may not be able to change this memory any more. Copy your words, then reload the page to see what’s there now.';
+export const MEMORY_SAVE_UNSTORABLE =
+  'We couldn’t save this. It’s too long, or it has a character we can’t store. Your words are still here.';
+
+export const MEMORY_FORGET_THIS = 'Forget this';
+/** Everything about one thing. Its name is as long as somebody made it: the button shows some, a screen reader says it all. */
+export function memoryForgetThing(name: string): string {
+  return `Forget all of “${name}”`;
+}
+export const MEMORY_FORGET_THIS_FAILED = 'We couldn’t forget this. Try again.';
+export const MEMORY_FORGET_THIS_CHANGED =
+  'This memory has changed in the meantime, so we couldn’t forget it. Reload the page to see what’s there now.';
+export const MEMORY_FORGET_THIS_NOT_YOURS =
+  'We couldn’t forget this. You may not be able to change this memory any more. Reload the page to see what’s there now.';
+
+/** How a memory got here, before its date. A person may have typed it, or asked for it in a chat. */
+export function memoryOrigin({ savedBy }: Pick<FactMemoryStatement, 'savedBy'>): string {
+  return savedBy === 'person' ? 'Saved by a person' : 'From a chat';
+}
+/** Over the memories behind what a page says. Some were saved by a person, and on a shared agent some come from somebody else's chat. */
+export const MEMORY_BASED_ON = 'What this is based on';
 
 // ── The receipt ──────────────────────────────────────────────────────────────
 
@@ -156,40 +133,8 @@ export function memoryUndoSecondsLeft(since: number, now: number = Date.now()): 
   return left <= 0 ? 0 : Math.ceil(left / 1000);
 }
 
-// ── History ──────────────────────────────────────────────────────────────────
+// ── Who can be told ──────────────────────────────────────────────────────────
 
-/**
- * Every way a memory stops being the one in effect, as a History badge.
- *
- * `retracted` is a memory someone fixed with "It was never right": History
- * shows it struck through, because it was a mistake rather than something
- * that used to be true. "It changed" leaves the old row `replaced`.
- */
-export type MemoryClosureKind = NonNullable<FactMemoryStatement['closure']>;
-
-export const MEMORY_CLOSURE_BADGE: Readonly<Record<MemoryClosureKind, string>> = {
-  replaced: 'Replaced',
-  forgotten: 'Forgotten',
-  overridden: 'Overridden',
-  retracted: 'Retracted',
-};
-
-export const MEMORY_OVERRIDDEN_NOTE = ' — another memory is used instead';
-export const MEMORY_REPLACED_BY_UNKNOWN = ' — Replaced by a newer memory';
-export function memoryReplacedBy(value: string): string {
-  return ` — Replaced by: ${value}`;
-}
-
-export const MEMORY_HISTORY_TOGGLE = 'Show history';
-export const MEMORY_HISTORY_TOGGLE_HELPER =
-  'Include memories that were replaced or forgotten.';
-
-// ── Who can correct ──────────────────────────────────────────────────────────
-
-export type MemoryVisibility = 'personal' | 'team' | undefined;
-
-export const MEMORY_TEAM_NOTICE =
-  'Memories saved with this shared agent can come up for anyone who talks to it. Team members can fix or forget them.';
 /**
  * TASK-1203 — said under a team agent's composer. Names no team (TASK-1209):
  * anyone who talks to the agent can be told what it remembers.
@@ -197,35 +142,6 @@ export const MEMORY_TEAM_NOTICE =
 export function memorySharedWith(agentName: string): string {
   return `${agentName}'s memory is shared with anyone who talks to ${agentName}.`;
 }
-export const MEMORY_PERSONAL_NOTICE =
-  'Memories saved with this personal agent are private to you.';
-
-// ── How a memory reads ───────────────────────────────────────────────────────
-
-function words(v: string): string {
-  return v.replace(/_/g, ' ');
-}
-
-function capitalize(s: string): string {
-  return s.length === 0 ? s : s.charAt(0).toUpperCase() + s.slice(1);
-}
-
-export function memorySubjectText(row: FactMemoryStatement): string {
-  if (row.aboutText === 'you') return 'You';
-  if (row.aboutText !== undefined) return capitalize(row.aboutText);
-  return capitalize(words(row.about));
-}
-
-/** "You — lives in: Boston". Every surface names a memory the same way. */
-export function memoryStatementText(row: FactMemoryStatement): string {
-  return `${memorySubjectText(row)} — ${words(row.relation)}: ${row.value}`;
-}
-
-/** The profile's short form: "lives in". */
-export function memorySlotText(row: FactMemoryStatement): string {
-  return words(row.slot ?? row.relation);
-}
-
 // ── "Memories used", under an answer (TASK-628) ─────────────────────────────
 
 /**
@@ -234,10 +150,10 @@ export function memorySlotText(row: FactMemoryStatement): string {
  * everything the agent remembers, and not what it might have looked at. A row
  * that has been closed since says how, in words that match what happened to it:
  *
- *   - `retracted` — someone fixed it with "It was never right": Fixed.
- *   - `replaced` — a newer version replaced it. That is a person's "It
- *     changed" fix OR a later chat learning something new, and the list
- *     cannot honestly tell the two apart, so it says "Updated", not "Fixed".
+ *   - `retracted` — someone told the agent it was never right: Fixed.
+ *   - `replaced` — a newer version replaced it. That is a person's fix OR a
+ *     later chat learning something new, and the list cannot honestly tell
+ *     the two apart, so it says "Updated", not "Fixed".
  *   - `forgotten` — someone forgot it.
  */
 export const MEMORIES_USED = 'Memories used';
@@ -334,8 +250,8 @@ export function memoryChangeUndoLabel({ kind, before, after }: MemoryChanged): s
 
 // ── "What I learned in this chat" — the rail block (TASK-627) ───────────────
 
-export function learnedHelper(agentName: string): string {
-  return `What ${agentName} picked up in this chat. Fix or forget anything that's off.`;
+export function learnedHelper(agentName: string, canChange: boolean): string {
+  return `What ${agentName} picked up in this chat.${canChange ? ' Something off? Fix it.' : ''}`;
 }
 
 export const LEARNED_TITLE = 'Learned in this chat';
@@ -405,19 +321,108 @@ export const LEARNED_READ_FAILED =
 export const LEARNED_READ_FAILED_ACTION = 'Try again';
 export const LEARNED_NOT_ENABLED =
   "This workspace doesn't keep memory yet. Ask your workspace admin about switching it on.";
-// Memory settings list (TASK-892).
-export const MEMORY_KIND_PREFERENCE = 'Preference';
-export const MEMORY_KIND_FACT = 'Fact';
-export const MEMORY_SHARED_BADGE = 'Shared';
-export const MEMORY_SHARED_BADGE_HINT = 'Learned in a shared conversation. Anyone there could see it.';
-
-export function memoryListFooter(count: number): string {
-  return `${count} ${count === 1 ? 'memory' : 'memories'} · Fix and Forget live in each row's menu.`;
-}
-
 // Compact rail summaries; full explanations and recovery actions stay inside.
 export const LEARNED_STATUS_LOADING = 'Checking memory…';
 export const LEARNED_STATUS_READING = 'Reading this chat…';
 export const LEARNED_STATUS_PAUSED = 'Memory is paused';
 export const LEARNED_STATUS_SAVE_FAILED = "Couldn't save memory";
 export const LEARNED_STATUS_READ_FAILED = "Couldn't read memory";
+
+// ── The Memory pages: by topic, and by thing ─────────────────────────────────
+
+export const MEMORY_PAGE_TITLE = 'Memory';
+export function memoryReading(agentName: string): string {
+  return `Reading what ${agentName} remembers`;
+}
+export const MEMORY_NOT_READ = 'We could not read these memories.';
+
+export const MEMORY_NOTHING_YET = 'Nothing yet';
+export function memoryNothingYetHelper(agentName: string): string {
+  return `${agentName} picks things up as you talk. You can also just say “remember this”.`;
+}
+
+/** With somebody else's agent, who can change what it remembers. `owner`: their name, if it is known. */
+export function memorySharedBy(agentName: string, canChange: boolean, owner: string | null): string {
+  const shared = `Shared by everyone who uses ${agentName}.`;
+  if (canChange) return shared;
+  return owner === null ? `${shared} Only its owners can change it.` : `${shared} ${owner} can change it.`;
+}
+export function memoryPaused(agentName: string): string {
+  return `${agentName} isn’t remembering anything new right now. An admin can switch it back on under Admin → AI model keys. What’s here still works.`;
+}
+
+// Why there are no topics.
+export function memorySorting(agentName: string): string {
+  return `${agentName} is sorting what it remembers. The first time takes a few minutes. Search already finds everything.`;
+}
+export function memoryCantSort(agentName: string): string {
+  return `${agentName} can’t sort what it remembers right now. Search still finds everything.`;
+}
+export function memoryNotSorted(agentName: string): string {
+  return `${agentName} hasn’t sorted what it remembers yet. Search already finds everything.`;
+}
+/** Everything there is was left out on purpose. Not why: that would say what it is about. */
+export function memoryNothingToShow(agentName: string): string {
+  return `Nothing to show here. Search finds everything ${agentName} remembers.`;
+}
+/** Beside the topics. */
+export function memoryStillUnsorted(count: number): string {
+  return count === 1 ? '1 memory isn’t sorted yet. Search finds it.' : `${count} memories aren’t sorted yet. Search finds them.`;
+}
+
+export const MEMORY_TOPICS = 'Topics';
+export const MEMORY_LEFT_OUT =
+  'Drafts, reminders and personal details like health or pay aren’t listed here, but search finds them.';
+export function memoryJustTell(agentName: string): string {
+  return `To add or change something, just tell ${agentName}.`;
+}
+export function memoryAll(agentName: string): string {
+  return `What ${agentName} remembers`;
+}
+export function memoryMore(count: number): string {
+  return `${count} more`;
+}
+export function memoryMoreAbout(thing: string): string {
+  return `More about ${thing}`;
+}
+export function memoryTold(agentName: string): string {
+  return `What ${agentName} told you`;
+}
+/** Under a topic's name: nothing else shows on a phone that a line can be pressed. */
+export const MEMORY_PRESS_TO_FIX = 'Something off? Press it to fix it.';
+export const MEMORY_FINISHED = 'Finished';
+export function memoryNothingHere(agentName: string): string {
+  return `${agentName} doesn’t remember anything here now.`;
+}
+
+export function memorySearchLabel(agentName: string): string {
+  return `Search everything ${agentName} remembers`;
+}
+/** In the empty field. Without the agent's name, which can be too long for it on a phone. */
+export const MEMORY_SEARCH_HINT = 'Search memory';
+export const MEMORY_SEARCH = 'Search';
+export const MEMORY_SEARCHING = 'Searching';
+export const MEMORY_FOUND = 'Found';
+/** What a screen reader hears once a search has answered. */
+export function memoryFoundCount(count: number): string {
+  if (count === 0) return 'Nothing found';
+  return count === 1 ? '1 memory found' : `${count} memories found`;
+}
+export function memoryNotFound(agentName: string, query: string): string {
+  return `${agentName} doesn’t remember anything about “${query}”.`;
+}
+export const MEMORY_SEARCH_DEGRADED = 'Some search features are unavailable. Results may be incomplete.';
+
+/** What a forgotten line says in its place. */
+export const MEMORY_LINE_FORGOTTEN = 'Forgotten.';
+export const MEMORY_NOT_BROUGHT_BACK = 'We couldn’t bring it back. Try again.';
+
+export const MEMORY_RECENTLY_FORGOTTEN = 'Recently forgotten';
+/** No row says how long is left: that can't be promised for each one. */
+export function memoryRecentlyForgottenHelper(agentName: string): string {
+  return `${agentName} no longer uses these. They’re deleted for good after 30 days. The chats they came from stay.`;
+}
+export function memoryEverythingAbout(thing: string): string {
+  return `Everything about “${thing}”`;
+}
+export const MEMORY_WITHOUT_WORDS = 'A memory that wasn’t on this page';

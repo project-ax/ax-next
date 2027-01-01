@@ -52,7 +52,7 @@ export const OBSERVER_RUN_EVENT = 'memory_observer_run';
 
 export const NOTE_FAILED_EVENT = 'memory_note_failed';
 
-/** `memory_forget` and `memory_fix`, told apart by `path`. */
+/** `memory_forget`, `memory_fix`, and a correction that couldn't be taken back, told apart by `path`. */
 export const CHANGE_FAILED_EVENT = 'memory_change_failed';
 
 /**

@@ -1,11 +1,9 @@
 /**
- * The pieces every memory-correction surface shares: the Fix dialog, the
- * Forget dialog, and the receipt that follows either one.
+ * What follows a correction or a Forget in the chat: the receipt with its Undo, and where the keyboard goes.
  *
- * They live outside `FactsMemory` so the rail's "What I learned in this chat"
- * block and "Memories used" under a reply can offer the same Fix and Forget with the
- * same words and the same receipt, instead of growing their own. The words
- * themselves are in `memory-copy.ts`; nothing in this file spells one out.
+ * "What I learned in this chat" and "Memories used" under a reply share it, so that both say the same. The words
+ * themselves are in `memory-copy.ts`; nothing in this file spells one out. The dialog before it is `MemoryDialog`, and the
+ * Memory pages say what became of a line on the line itself (`MemoryLines`).
  *
  * WHY UNDO UN-FORGETS. Undo calls `memory:unforget` (TASK-630), which puts
  * the SAME row back with the provenance it had. It used to re-save the
@@ -25,46 +23,29 @@ import {
   type RefCallback,
   type RefObject,
 } from 'react';
-import { Announcer, Button, ConfirmAction, FormDialog, Inline, Notice, RadioGroup, Stack, Text, TextField } from '@project-ax/ui';
-import { afterDialogCloses } from '@/lib/focus-after-removal';
+import { Announcer, Button, Inline, Notice, Text, toast } from '@project-ax/ui';
 import { takeResolutionFocus } from '@/lib/consent-focus';
+import type { SavedFix } from '@/lib/use-conversation-memory';
 import { workspaceApi, type FactMemoryStatement } from '@/lib/workspace-api';
 import { UNDO_WINDOW_MS } from '@/lib/workspace-types';
 import {
-  MEMORY_FIX_FIELD_LABEL,
-  MEMORY_FIX_REASON_CHANGED,
-  MEMORY_FIX_REASON_CHANGED_HELPER,
-  MEMORY_FIX_REASON_LEGEND,
-  MEMORY_FIX_REASON_NEVER_RIGHT,
-  MEMORY_FIX_REASON_NEVER_RIGHT_HELPER,
-  MEMORY_FIX_SAVE,
-  MEMORY_FIX_SAVE_FAILED,
-  MEMORY_FIX_TITLE,
   MEMORY_FIX_UNDO_FAILED,
   MEMORY_FIX_UNDONE,
-  MEMORY_FORGET,
-  MEMORY_FORGET_FAILED,
-  MEMORY_FORGET_TITLE,
   MEMORY_FORGOTTEN,
   MEMORY_RESTORED,
   MEMORY_UNDO,
   MEMORY_UNDO_FAILED,
   MEMORY_UNDO_RETRY,
   MEMORY_UPDATED,
-  memoryFixHelper,
-  memoryForgetHelper,
-  memoryStatementText,
   memoryUndoFixLabel,
   memoryUndoLabel,
   memoryUndoSecondsLeft,
   memoryUndoTime,
-  type MemoryFixReason,
-  type MemoryVisibility,
 } from './memory-copy';
 
 /**
  * The receipt's two landing places, owned by `useMemoryReceipt` and handed to
- * the `MemoryReceipt` it draws (and to the dialogs, for `outcomeLine`).
+ * the `MemoryReceipt` it draws (and to the dialog, for `outcomeLine`).
  */
 export interface MemoryLandings {
   /** The receipt's Notice: whether the receipt holds focus, and where the retry button is. */
@@ -74,16 +55,16 @@ export interface MemoryLandings {
 }
 
 /**
- * Where keyboard focus goes when a Fix or Forget dialog closes (TASK-644).
+ * Where keyboard focus goes when the memory dialog closes (TASK-644).
  *
- * THE BUG. The dialogs are opened from state, so the dialog shell
+ * THE BUG. The dialog is opened from state, so the dialog shell
  * hands focus back to the button that opened them —
  * which is right for Cancel and Escape, where that button is still there. A
- * SAVE takes it away: "Memories used" swaps the row's Fix for a badge, the rail
+ * SAVE takes it away: "Memories used" swaps the row's Fix for a badge, and the rail
  * re-keys the row to the fixed memory's new id (or, on Forget, draws the
- * receipt in its place), and the Memory tab re-reads its list. The opener is
- * detached by the time the dialog closes, and focus fell to `<body>` — with a
- * ten-second Undo that is then a blind crawl away.
+ * receipt in its place). The opener is detached by the time the dialog closes,
+ * and focus fell to `<body>` — with a ten-second Undo that is then a blind
+ * crawl away.
  *
  * WHERE IT LANDS: on the receipt's outcome line, not on Undo — the same call
  * the approval cards made (`consent-focus.ts`, TASK-427). Focus on Undo would
@@ -91,15 +72,14 @@ export interface MemoryLandings {
  * it back. The outcome line is inert (`tabIndex={-1}`), a screen reader reads
  * what happened, and Undo is the very next Tab stop.
  *
- * Only a close that FOLLOWS a save lands there — `arm()` is called just
- * before `onSaved` / `onForgotten`. Any other close (Cancel, Escape, a click
+ * Only a close that FOLLOWS a save lands there: it calls `arm()`. Any other close (Cancel, Escape, a click
  * outside) is left to the opener restore. And if the surface drew no outcome
  * line (the ref is empty), this steps aside rather than guess.
  *
  * `outcomeLine` is the receipt's outcome line; a surface draws at most one
  * receipt at a time.
  */
-function useLandOnOutcome(outcomeLine: RefObject<HTMLElement | null> | undefined) {
+export function useLandOnOutcome(outcomeLine: RefObject<HTMLElement | null> | undefined) {
   const armed = useRef(false);
   const arm = useCallback(() => {
     armed.current = true;
@@ -108,7 +88,7 @@ function useLandOnOutcome(outcomeLine: RefObject<HTMLElement | null> | undefined
     armed.current = false;
   }, []);
   // Run once the dialog has closed and focus has gone back to the opener: a save took the opener away, so the landing
-  // goes to the receipt's outcome line instead (FormDialog's `onClosed`, or `afterDialogCloses` for ConfirmAction).
+  // goes to the receipt's outcome line instead (FormDialog's `onClosed`).
   const landNow = useCallback(() => {
     if (!armed.current) return;
     armed.current = false;
@@ -118,153 +98,6 @@ function useLandOnOutcome(outcomeLine: RefObject<HTMLElement | null> | undefined
   return { arm, disarm, landNow };
 }
 
-export function MemoryFixDialog({
-  target,
-  agentId,
-  visibility,
-  onClose,
-  onSaved,
-  outcomeLine,
-}: {
-  target: FactMemoryStatement | null;
-  agentId: string;
-  visibility: MemoryVisibility;
-  onClose: () => void;
-  /**
-   * The receipt's outcome line, `useMemoryReceipt().landings.outcomeLine`:
-   * focus lands there once a save closes the dialog (TASK-644).
-   */
-  outcomeLine?: RefObject<HTMLElement | null>;
-  /**
-   * Called once the fix is saved, with the answer to "What happened?" and
-   * the fixed memory's new id and value. A fix writes a NEW row and closes
-   * the old one, so a surface that keeps the row on screen (the rail block,
-   * TASK-627) needs both to redraw it; the Memory tab just re-reads.
-   */
-  onSaved: (reason: MemoryFixReason, saved: { id: string; value: string }) => void;
-}) {
-  const [value, setValue] = useState('');
-  const [reason, setReason] = useState<MemoryFixReason>('changed');
-  const land = useLandOnOutcome(outcomeLine);
-  const { disarm } = land;
-
-  useEffect(() => {
-    if (target !== null) {
-      setValue(target.value);
-      // A new memory is a new question: never carry the last answer over.
-      setReason('changed');
-      disarm();
-    }
-  }, [target, disarm]);
-
-  async function save() {
-    if (target === null) return;
-    const saved = await workspaceApi.correctMemory(agentId, {
-      id: target.id,
-      about: target.about,
-      relation: target.relation,
-      value,
-      reason,
-    });
-    // Armed before the close: the landing runs from `onClosed`, once focus has gone back to the (by then detached) opener.
-    land.arm();
-    onSaved(reason, { id: saved.id, value });
-  }
-
-  return (
-    <FormDialog
-      open={target !== null}
-      onOpenChange={(open) => {
-        if (!open) onClose();
-      }}
-      size="md"
-      title={MEMORY_FIX_TITLE}
-      description={memoryFixHelper(visibility)}
-      submitLabel={MEMORY_FIX_SAVE}
-      submitDisabled={value.trim() === ''}
-      onSubmit={save}
-      errorMessage={() => MEMORY_FIX_SAVE_FAILED}
-      onClosed={land.landNow}
-    >
-      <Stack>
-        <TextField label={MEMORY_FIX_FIELD_LABEL} value={value} onChange={setValue} />
-        <RadioGroup
-          label={MEMORY_FIX_REASON_LEGEND}
-          value={reason}
-          onChange={setReason}
-          options={[
-            { value: 'changed', label: MEMORY_FIX_REASON_CHANGED, description: MEMORY_FIX_REASON_CHANGED_HELPER },
-            { value: 'never-right', label: MEMORY_FIX_REASON_NEVER_RIGHT, description: MEMORY_FIX_REASON_NEVER_RIGHT_HELPER },
-          ]}
-        />
-      </Stack>
-    </FormDialog>
-  );
-}
-
-export function MemoryForgetDialog({
-  target,
-  agentId,
-  visibility,
-  onClose,
-  onForgotten,
-  outcomeLine,
-}: {
-  target: FactMemoryStatement | null;
-  agentId: string;
-  visibility: MemoryVisibility;
-  onClose: () => void;
-  /** Called with the row that is now forgotten, so the caller can offer Undo. */
-  onForgotten: (row: FactMemoryStatement) => void;
-  /**
-   * The receipt's outcome line, `useMemoryReceipt().landings.outcomeLine`:
-   * focus lands there once a save closes the dialog (TASK-644).
-   */
-  outcomeLine?: RefObject<HTMLElement | null>;
-}) {
-  const land = useLandOnOutcome(outcomeLine);
-  const { disarm, landNow } = land;
-
-  useEffect(() => {
-    if (target !== null) disarm();
-  }, [target, disarm]);
-
-  async function forget() {
-    if (target === null) return;
-    await workspaceApi.forgetMemory(agentId, [target.id]);
-    land.arm();
-    onForgotten(target);
-    // The row, and the button that opened this, leave with the forget; focus lands on the receipt's outcome
-    // line (TASK-644) once the confirmation has closed.
-    afterDialogCloses(landNow);
-  }
-
-  return (
-    <ConfirmAction
-      open={target !== null}
-      onOpenChange={(open) => {
-        if (!open) onClose();
-      }}
-      title={MEMORY_FORGET_TITLE}
-      description={`${target === null ? '' : `“${memoryStatementText(target)}” — `}${memoryForgetHelper(visibility)}`}
-      confirmLabel={MEMORY_FORGET}
-      errorMessage={() => MEMORY_FORGET_FAILED}
-      onConfirm={forget}
-    />
-  );
-}
-
-/**
- * A saved Fix: the row it corrected (`row`), and the row it wrote in that
- * row's place (`id`, `value`). The receipt keeps both so Undo can name the two
- * rows `memory:uncorrect` needs, and a surface can redraw the old one.
- */
-export interface MemoryFix {
-  row: FactMemoryStatement;
-  id: string;
-  value: string;
-}
-
 /**
  * What just happened to a memory. One at a time: a new correction replaces the
  * previous receipt, the way a second approval replaces the first one's toast.
@@ -272,8 +105,8 @@ export interface MemoryFix {
 export type MemoryReceiptState =
   | { kind: 'forgotten'; row: FactMemoryStatement; since: number; status: 'idle' | 'undoing' }
   | { kind: 'undo-failed'; row: FactMemoryStatement; status: 'idle' | 'undoing' }
-  | { kind: 'updated'; fix: MemoryFix; since: number; status: 'idle' | 'undoing' }
-  | { kind: 'fix-undo-failed'; fix: MemoryFix; status: 'idle' | 'undoing' }
+  | { kind: 'updated'; fix: SavedFix; since: number; status: 'idle' | 'undoing' }
+  | { kind: 'fix-undo-failed'; fix: SavedFix; status: 'idle' | 'undoing' }
   | { kind: 'restored'; rowId: string; since: number }
   | { kind: 'fix-undone'; rowId: string; since: number };
 
@@ -290,8 +123,8 @@ interface Landing {
 }
 
 /**
- * How long a landing waits for its row to be drawn (the Memory tab re-reads
- * its list after an Undo). Past this, focus stays on the heading.
+ * How long a landing waits for its row to be drawn, where a surface re-reads
+ * its list after an Undo. Past this, focus stays on the heading.
  */
 const LAND_WAIT_MS = 5_000;
 
@@ -310,13 +143,13 @@ function firstDrawn(drawn: ReadonlyMap<string, ReadonlySet<HTMLElement>>, ids: r
 }
 
 /** The rows a receipt that runs out while it has focus hands focus to. */
-function rowsAfterExpiry(r: MemoryReceiptState): string[] {
+function rowsAfterExpiry(r: MemoryReceiptState, keepsForgotten: boolean): string[] {
   switch (r.kind) {
-    // A forgotten row leaves the list with its receipt: nothing to land on.
+    // A forgotten row leaves the list with its receipt: nothing to land on. Unless the list keeps it.
     case 'forgotten':
     case 'undo-failed':
-      return [];
-    // The fixed row, under its new id (rail, Memory tab) or its old one ("Memories used").
+      return keepsForgotten ? [r.row.id] : [];
+    // The fixed row, under its new id (rail) or its old one ("Memories used").
     case 'updated':
     case 'fix-undo-failed':
       return [r.fix.id, r.fix.row.id];
@@ -334,16 +167,35 @@ function isUndoFailed(
 }
 
 /**
+ * Says on the page that an Undo didn't work, unless the list is in sight: that
+ * says it too, with a way to try again. Whoever closed it believes that it was
+ * undone. Opened again, the list takes over.
+ */
+export function useSayUndoFailed(isInSight: boolean): (said: string) => void {
+  const inSight = useRef(false);
+  /** The failures said on the page. */
+  const failures = useRef<string[]>([]);
+  useEffect(() => {
+    inSight.current = isInSight;
+    if (isInSight) failures.current.splice(0).forEach((id) => toast.dismiss(id));
+    return () => {
+      inSight.current = false;
+    };
+  }, [isInSight]);
+  return useCallback((title: string) => {
+    if (!inSight.current) failures.current.push(toast.show({ title, tone: 'danger' }));
+  }, []);
+}
+
+/**
  * The receipt and its clock, for a surface that offers Fix and Forget.
  *
  * `onChanged` runs after any write that changed what is in memory (either
  * Undo), so the surface can re-read. `onFixUndone` runs once a Fix's Undo has
  * worked, for a surface that keeps rows on screen itself (the rail block, the
- * list under a reply) and has to put the old row back by hand. `element` is the receipt
- * drawn for the Memory tab (pinned to the bottom of the scroll area); a
- * surface with other room — the rail, a popover — renders
- * `MemoryReceipt` itself from `receipt`, `now`, `undo`, `undoFix` and
- * `landings`. Every surface registers each row's words with `rowRef(id)`.
+ * list under a reply) and has to put the old row back by hand, and
+ * `onForgetUndone` once a Forget's has. A surface renders `MemoryReceipt`
+ * itself from `receipt`, `now`, `undo`, `undoFix` and `landings`. Every surface registers each row's words with `rowRef(id)`.
  *
  * WHY A FIX'S UNDO UN-CORRECTS (TASK-634). A Fix wrote a new row and closed
  * the old one. Undo calls `memory:uncorrect`, which retracts the new row and
@@ -354,9 +206,12 @@ export function useMemoryReceipt(
   agentId: string,
   onChanged: () => void,
   options?: {
-    onFixUndone?: (fix: MemoryFix) => void;
-    /** Runs when a Fix's Undo didn't work, also if the surface has gone by then. Pass a stable function. */
-    onFixUndoFailed?: () => void;
+    onFixUndone?: (fix: SavedFix) => void;
+    onForgetUndone?: (row: FactMemoryStatement) => void;
+    /** Runs when an Undo didn't work, also if the surface has gone by then, with what there is to say. */
+    onUndoFailed?: (said: string) => void;
+    /** The list keeps a forgotten row, and says so on it: focus lands there once the receipt runs out. */
+    keepsForgotten?: boolean;
     /**
      * The surface's list heading (TASK-651): where focus lands when the
      * receipt holds focus and goes away under it — an Undo, or its ten seconds
@@ -371,7 +226,9 @@ export function useMemoryReceipt(
   const [receipt, setReceipt] = useState<MemoryReceiptState | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const onFixUndone = options?.onFixUndone;
-  const onFixUndoFailed = options?.onFixUndoFailed;
+  const onForgetUndone = options?.onForgetUndone;
+  const onUndoFailed = options?.onUndoFailed;
+  const keepsForgotten = options?.keepsForgotten ?? false;
   const headingRef = options?.heading;
 
   /*
@@ -483,11 +340,11 @@ export function useMemoryReceipt(
     }
     if (now - receipt.since >= UNDO_WINDOW_MS) {
       if (holdsFocus()) {
-        landing.current = { rows: rowsAfterExpiry(receipt), retry: false, wait: false };
+        landing.current = { rows: rowsAfterExpiry(receipt, keepsForgotten), retry: false, wait: false };
       }
       setReceipt(null);
     }
-  }, [receipt, now, holdsFocus]);
+  }, [receipt, now, holdsFocus, keepsForgotten]);
 
   // Every receipt starts its clock and `now` together, so its first paint never
   // counts from a stale `now` (it would read "73s" for a frame).
@@ -503,7 +360,7 @@ export function useMemoryReceipt(
     [start],
   );
   const updated = useCallback(
-    (fix: MemoryFix) => start((since) => ({ kind: 'updated', fix, since, status: 'idle' })),
+    (fix: SavedFix) => start((since) => ({ kind: 'updated', fix, since, status: 'idle' })),
     [start],
   );
 
@@ -532,23 +389,26 @@ export function useMemoryReceipt(
           : r,
       );
       try {
-        // An empty `restored` means the row was no longer forgotten (a retry
-        // after a lost response, a second tab) — it IS in effect, so the
-        // receipt tells the truth, and the re-read below shows the rest.
+        // An empty `restored` means the row wasn't forgotten any more: a retry
+        // after a lost response, a second tab. It is in effect then, as the
+        // receipt says. (Not so if somebody saved it once more since, and then
+        // fixed that one. The answer doesn't tell.)
         await workspaceApi.unforgetMemory(agentId, [row.id]);
         landAfterUndo(held, row.id, true);
         start((since) => ({ kind: 'restored', rowId: row.id, since }));
+        onForgetUndone?.(row);
         onChanged();
       } catch {
         landAfterUndo(held, row.id, false);
         setReceipt({ kind: 'undo-failed', row, status: 'idle' });
+        onUndoFailed?.(MEMORY_UNDO_FAILED);
       }
     },
-    [agentId, onChanged, start, holdsFocus, landAfterUndo],
+    [agentId, onChanged, onForgetUndone, onUndoFailed, start, holdsFocus, landAfterUndo],
   );
 
   const undoFix = useCallback(
-    async (fix: MemoryFix) => {
+    async (fix: SavedFix) => {
       const held = holdsFocus();
       setReceipt((r) =>
         r !== null && (r.kind === 'updated' || r.kind === 'fix-undo-failed')
@@ -558,7 +418,7 @@ export function useMemoryReceipt(
       try {
         // `undone: false` means the fix was already taken back (a retry after
         // a lost response) — the old row IS in effect, so the receipt says so.
-        await workspaceApi.uncorrectMemory(agentId, { id: fix.id, restore: fix.row.id });
+        await workspaceApi.uncorrectMemory(agentId, { saved: fix.saved });
         landAfterUndo(held, fix.row.id, true);
         start((since) => ({ kind: 'fix-undone', rowId: fix.row.id, since }));
         onFixUndone?.(fix);
@@ -566,22 +426,11 @@ export function useMemoryReceipt(
       } catch {
         landAfterUndo(held, fix.row.id, false);
         setReceipt({ kind: 'fix-undo-failed', fix, status: 'idle' });
-        onFixUndoFailed?.();
+        onUndoFailed?.(MEMORY_FIX_UNDO_FAILED);
       }
     },
-    [agentId, onChanged, onFixUndone, onFixUndoFailed, start, holdsFocus, landAfterUndo],
+    [agentId, onChanged, onFixUndone, onUndoFailed, start, holdsFocus, landAfterUndo],
   );
-
-  const element =
-    receipt === null ? null : (
-      <MemoryReceipt
-        receipt={receipt}
-        now={now}
-        landings={landings}
-        onUndo={(row) => void undo(row)}
-        onUndoFix={(fix) => void undoFix(fix)}
-      />
-    );
 
   /*
     WHAT IS SAID OUT LOUD, AND BY WHOM — each outcome once (TASK-651).
@@ -607,7 +456,7 @@ export function useMemoryReceipt(
     </Announcer>
   );
 
-  return { receipt, now, forgotten, updated, undo, undoFix, element, announcer, landings, rowRef };
+  return { receipt, now, forgotten, updated, undo, undoFix, announcer, landings, rowRef };
 }
 
 /**
@@ -630,7 +479,7 @@ export function MemoryReceipt({
   /** `useMemoryReceipt().landings`: the hook reads focus and lands through these. */
   landings: MemoryLandings;
   onUndo: (row: FactMemoryStatement) => void;
-  onUndoFix: (fix: MemoryFix) => void;
+  onUndoFix: (fix: SavedFix) => void;
 }) {
   if (receipt.kind === 'restored' || receipt.kind === 'fix-undone') {
     // Said by the hook's `announcer`, not here (TASK-651): see `useMemoryReceipt`.

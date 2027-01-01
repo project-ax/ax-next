@@ -34,9 +34,9 @@ import {
   MEMORY_UNDO,
   MEMORY_UNDO_RETRY,
   memoryChangeUndoLabel,
-  memoryStatementText,
   type AgentLine,
 } from './memory-copy';
+import { memoryText } from './memory-text';
 
 /** The Undo of a change, once it was pressed. */
 interface Undoing {
@@ -68,7 +68,9 @@ async function takeBack(
       return { rest: left.length === ids.length ? rest : left };
     }
     case 'fixed': {
-      const { undone } = await workspaceApi.uncorrectMemory(agentId, { id: idOf(after), restore: idOf(before[0]) });
+      const { undone } = await workspaceApi.uncorrectMemory(agentId, {
+        saved: [{ id: idOf(after), replaced: [idOf(before[0])] }],
+      });
       return { hasWorked: undone };
     }
     case 'saved':
@@ -270,7 +272,7 @@ function Change({
         </Text>
         {shown.map((row, i) => (
           <Text key={row.id} ref={i === shown.length - 1 ? lastRow : undefined}>
-            {memoryStatementText(row)}
+            {memoryText(row)}
           </Text>
         ))}
       </Stack>

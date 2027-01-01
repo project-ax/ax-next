@@ -9,8 +9,6 @@ import type {
   AgentConnectorTool,
   AgentConnectorToolsRead,
   AgentRailData,
-  FactMemoryPage,
-  FactMemoryStatement,
 } from '@/lib/workspace-types';
 import type { Answers } from '../lib/answers';
 import { ago, DAY, HOUR } from '../lib/clock';
@@ -220,36 +218,6 @@ export const appsAnswers: Answers = {
     approvals: [],
   } satisfies AgentAppsRead,
   [`GET /api/workspace/agents/${JUNIPER}/connectors`]: connectorsAnswers[`GET /api/workspace/agents/${JUNIPER}/connectors`]!,
-};
-
-const fact = (id: string, about: string, relation: string, value: string, days: number): FactMemoryStatement => ({
-  id,
-  about,
-  relation,
-  value,
-  when: ago(days * DAY),
-  kind: 'world',
-  savedBy: 'agent',
-});
-
-export const memoryAnswers: Answers = {
-  [`POST /api/workspace/agents/${JUNIPER}/memory/recall`]: {
-    statements: [
-      { ...fact('fact-tone', 'Sam', 'prefers', 'short emails with no exclamation marks', 2), kind: 'opinion', savedBy: 'person' },
-      fact('fact-launch', 'Scheduling page', 'launch_date', 'December 18', 3),
-      { ...fact('fact-price', 'Scheduling page', 'price', 'not final until Ines signs it off', 5), audience: 'shared' },
-      fact(
-        'fact-offsite',
-        'Offsite',
-        'needs',
-        'a room for forty people, step-free access, a kitchen we can use ourselves, and a train station within a twenty-minute walk',
-        9,
-      ),
-      fact('fact-support', 'Support inbox', 'answered_by', 'Theo in the morning and Noor in the afternoon', 21),
-    ],
-    degraded: [],
-    visibility: 'personal',
-  } satisfies FactMemoryPage,
 };
 
 const provided = (defaultRoutineId: string, name: string, state: Partial<AgentDefaultState> = {}): AgentDefaultState => ({

@@ -99,6 +99,7 @@ export {
 } from './evidence.js';
 export { MEMORY_CONVERSATION_ACTIVITY_HOOK } from './activity.js';
 export { MEMORY_RECALL_RECEIPTS_HOOK } from './recall-receipts.js';
+export { MEMORY_FORGET_THING_HOOK, MEMORY_PAGES_HOOK } from './pages-hooks.js';
 export { DEFAULT_RECALL_LIMIT } from './types.js';
 export type {
   MemoryStatement,
@@ -115,6 +116,10 @@ export type {
   MemoryUnforgetOutput,
   MemoryUncorrectInput,
   MemoryUncorrectOutput,
+  PageMemory,
+  MemoryPagesOutput,
+  MemoryForgetThingInput,
+  MemoryForgetThingOutput,
   MemoryStatusInput,
   MemoryStatusOutput,
   MemoryConversationActivity,

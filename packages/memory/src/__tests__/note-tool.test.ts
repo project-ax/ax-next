@@ -41,6 +41,7 @@ import {
   engineRecall,
   engineRecord,
   eventsNamed,
+  fixWithReason,
   makeMemoryHarness,
   messageComesIn,
   nextMessage,
@@ -2227,10 +2228,7 @@ describe('a note and what the person asked for', () => {
       expect(await note(h, HOME, channel)).toEqual({ ok: true });
       const [saved] = await scanFacts(h.bus, own, {});
       await aMoment();
-      const fixed = await h.correct(
-        { id: saved!.id, about: 'priya', relation: 'lives in', value: 'Seattle, Washington', reason: 'never-right' },
-        own,
-      );
+      const fixed = await fixWithReason(h, { id: saved!.id, about: 'priya', relation: 'lives in', value: 'Seattle, Washington', reason: 'never-right' }, own);
       await aMoment();
       await h.forget({ ids: [fixed.id] }, own);
       await aMoment();
@@ -2769,7 +2767,7 @@ describe('a note and what the person asked for', () => {
     it('and so is one of a value marked never right, though a hidden row of the agent says it', async () => {
       const { h } = await withStorage();
       const id = await stored(h, 'Denver', 'human');
-      await h.correct({ id, ...DENVER, value: 'Boston', reason: 'never-right' });
+      await fixWithReason(h, { id, ...DENVER, value: 'Boston', reason: 'never-right' });
       await aMoment();
       await stored(h, 'Denver', 'agent');
       expect(await profile(h)).toEqual(['Boston']);
@@ -2898,7 +2896,7 @@ describe('a note and what the person asked for', () => {
       const { h } = await withStorage();
       const { id } = await h.remember(ACME);
       await aMoment();
-      await h.correct({ id, ...GLOBEX, reason: 'never-right' });
+      await fixWithReason(h, { id, ...GLOBEX, reason: 'never-right' });
       await aMoment();
 
       expect(await noteAfterAsking(h, ACME, h.ctx({ conversationId: CONV }))).toEqual({ ok: true });

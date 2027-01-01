@@ -67,7 +67,7 @@ host:
 # ─── Memory ───────────────────────────────────────────────────────
 # `host.preset: memory` is pinned in the host block above.
 # memory.exports is OPTIONAL. Left empty, facts memory renders and runs:
-# recall and the Memory tab work, but runner pods get no read-only `/memory`
+# recall and the Memory page work, but runner pods get no read-only `/memory`
 # view. Set BOTH fields (both-or-neither) when you want that view:
 #
 #   >>> OPTIONAL EDIT: provision a SEPARATE Filestore instance/share for
@@ -76,7 +76,8 @@ host:
 #   exportPath as `sandbox.filestore.*` (the agents' /files home, below). See deploy/GKE.md
 #   ("Memory: facts memory is the default") for the walkthrough, including
 #   the credential you still need (provider:openrouter, via Admin → AI model
-#   keys).
+#   keys), and the optional one (provider:anthropic) that sorts the Memory
+#   page into topics.
 memory:
   exports:
     server: ""        # optional: your memory Filestore instance IP
