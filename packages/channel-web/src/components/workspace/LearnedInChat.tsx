@@ -44,8 +44,6 @@ import {
   LEARNED_STATUS_SAVE_FAILED,
   LEARNED_STATUS_READ_FAILED,
   MEMORY_FIX,
-  MEMORY_FIX_UNDONE,
-  MEMORY_RESTORED,
   learnedHelper,
   learnedMore,
   learnedNewBadge,
@@ -267,16 +265,9 @@ export function LearnedInChat({
                     ),
                   };
                 }
-                const mine = current !== null && receiptRowId === statement.id;
-                const note =
-                  mine && (current.kind === 'restored' || current.kind === 'fix-undone')
-                    ? current.kind === 'restored'
-                      ? MEMORY_RESTORED
-                      : MEMORY_FIX_UNDONE
-                    : null;
-                // A fix keeps its row (in its new form) and offers Undo under it.
+                // A fix keeps its row (in its new form) and offers Undo under it. What an Undo brought back says so there.
                 const below =
-                  mine && (current.kind === 'updated' || current.kind === 'fix-undo-failed') ? (
+                  current !== null && receiptRowId === statement.id ? (
                     <MemoryReceipt
                       receipt={current}
                       now={receipt.now}
@@ -292,7 +283,6 @@ export function LearnedInChat({
                       learned={r}
                       titleRef={receipt.rowRef(statement.id)}
                       now={now}
-                      note={note}
                       below={below}
                       source={
                         statement.sourceTurnId === undefined
@@ -462,7 +452,6 @@ function LearnedLine({
   learned,
   titleRef,
   now,
-  note,
   source,
   onJump,
   below,
@@ -472,7 +461,6 @@ function LearnedLine({
   /** The row's words: where focus lands after an Undo (`useMemoryReceipt().rowRef`). */
   titleRef?: Ref<HTMLElement>;
   now: number;
-  note: string | null;
   /** A receipt that belongs under the row (a fix's Undo). */
   below: React.ReactNode;
   /** The row's source turn, when that turn is in the thread on screen. */
@@ -533,8 +521,6 @@ function LearnedLine({
             <Text inline role="meta" spoken="">{' · '}</Text>
           )}
           {arrivedAt !== null && <Timestamp value={arrivedAt} now={new Date(now)} />}
-          {/* Said out loud by the receipt's announcer, not here (TASK-651). */}
-          {note !== null && <>{' '}{note}</>}
         </>
       }
       trailing={

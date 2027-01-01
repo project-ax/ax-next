@@ -594,7 +594,8 @@ describe('LearnedInChat — Fix, Forget, Undo', () => {
     // The receipt follows the row back: it sits on the original, which offers Fix again.
     const row = screen.getByText(memoryText(original)).closest('li');
     expect(row).not.toBeNull();
-    expect(within(row!).getByText(MEMORY_FIX_UNDONE, VISIBLE)).toBeTruthy();
+    // Not in the line under its words: that one is cut where the row ends.
+    expect(within(row!).getByText(MEMORY_FIX_UNDONE, VISIBLE).closest('[data-part="meta"]')).toBeNull();
     expect(
       within(row!).getByRole('button', { name: memoryFixLabel(memoryText(original)) }),
     ).toBeTruthy();
@@ -633,7 +634,9 @@ describe('LearnedInChat — Fix, Forget, Undo', () => {
     expect(outcome.compareDocumentPosition(undo) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
     fireEvent.click(undo);
-    expect(await screen.findByText(MEMORY_RESTORED, VISIBLE)).toBeTruthy();
+    const back = await screen.findByText(MEMORY_RESTORED, VISIBLE);
+    expect(back.closest('li')).toBe(screen.getByText(text).closest('li'));
+    expect(back.closest('[data-part="meta"]')).toBeNull();
     // The same memory comes back (TASK-630's un-forget), so the row keeps its id.
     expect(unforget).toHaveBeenCalledWith('a1', ['a']);
     expect(screen.getByText(text)).toBeTruthy();
