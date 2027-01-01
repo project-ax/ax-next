@@ -6300,9 +6300,15 @@ export function runFactsContract(label: string, factory: FactsBackendFactory): v
 
       it('two retracted one after the other, newest first, settle again as they were', async () => {
         const home = { about: 'user', relation: 'lives_in', slot: 'lives_in' };
-        const austin = await recordOne({ ...home, value: 'Austin', when: JAN });
-        const boston = await recordOne({ ...home, value: 'Boston', when: JUN });
-        const denver = await recordOne({ ...home, value: 'Denver', when: SEP, provenance: 'human' });
+        // ONE batch: two `record` calls in the same millisecond would replay in random-id order.
+        const { records } = await record({
+          statements: [
+            { ...home, value: 'Austin', when: JAN },
+            { ...home, value: 'Boston', when: JUN },
+            { ...home, value: 'Denver', when: SEP, provenance: 'human' },
+          ],
+        });
+        const [austin, boston, denver] = [records[0]!, records[1]!, records[2]!];
         const all = [austin.id, boston.id, denver.id];
         const before = await Promise.all(all.map((id) => historyRow(id)));
 
