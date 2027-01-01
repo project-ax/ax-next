@@ -245,9 +245,9 @@ export function thingsOnOffer({ doc, rows }: Pick<Pass, 'doc' | 'rows'>): PageTh
  * doesn't know: to the thing that has most of them, and of two with as many to the one
  * that has the newest. About none only when none of them has a thing.
  *
- * One in neither waits, and that is no work: one of the others has no place yet, or
- * their thing can't be offered now. Or the model would have to be asked, and nobody
- * can name whom it is about.
+ * One in neither waits, and that is no work: no thing of the others can be offered now,
+ * and one of them has a thing or no place yet. Or the model would have to be asked, and
+ * nobody can name whom it is about.
  */
 export function toPutAside(
   doc: PagesDoc,
