@@ -781,6 +781,30 @@ describe('a name from what a person corrected', () => {
     expect(await w.page()).toMatchObject({ [JOB]: ['About by bike.', 'About Corvane Systems.'] });
   });
 
+  it('the writer gets it after what was noted before it, also when that is about a day to come', async () => {
+    const w = await world([]);
+    const launch = new Date(Date.now() + 57 * 24 * HOUR).toISOString();
+    const note = async (relation: string, value: string, when = launch): Promise<void> => {
+      w.know(value, { page: CUSTOMER, thing: 'Tanager' });
+      await engineRecord(w.h.bus, w.ctx, [{ about: 'tanager', relation, value, when, ownerUserId: ALICE }]);
+    };
+    await note('launch', 'due February 26');
+    await note('launch_date', 'February 26, 2027');
+    await w.sort();
+    const FIXED = 'The launch is due March 5.';
+    w.know(FIXED, { page: CUSTOMER, thing: 'Tanager' });
+    await w.correct(['due February 26'], FIXED);
+    await w.sort();
+    const calls = w.calls();
+    // All of that can be over within a millisecond.
+    await aMoment();
+    await note('budget', '20k', new Date().toISOString());
+    await w.sort();
+    const write = w.asked(calls).find(({ step }) => step === 'write')!;
+    expect(write.values).toEqual(['February 26, 2027', FIXED, '20k']);
+    expect(write.user).toContain(`, for ${launch.slice(0, 10)} tanager: launch date: February 26, 2027`);
+  });
+
   describe('and Undo', () => {
     it('before the pass, everything is as it was', async () => {
       const w = await atWork();

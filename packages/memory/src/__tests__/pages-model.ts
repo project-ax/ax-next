@@ -33,7 +33,7 @@ const STEPS: readonly [Step, string][] = [
   ['look', 'You check what a memory page says'],
 ];
 
-const NOTE = /^\[(\d+)\] \d{4}-\d{2}-\d{2} (.*)$/;
+const NOTE = /^\[(\d+)\] \d{4}-\d{2}-\d{2}(?:, for \d{4}-\d{2}-\d{2})? (.*)$/;
 const LISTED = new RegExp(`^\\[\\d+\\] (.+?) \\((?:${topicsFor('own').map(({ name }) => name).join('|')})\\)`);
 const OPENED = /^<thing (?:n="\d+" )?name="(.*?)"/;
 

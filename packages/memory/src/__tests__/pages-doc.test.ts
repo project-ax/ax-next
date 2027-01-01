@@ -11,6 +11,7 @@ import {
   fileNew,
   forgotThing,
   isTold,
+  newestFirst,
   pageRows,
   partThings,
   readPagesDoc,
@@ -152,6 +153,22 @@ describe('a thing with only search-only memories left', () => {
 });
 
 describe('what there is to do', () => {
+  it('the newest is the one that was noted last, whatever day it is about', () => {
+    const rows = pageRows([
+      // About a day to come: it counts from when it was noted.
+      row('ahead', 3, 'tanager | launch_date | February 26', { when: '2027-02-26T09:00:00.000Z' }),
+      row('fix', 5, 'tanager | launch | March 5'),
+      // Told later about a day that has passed: as before, that day counts.
+      row('past', 9, 'tanager | outage | on December 3', { when: day(2) }),
+      // Noted in one go: the day it is about decides, then the id.
+      row('b', 7, 'tanager | demo | in May', { when: '2027-05-01T09:00:00.000Z' }),
+      row('a', 7, 'tanager | review | in June', { when: '2027-06-01T09:00:00.000Z' }),
+      row('c', 7, 'tanager | party | in May', { when: '2027-05-01T09:00:00.000Z' }),
+    ]);
+    const order = ['a', 'c', 'b', 'fix', 'ahead', 'past'];
+    for (const ids of [order, [...order].reverse(), [...order].sort()]) expect(newestFirst(ids, rows)).toEqual(order);
+  });
+
   it('new ones come newest first, and only what changed is written again', () => {
     const more = [row('e', 5, 'priya | role | designer'), row('f', 6, 'priya | likes | tea')];
     expect(workIn(doc, open({}, more))).toEqual({ ...NOTHING, fresh: ['f', 'e'] });

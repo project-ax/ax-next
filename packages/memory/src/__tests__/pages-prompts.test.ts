@@ -466,6 +466,56 @@ describe('what the writer sends', () => {
   });
 });
 
+describe('a note about a day to come', () => {
+  const AHEAD = row('id-x', 4, 'harrow | launch_date | in spring', { when: '2027-02-26T09:00:00.000Z' });
+  const BEFORE = row('id-y', 4, 'harrow | outage | for an hour', { when: '2026-12-03T09:00:00.000Z' });
+  const TODAYS = row('id-z', 4, 'harrow | seats | twelve', { when: '2026-12-05T23:00:00.000Z' });
+  const look = (notes: typeof NOTES) => lookPrompt([{ name: 'Harrow', sentences: [{ text: 'It is fine.', notes }] }], OWN);
+  const says = (text: string, notes: number[]) => JSON.stringify({ sentences: [{ text, notes }] });
+
+  it('the writer and the second look get both days, and a word on which one is later', () => {
+    for (const ask of [(notes: typeof NOTES) => writePrompt(HARROW, notes, OWN), look]) {
+      const { system, user } = ask([AHEAD, BEFORE, TODAYS]);
+      expect(user.split('\n').filter((line) => line.startsWith('['))).toEqual([
+        '[1] 2026-12-05, for 2027-02-26 harrow: launch date: in spring',
+        '[2] 2026-12-03 harrow: outage: for an hour',
+        '[3] 2026-12-05 harrow: seats: twelve',
+      ]);
+      const plain = ask([BEFORE, TODAYS]).system;
+      expect(plain).toBe(ask([]).system);
+      expect(system).not.toBe(plain);
+      // One sentence more, and nothing else.
+      const [at, more] = [[...system].findIndex((letter, n) => letter !== plain[n]), system.length - plain.length];
+      expect(system.slice(0, at) + system.slice(at + more)).toBe(plain);
+      expect(system.slice(at, at + more).trim()).toMatch(/^When a note has two dates, [^.]*\.$/);
+    }
+  });
+
+  it('the others get the day it is about, as before', () => {
+    for (const { system, user } of [
+      checkPrompt([AHEAD], OWN),
+      homePrompt([], [AHEAD], OWN),
+      groupPrompt([AHEAD], OWN),
+      topicPrompt([{ name: 'Harrow', notes: [AHEAD] }], OWN),
+      asidePrompt([], [AHEAD], OWN),
+    ]) {
+      expect(user).toContain('[1] 2027-02-26 harrow: launch date: in spring');
+      expect(system).not.toContain('two dates');
+    }
+  });
+
+  it('a sentence on it can have either day', () => {
+    const other = row('id-o', 9, 'harrow | invoice | 2027, 26 and 5, sent twice');
+    const read = (text: string, note: (typeof NOTES)[number]) => readWritten(says(text, [2]), [other, note], HARROW, OWN);
+    for (const text of ['It starts on February 26, 2027.', 'On December 5 it was set for spring.']) {
+      expect(read(text, AHEAD).sentences).toHaveLength(1);
+    }
+    expect(refusal(() => read('It went down on the 26th, or 26.', BEFORE))).toBeInstanceOf(Unusable);
+    // Nobody reads that it was told on the 5th.
+    expect(refusal(() => read('On December 5 it went down.', BEFORE))).toBeInstanceOf(Unusable);
+  });
+});
+
 describe('words borrowed from another memory', () => {
   /** What a sentence on the second note answers, when the first note says `other`. */
   const onSecond = (text: string, other: string, own = 'harrow | contact | Maria', who: Reader = OWN, last?: true) => {

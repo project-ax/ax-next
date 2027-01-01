@@ -262,10 +262,15 @@ export function isTold(row: ExportFact): boolean {
   return isAgentSubject(row.about) && row.provenance !== 'human';
 }
 
-/** Only ids that `rows` has. */
+/**
+ * Only ids that `rows` has. What is about a day to come counts from when it was
+ * noted: a launch in February that was written down before yesterday's correction
+ * is the older of the two.
+ */
 export function newestFirst(ids: readonly string[], rows: PageRows): string[] {
+  const noted = ({ when, recordedAt }: ExportFact): number => Math.min(Date.parse(when), Date.parse(recordedAt));
   const age = (a: ExportFact, b: ExportFact): number =>
-    Date.parse(b.when) - Date.parse(a.when) || Date.parse(b.recordedAt) - Date.parse(a.recordedAt);
+    noted(b) - noted(a) || Date.parse(b.recordedAt) - Date.parse(a.recordedAt) || Date.parse(b.when) - Date.parse(a.when);
   return ids
     .map((id) => rows.all.get(id)!)
     .sort((a, b) => age(a, b) || b.id.localeCompare(a.id))
