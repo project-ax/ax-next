@@ -1,0 +1,39 @@
+# Decisions: "Forget all of X" stays forgotten (forget-all-stays-forgotten, 2027-01-01)
+
+The plan is `docs/superpowers/plans/2027-01-01-forget-all-stays-forgotten.md`. All made while planning, before any code in the repo. Measured on made-up companies with Claude Haiku 5.5 and Sonnet 5.6, not with the learning model that production uses. The project's owner said yes to the first two rows on 2027-01-01.
+
+| Date | Decision | Why | Instead of |
+|---|---|---|---|
+| 2027-01-01 | After "Forget all of", the agent notes nothing new that says the name on the button, its short form, or a label the thing goes by. The whole memory is looked at: label, relation and value. | "By subject" was asked for, and a memory has no subject that leads to a heading. Its label is a model's free pick: of 78 new facts about a forgotten thing, 21 were filed under it, 44 under the person or the agent. By name 47 of 78 are held and none of 49 others. A customer's known memories: 118 of 136. | By label only, at its best: 21 of 78, 63 of 136, and 26 of 28 model runs still save something (13 by name). Only the whole name: 21 of 78. The message a fact came from: 49 of 78, and 6 of 49 wrongly. |
+| 2027-01-01 | The same rule for people. | The page then says one thing that is true for every heading. In new chats 6 of 6 facts about a colleague, by label 2. | By label for people: holds 7 other memories per colleague instead of 32. |
+| 2027-01-01 | It compares the words of names, and says so. No model judges whether something is about X, and the extraction prompt stays. | The owner ruled out a judge. One more line in the prompt ("what does this concern?") found nothing more: 9 of 23 facts with and without it. | A list of contacts per customer. It holds everything about a person for good. |
+| 2027-01-01 | The short form is the first word, and counts only when the name is written like one, or a label has it without the word after it. Not when another heading has it, or memory writes it small somewhere. A single word in a value needs a capital. | Without the short form 21 of 78 new facts instead of 47. Without the capital, "roses in full bloom" is lost after forgetting a customer called Bloom. | Any word of the name: "foods", "valley" and "trust" are everywhere. |
+| 2027-01-01 | What is held back is dropped. The run counts it in the `retracted` it already had. | Kept somewhere, it would be one more copy of what somebody wanted gone. | A list to look through. Nobody asked for one. |
+| 2027-01-01 | Checked in three places: the pass after a chat (right before it saves, and before it pays for a model call), `memory_note` and `memory_fix`. Not in the sort, and not for what a person types on the page. | The sort only arranges what was saved. Typing it is on purpose. | In the store. It knows nothing of headings or names. |
+| 2027-01-01 | On purpose is the same as since ask-before-remembering: the tool refused, the reply went out, the person wrote back. It lifts the name for everything about X, and for nothing else the note names. | One question for each fact would be asked for ever. And a yes to one thing must not bring back another. | Lifting it for that one fact. |
+| 2027-01-01 | A note the agent makes on its own is refused without a question. Only one the person asked for gets it. | Otherwise every mention of X in passing would bring up what they wanted gone. | Asking each time, as for a single forgotten memory. |
+| 2027-01-01 | One record per press, with the ids it forgot. An Undo lifts exactly that one, and before the memories come back. | Two presses have two Undos. With the memories back and the name still held, nothing would say why nothing new is noted. | One list of names per agent. |
+| 2027-01-01 | It doesn't end after 30 days. What stays is keyed hashes of the names and the ids, under the key of the notes of erased memories. | The page promises "unless you ask", and "deleted for good" speaks of the memories. No readable name stays. | Ending it with the erase: X would come back after a month by itself. |
+| 2027-01-01 | The name is kept before anything is forgotten. If that fails, nothing is forgotten and the page says it didn't work. | The other way round the page would promise what nobody keeps. | Forget anyway and log it. |
+| 2027-01-01 | When the key can't be opened, the pass waits for agents that hold a name, and reads the same turns later. No second key is ever made while something from the first is left. | Nobody can say then what was held. Nothing is lost by waiting. | Learning all the same, as the check for erased memories does. |
+| 2027-01-01 | On a shared agent only who may change memory can press it or lift it, and it counts in everybody's chats. On an agent only its owner uses, where others read along, the tool says only that this can't be saved here. | It is one memory. And nobody else should hear that something was forgotten. | Per person. |
+| 2027-01-01 | The row on the page says the whole rule: "Forgotten. Juniper won’t remember anything new that mentions “X” unless you ask." No setting, no list, and "Forget this" does none of it. | It is exactly what happens, so nobody has to guess. | Nothing on the page: then an agent that stops learning looks broken. |
+
+**Measured while planning:** 527 memories of a made-up company, sorted twice; 18 new chats, each read by two models (36 runs, 28 of them noted something about the forgotten thing); 58 model calls. Muse Ember 1.1, which learns in production, wasn't called. Of 27 rows it had saved about a customer in an earlier walk, the rule holds 23, the label 8.
+
+**Accepted limits**
+
+1. What doesn't say the name is learned: a contact by first name ("Ines is opening a second warehouse"), initials ("HGF"), a misspelling, an agenda without a name. 12 of 34 new facts about the one customer with most chats, in 5 of its 10 runs.
+2. A heading that only describes ("Porto offsite", "Partnerships role") holds next to nothing in new chats: 0 of 19. The row still tells the truth: it speaks of what mentions that name.
+3. Facts about something else that name X are held too. Per customer 4 other memories (1.3% of an agent's), per colleague 32 (12%). Of 591 such memories under all kinds of headings, a reader model found 64 that only name X.
+4. Names of ordinary words: of 1,000 notes about other things, one such name holds 0.3 to 1.6 on average, and 15 in the worst case ("Support Direct" in a young memory).
+5. People who share a first name share the short form, unless both have a heading. A customer named after a town ("Leeds Teaching Hospitals") holds the town as well.
+6. What X left under other headings stays there and can go out of date (finding C of the walk). It isn't learned back.
+7. The host sees that the person wrote back, not that they said yes (limit 1 of ask-before-remembering). After a wrong one, learning about X is open again. Undoing the saved note doesn't close it; pressing "Forget all of" again does.
+8. The tool can't tell the agent which name is held: only hashes are kept. Where a note names several things, the agent asks about "this".
+9. Asking the agent in a chat to forget everything about X forgets memories one by one and holds no name. Only the button does.
+10. If the store fails between the lift and the memories coming back, the name isn't held any more. Undo again brings the memories back.
+11. Two hosts at once could each make a key, as with the daily erase. `ax-next.validateHostReplicas` lists it.
+12. The release before this one ignores the names, and leaves them behind when it deletes an agent. The runbook says what to delete.
+13. A heading of small words only ("The") holds nothing, though the row says it does.
+14. The lists of months, days and first words that begin many names are English, with some Spanish and French beginnings. Scripts without spaces between words are found only where the name stands alone.
