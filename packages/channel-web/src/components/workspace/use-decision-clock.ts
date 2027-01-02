@@ -5,12 +5,12 @@
  *
  *   - the undo affordance, which must disappear when the window closes rather
  *     than when someone happens to refetch, and
- *   - whether a deferred irreversible action has actually gone ahead yet. For
+ *   - whether a deferred action has actually gone ahead yet. For
  *     those ten seconds the row says "it is about to go ahead", and the instant
  *     it IS ahead that sentence stops being true.
  *
- * Neither can wait for the next fetch, because there is no next fetch: the
- * queue is read once and updated by the responses to a person's own clicks. A
+ * Neither can wait for the next fetch: the queue re-reads a row only until its
+ * window closes or its outcome lands, and a read that fails changes nothing. A
  * row left on "about to go ahead" would keep saying so for as long as the tab
  * stayed open, which is the stale-surface failure design H7 names — the screen
  * stops receiving updates and does not change what it says.

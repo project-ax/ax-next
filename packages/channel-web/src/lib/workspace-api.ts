@@ -199,8 +199,8 @@ export interface ApproveResult {
   /**
    * Whether the HOST actually ran the call as part of this approval. `false`
    * whenever something else will run it, or nothing will: an attended agent
-   * re-issuing its own call, a sandbox-only tool the host cannot reach, an
-   * irreversible call deferred behind the undo window, or a click on a row that
+   * re-issuing its own call, a sandbox-only tool the host cannot reach, a
+   * call deferred behind the undo window, or a click on a row that
    * was already resolved. Never `true` unless a host executor returned.
    */
   executed: boolean;
@@ -1645,10 +1645,13 @@ export const workspaceApi = {
       isSelfChangesResponse,
     ),
 
-  /** One row, re-read by id. See `DecisionRead` for why this exists. */
+  /**
+   * One row, re-read by id. See `DecisionRead` for why this exists. With a time
+   * limit, so that a server that never answers counts as one that is down.
+   */
   decision: async (id: string) => {
     const path = `/decisions/${encodeURIComponent(id)}`;
-    const body = await req<unknown>(path);
+    const body = await req<unknown>(path, { timeoutMs: REQUEST_TIMEOUT_MS });
     /*
       The ROW has to be there, not merely the key.
 

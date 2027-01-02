@@ -278,10 +278,10 @@ export async function replayOnApprove(args: {
  * of bug where the write loses its race and the emit goes out anyway has
  * nothing left to happen in.
  *
- * Shared by the two callers that replay a call: `decisions:approve` for a
- * reversible one, and the sweep for an irreversible one whose undo window has
- * closed. Keeping them on one code path is what stops the deferred case from
- * quietly growing a different set of receipts.
+ * Shared by the two callers that replay a call: `decisions:approve` for one
+ * that runs at once, and the sweep for one whose undo window has closed.
+ * Keeping them on one code path is what stops the deferred case from quietly
+ * growing a different set of receipts.
  *
  * The decision is already CLAIMED (status `executed`) when this runs. That
  * ordering is deliberate: claim first, then act. Acting first and recording

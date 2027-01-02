@@ -95,8 +95,10 @@ export const DEFAULT_DECISION_TTL_MS = 48 * 60 * 60 * 1000;
  * because it is doing the same kind of work and there is no reason for two
  * different answers to "how quickly does a timer notice something".
  *
- * The floor that matters is the undo window (10 s): a deferred replay is late
- * by at most one interval, and being a few seconds late to send is fine.
+ * The floor that matters is the undo window (10 s): the next pass after it
+ * takes a deferred replay, and being a few seconds late to send is fine. It can
+ * be later than that when several are due and slow: each pass is then held up
+ * by its first one, so they start one interval apart.
  */
 export const DEFAULT_SWEEP_INTERVAL_MS = 5_000;
 
@@ -106,6 +108,16 @@ export const DEFAULT_SWEEP_INTERVAL_MS = 5_000;
  * small enough that nobody waits on it.
  */
 export const NUDGE_MARGIN_MS = 250;
+
+/**
+ * How long a shutdown waits for a call that is already on its way out, so its
+ * outcome is written down rather than found stranded by the next host. Just
+ * under the 10 s the kernel gives each plugin before it moves on and closes the
+ * database; the pod's own grace period (30 s) covers all of them together. A
+ * call may take longer than this. That one reads "we can't tell", as after a
+ * crash.
+ */
+export const DEFAULT_SHUTDOWN_WAIT_MS = 9_000;
 
 /**
  * The receipt page size, and its ceiling.
@@ -141,12 +153,14 @@ export interface DecisionsPluginOptions {
    */
   sweepIntervalMs?: number;
   /**
-   * TASK-574 — how long after an attended approval the one-shot nudge sweep
-   * runs. Production leaves it unset (`UNDO_WINDOW_MS + NUDGE_MARGIN_MS`).
-   * Tests shorten it rather than wait ten real seconds. Only armed when the
-   * interval sweep is (`sweepIntervalMs > 0`).
+   * TASK-574 — how long after an approval that waits out the undo window the
+   * one-shot nudge sweep runs. Production leaves it unset
+   * (`UNDO_WINDOW_MS + NUDGE_MARGIN_MS`). Tests shorten it rather than wait ten
+   * real seconds. Only armed when the interval sweep is (`sweepIntervalMs > 0`).
    */
   deliveryNudgeMs?: number;
+  /** How long `shutdown` waits for passes under way. Tests only. */
+  shutdownWaitMs?: number;
 }
 
 /**
@@ -203,19 +217,41 @@ export function createDecisionsPlugin(opts?: DecisionsPluginOptions): Plugin {
   const ttlMs = opts?.ttlMs ?? DEFAULT_DECISION_TTL_MS;
   const sweepIntervalMs = opts?.sweepIntervalMs ?? DEFAULT_SWEEP_INTERVAL_MS;
   const deliveryNudgeMs = opts?.deliveryNudgeMs ?? UNDO_WINDOW_MS + NUDGE_MARGIN_MS;
+  const shutdownWaitMs = opts?.shutdownWaitMs ?? DEFAULT_SHUTDOWN_WAIT_MS;
   let store: DecisionStore | undefined;
   let busRef: { unsubscribe(hook: string, plugin: string): number } | null = null;
   let sweepTimer: ReturnType<typeof setInterval> | null = null;
   /**
-   * TASK-574 — one-shot wake-ups at the close of an attended approval's undo
-   * window, so the warm agent is told ~10 s after the click rather than up to
-   * one sweep interval later. A LATENCY aid only: the durable due-time and the
-   * interval sweep are the guarantee (patterns: a grace period is a due-time
-   * plus a sweep, never a `setTimeout`), and a nudge lost to a restart or
-   * landing on another replica costs at most one interval.
+   * TASK-574 — one-shot wake-ups at the close of an approval's undo window, so
+   * the warm agent is told, or the host makes the call, ~10 s after the click
+   * rather than up to one sweep interval later. A LATENCY aid only: the durable
+   * due-time and the interval sweep are the guarantee (patterns: a grace period
+   * is a due-time plus a sweep, never a `setTimeout`). A nudge lost to a
+   * restart or landing on another replica leaves the row to the interval sweep,
+   * in its turn.
    */
   const nudges = new Set<ReturnType<typeof setTimeout>>();
   let nudge: (() => void) | null = null;
+
+  /** Passes under way: `shutdown` waits for them. */
+  const passes = new Set<Promise<unknown>>();
+  /** The host has begun to stop: a pass takes on no further row. */
+  let stopping = false;
+  const track = <T>(pass: Promise<T>): Promise<T> => {
+    passes.add(pass);
+    const done = (): void => void passes.delete(pass);
+    void pass.then(done, done);
+    return pass;
+  };
+  /** Start no further call. A due row nobody has claimed is sent by the next host. Idempotent. */
+  const stop = (): void => {
+    stopping = true;
+    if (sweepTimer !== null) clearInterval(sweepTimer);
+    sweepTimer = null;
+    for (const t of nudges) clearTimeout(t);
+    nudges.clear();
+    nudge = null;
+  };
 
   /**
    * Nothing ran and nothing is pending — the shape every "we did not act"
@@ -426,7 +462,7 @@ export function createDecisionsPlugin(opts?: DecisionsPluginOptions): Plugin {
       });
 
       /** One maintenance pass: expire what nobody answered, run what is due. */
-      const runSweep = async (ctx: AgentContext, limit?: number): Promise<DecisionsSweepOutput> => {
+      const sweepPass = async (ctx: AgentContext, limit?: number): Promise<DecisionsSweepOutput> => {
         await deliverRoutineConsents(store!, bus, now());
         await store!.recoverRoutineReplays(
           now().toISOString(),
@@ -448,22 +484,26 @@ export function createDecisionsPlugin(opts?: DecisionsPluginOptions): Plugin {
           replayed: await runDueReplays({
             store: store!,
             bus,
-            now: now(),
+            now,
             limit,
+            stopping: () => stopping,
             logCtx: ctx,
           }),
           // AFTER the replays: a delivery that finds nobody there falls back
           // to a host replay of its own, and nothing about that should wait on
-          // or reorder the irreversible calls already due in this pass.
+          // or reorder the calls already due in this pass.
           delivered: await runDueDeliveries({
             store: store!,
             bus,
-            now: now(),
+            now,
             limit,
+            stopping: () => stopping,
             logCtx: ctx,
           }),
         };
       };
+      const runSweep = (ctx: AgentContext, limit?: number): Promise<DecisionsSweepOutput> =>
+        track(sweepPass(ctx, limit));
 
       // ---------------------------------------------------------------------
       // Reads
@@ -710,9 +750,12 @@ export function createDecisionsPlugin(opts?: DecisionsPluginOptions): Plugin {
           //                                agent's next turn re-issues it and
           //                                the gate lets it through once,
           //                                instead of holding it a second time.
-          //   unattended, irreversible  -> claim now, replay when the undo
-          //                                window closes.
-          //   unattended, reversible    -> claim now, replay now.
+          //   unattended, connector     -> claim now, replay when the undo
+          //   call or irreversible         window closes. A connector call is a
+          //                                send as often as not, and nothing
+          //                                here can tell a read from a write,
+          //                                so every one waits.
+          //   unattended, any other     -> claim now, replay now.
           //
           // ATTENDED IS TWO QUESTIONS AND THE ROW ANSWERS ONLY ONE (TASK-277).
           // `decision.attendance` is captured at hold time and says which
@@ -760,16 +803,16 @@ export function createDecisionsPlugin(opts?: DecisionsPluginOptions): Plugin {
           // whose surface showed the person the whole request
           // (`hostExecutorForApproval`). Otherwise it parks, right here in the
           // claim, and no later sweep replays a parked row.
-          const hasExecutor = hostExecutorForApproval(bus, current, input) !== null;
+          const executor = hostExecutorForApproval(bus, current, input);
+          const hasExecutor = executor !== null;
           const parked = !attended && !hasExecutor;
+          const waitsForUndo = current.irreversible || executor?.kind === 'connector';
           const deferred =
-            !attended &&
-            hasExecutor &&
-            (current.irreversible || approvalScope === 'agent-routines');
+            !attended && hasExecutor && (waitsForUndo || approvalScope === 'agent-routines');
           const immediate = !attended && hasExecutor && !deferred;
           const replayDueAt = deferred
             ? new Date(
-                Date.parse(nowIso) + (current.irreversible ? UNDO_WINDOW_MS : 0),
+                Date.parse(nowIso) + (waitsForUndo ? UNDO_WINDOW_MS : 0),
               ).toISOString()
             : null;
           // TASK-574. The attended twin: when the warm agent gets told. The
@@ -958,7 +1001,9 @@ export function createDecisionsPlugin(opts?: DecisionsPluginOptions): Plugin {
             if (stored.consentDeliveryState === 'failed')
               return { ...inert(stored), error: ROUTINE_GRANT_FAILED };
             if (stored.consentDeliveryState === 'delivered') {
-              await runDueReplays({ store: store!, bus, now: now(), logCtx: ctx });
+              await track(
+                runDueReplays({ store: store!, bus, now, stopping: () => stopping, logCtx: ctx }),
+              );
               const saved = (await store!.get(decisionId, ownerUserId))!;
               return {
                 ...inert(saved),
@@ -972,7 +1017,8 @@ export function createDecisionsPlugin(opts?: DecisionsPluginOptions): Plugin {
             // Approved, and it WILL run — just not yet. `executed: false` is
             // the literal truth for the next ten seconds, and the undo window
             // is the only reason this branch exists. The replay is a host
-            // tool call behind the undo window, not a turn: no stream.
+            // call behind the undo window, not a turn: no stream.
+            nudge?.();
             return {
               decision: claimed,
               executed: false,
@@ -1158,14 +1204,35 @@ export function createDecisionsPlugin(opts?: DecisionsPluginOptions): Plugin {
       }
     },
 
-    shutdown() {
-      if (sweepTimer !== null) {
-        clearInterval(sweepTimer);
-        sweepTimer = null;
+    // Before any plugin shuts down: a call begun now could outlive the host.
+    stopAdmission() {
+      stop();
+    },
+
+    async shutdown() {
+      // Also runs without stopAdmission() first (a failed boot, the test harness).
+      stop();
+      if (passes.size > 0) {
+        let limit: ReturnType<typeof setTimeout> | undefined;
+        const finished = await Promise.race([
+          Promise.allSettled([...passes]).then(() => true),
+          new Promise<boolean>((resolve) => {
+            limit = setTimeout(() => resolve(false), shutdownWaitMs);
+          }),
+        ]);
+        clearTimeout(limit);
+        if (!finished) {
+          makeAgentContext({
+            sessionId: 'decisions-shutdown',
+            agentId: PLUGIN_NAME,
+            userId: 'system',
+          }).logger.warn('decisions_shutdown_left_a_pass_running', {
+            plugin: PLUGIN_NAME,
+            waitedMs: shutdownWaitMs,
+          });
+        }
       }
-      for (const t of nudges) clearTimeout(t);
-      nudges.clear();
-      nudge = null;
+      // Last, so the gate still holds calls while we wait.
       if (busRef !== null) {
         busRef.unsubscribe('tool:pre-call', PLUGIN_NAME);
         busRef = null;

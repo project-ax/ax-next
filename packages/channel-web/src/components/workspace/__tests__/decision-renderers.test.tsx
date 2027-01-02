@@ -36,8 +36,8 @@ import {
   DECISION_OUTCOME_UNKNOWN_NOTE,
   DECISION_PENDING_AGENT,
   DECISION_PENDING_AGENT_NOTE,
-  DECISION_ROUTINE_UNDERWAY,
-  DECISION_ROUTINE_UNDERWAY_NOTE,
+  DECISION_UNDERWAY,
+  DECISION_UNDERWAY_NOTE,
   DECISION_STALE_ADVICE,
   DECISION_STALE_LEAD,
   DECISION_STALE_SUMMARY,
@@ -385,6 +385,49 @@ describe('a row that changes on its own', () => {
     // It went ahead. The row says the authored approved line now.
     expect(container.textContent).not.toContain(DECISION_GOING_OUT);
     expect(container.textContent).toContain(deferred.approvedText);
+  });
+
+  it('never says an app’s action is done until we know it is, in both places', () => {
+    // A connector call approved from a background task. Its rule did not mark it
+    // irreversible, and the host waits out the undo window all the same. When
+    // the window closes the call has still not gone: the clock can end "about to
+    // go ahead", and only the outcome can start "done".
+    vi.useFakeTimers();
+    const waiting = resolvedFixture('executed', {
+      irreversible: false,
+      resolvedAt: new Date().toISOString(),
+      pendingUntil: new Date(Date.now() + 10_000).toISOString(),
+      outcomePending: true,
+    });
+    const says = (d: Decision): string[] =>
+      both(d).map((ui) => {
+        const { container, unmount } = render(ui);
+        const text = container.textContent ?? '';
+        unmount();
+        return text;
+      });
+
+    for (const text of says(waiting)) {
+      expect(text).toContain(DECISION_GOING_OUT);
+      expect(text).toMatch(/Undo · \d+s/);
+      expect(text).not.toContain(waiting.approvedText);
+    }
+
+    vi.advanceTimersByTime(10_001);
+    for (const text of says(waiting)) {
+      expect(text).toContain(DECISION_UNDERWAY);
+      expect(text).toContain(DECISION_UNDERWAY_NOTE);
+      expect(text).not.toMatch(/Undo · /);
+      expect(text).not.toContain(DECISION_GOING_OUT);
+      expect(text).not.toContain(waiting.approvedText);
+    }
+
+    const landed = { ...waiting, pendingUntil: null, outcomePending: false, undoable: false };
+    for (const text of says(landed)) expect(text).toContain(waiting.approvedText);
+    for (const text of says({ ...landed, status: 'failed' })) {
+      expect(text).toContain(DECISION_FAILED);
+      expect(text).not.toContain(waiting.approvedText);
+    }
   });
 });
 
@@ -1132,8 +1175,8 @@ describe('a fire-now, before and while it waits (TASK-941)', () => {
       undoable: false,
     });
     for (const text of [queueText(going), cardText(going)]) {
-      expect(text).toContain(DECISION_ROUTINE_UNDERWAY);
-      expect(text).toContain(DECISION_ROUTINE_UNDERWAY_NOTE);
+      expect(text).toContain(DECISION_UNDERWAY);
+      expect(text).toContain(DECISION_UNDERWAY_NOTE);
       expect(text).not.toContain(DECISION_GOING_OUT);
       expect(text).not.toContain('has not completed');
     }
@@ -1159,7 +1202,7 @@ describe('a fire-now, before and while it waits (TASK-941)', () => {
       act(() => {
         vi.advanceTimersByTime(11_000);
       });
-      expect(container.textContent).toContain(DECISION_ROUTINE_UNDERWAY);
+      expect(container.textContent).toContain(DECISION_UNDERWAY);
       expect(container.textContent).not.toContain(DECISION_GOING_OUT);
     } finally {
       vi.useRealTimers();

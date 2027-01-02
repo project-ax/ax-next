@@ -141,8 +141,8 @@ export function isConfirmedRefusal(e: unknown): e is HttpError {
 
 /**
  * TASK-937: the deadline for a request a person is waiting on, for the callers
- * that opt in (every request to a task's own address and every routine
- * request). It sits under the task page's 10 s re-read (`TASK_POLL_INTERVAL_MS`)
+ * that opt in (every request to a task's own address, every routine request
+ * and the re-read of one approval). It sits under the task page's 10 s re-read (`TASK_POLL_INTERVAL_MS`)
  * so a re-read that hangs fails before the next one replaces it, and three in a
  * row say the page couldn't refresh. It is many times what those routes take
  * (a few database reads and writes).

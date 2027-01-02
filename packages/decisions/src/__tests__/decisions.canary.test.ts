@@ -34,6 +34,7 @@ import {
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
 import pg from 'pg';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { STRANDED_REPLAY_TIMEOUT_MS } from '../expiry.js';
 import { UNDO_WINDOW_MS } from '../machine.js';
 import {
   ABANDONED_RECEIPT,
@@ -84,8 +85,9 @@ async function boot(
    * it needs a way to be reproduced.
    */
   queue: { throws?: string } = {},
-): Promise<TestHarness & { delivered: DeliveredEntry[] }> {
+): Promise<TestHarness & { delivered: DeliveredEntry[]; stopAdmission: () => void }> {
   const delivered: DeliveredEntry[] = [];
+  const plugin = createDecisionsPlugin({ sweepIntervalMs: 0, ...decisions });
   const h = await createTestHarness({
     // AW-6. Two stand-ins for plugins @ax/decisions reaches through
     // `optionalCalls`. Nothing about attendance is injected any more — the
@@ -137,11 +139,12 @@ async function boot(
       // decisions must be able to see tool-policy's hook, and its subscriber
       // must run after anything that can deny outright.
       createToolPolicyPlugin(policy),
-      createDecisionsPlugin({ sweepIntervalMs: 0, ...decisions }),
+      plugin,
     ],
   });
   harnesses.push(h);
-  return Object.assign(h, { delivered });
+  // What the kernel calls on every plugin before it shuts any of them down.
+  return Object.assign(h, { delivered, stopAdmission: () => void plugin.stopAdmission?.() });
 }
 
 /** What the stub conversations store holds for one conversation. */
@@ -3453,15 +3456,39 @@ describe('decisions canary — approved connector calls run on the host (TASK-10
     return { calls };
   }
 
+  /**
+   * A yes to a connector call held in a task's run waits out the undo window
+   * before the host makes it. So every case here that wants the call made has
+   * to get past the window: `sendOnceDue` moves the clock there and runs one
+   * pass, and says how many calls it took on.
+   */
+  async function bootWithClock(channels = liveChannels()): Promise<{
+    h: Awaited<ReturnType<typeof boot>>;
+    clock: ReturnType<typeof movableClock>;
+    sendOnceDue: () => Promise<number>;
+  }> {
+    const clock = movableClock();
+    const h = await boot({ now: clock.now }, undefined, channels);
+    return {
+      h,
+      clock,
+      sendOnceDue: async () => {
+        clock.pastWindow();
+        return (await sweepNow(h)).replayed;
+      },
+    };
+  }
+
   it('an unattended connector approval is made by the host, once, byte for byte, as the decision’s owner', async () => {
     // THE test for the approve route's park-or-claim question. With the route
     // asking `hasService('tool:execute:mcp.…')` (the pre-TASK-1046 question)
     // this approval parks and the stub below is never called.
-    const h = await boot();
+    const { h, sendOnceDue } = await bootWithClock();
     const connector = recordConnectorCalls(h);
     const id = await holdAndId(h, routineCtx(h), CONNECTOR_CALL);
 
     const out = await approve(h, userCtx(h), id, SHOWN);
+    await sendOnceDue();
 
     expect(connector.calls).toHaveLength(1);
     expect(connector.calls[0]!.input).toEqual({
@@ -3472,7 +3499,6 @@ describe('decisions canary — approved connector calls run on the host (TASK-10
     });
     expect(connector.calls[0]!.ctx.userId).toBe('u1');
     expect(connector.calls[0]!.ctx.agentId).toBe('a1');
-    expect(out.executed).toBe(true);
     expect(out.path).toBe('host-replays');
     expect(out.error).toBeNull();
 
@@ -3494,7 +3520,7 @@ describe('decisions canary — approved connector calls run on the host (TASK-10
     // can be ANY of their sessions: another thread, another agent's chat. The
     // hook re-derives access from the ctx it is handed and from the payload,
     // and both must name the decision's agent, not this session's.
-    const h = await boot();
+    const { h, sendOnceDue } = await bootWithClock();
     const connector = recordConnectorCalls(h);
     const id = await holdAndId(h, routineCtx(h), CONNECTOR_CALL);
     const approver = h.ctx({
@@ -3505,8 +3531,9 @@ describe('decisions canary — approved connector calls run on the host (TASK-10
     });
 
     const out = await approve(h, approver, id, SHOWN);
+    await sendOnceDue();
 
-    expect(out.executed).toBe(true);
+    expect(out.path).toBe('host-replays');
     expect(connector.calls).toHaveLength(1);
     const seen = connector.calls[0]!;
     expect(seen.ctx.userId).toBe('u1');
@@ -3604,9 +3631,9 @@ describe('decisions canary — approved connector calls run on the host (TASK-10
 
   it('an attended connector call parks at the approve route itself, even an irreversible one (review F1)', async () => {
     // The route must park it IN THE CLAIM, not leave the replay to discover
-    // it. A rule may mark a connector call irreversible (the undo-window
-    // follow-up would), and a route that took it for a host replay would
-    // defer it: the row sits `executed` with a replay due, closed to the
+    // it. Every connector call the host makes is deferred, and a rule may mark
+    // one irreversible besides, so a route that took this for a host replay
+    // would defer it: the row sits `executed` with a replay due, closed to the
     // agent's gate, so the next turn's re-issued call is held a second time.
     const clock = movableClock();
     const channels = liveChannels();
@@ -3703,16 +3730,16 @@ describe('decisions canary — approved connector calls run on the host (TASK-10
   it('an outsider’s connector call in a slack thread stays a task-run call: the host makes it on its owner’s yes, and the warm session is never told (TASK-1095)', async () => {
     // The flip must not reach an external turn. Its thread has a warm
     // session, so reading it as attended would hand the yes to that agent.
-    const h = await boot({}, undefined, slackChannels());
+    const { h, sendOnceDue } = await bootWithClock(slackChannels());
     const connector = recordConnectorCalls(h);
     const id = await holdAndId(h, slackCtx(h, 'external'), CONNECTOR_CALL);
     expect((await readDecision(h, userCtx(h), id)).attendance).toBe('unattended');
 
     // Slack shows an outsider no buttons. Its owner answers from Today.
     const out = await approve(h, userCtx(h), id, SHOWN);
+    await sendOnceDue();
 
     expect(out.path).toBe('host-replays');
-    expect(out.executed).toBe(true);
     expect(connector.calls).toHaveLength(1);
     expect(h.delivered).toEqual([]);
   });
@@ -3722,7 +3749,7 @@ describe('decisions canary — approved connector calls run on the host (TASK-10
     // table, so the afterEach drop does not clear a saved Deny, and one on the
     // shared fixture would turn every later hold in this file into a rejection.
     const denied = { ...CONNECTOR_CALL, id: 'c-deny', name: 'mcp.c5e0235982f.deny_probe' };
-    const h = await boot();
+    const { h, sendOnceDue } = await bootWithClock();
     const connector = recordConnectorCalls(h);
     const id = await holdAndId(h, routineCtx(h), denied);
     await h.bus.call('tool-policy:set-agent-override', userCtx(h), {
@@ -3731,10 +3758,10 @@ describe('decisions canary — approved connector calls run on the host (TASK-10
       verdict: 'deny',
     });
 
-    const out = await approve(h, userCtx(h), id, SHOWN);
+    await approve(h, userCtx(h), id, SHOWN);
+    await sendOnceDue();
 
     expect(connector.calls).toEqual([]);
-    expect(out.executed).toBe(false);
     const row = await readDecision(h, userCtx(h), id);
     expect(row.status).toBe('failed');
     expect(row.replayError).toBe(CONNECTOR_POLICY_DENIED_DETAIL);
@@ -3745,14 +3772,14 @@ describe('decisions canary — approved connector calls run on the host (TASK-10
   });
 
   it('a refused call fails honestly and spends the yes', async () => {
-    const h = await boot();
+    const { h, sendOnceDue } = await bootWithClock();
     const connector = recordConnectorCalls(h, { outcome: 'failed', reason: 'rejected' });
     const id = await holdAndId(h, routineCtx(h), CONNECTOR_CALL);
 
-    const out = await approve(h, userCtx(h), id, SHOWN);
+    await approve(h, userCtx(h), id, SHOWN);
+    await sendOnceDue();
 
     expect(connector.calls).toHaveLength(1);
-    expect(out.executed).toBe(false);
     const row = await readDecision(h, userCtx(h), id);
     expect(row.status).toBe('failed');
     expect(row.replayAbandonedAt).toBeNull();
@@ -3765,11 +3792,12 @@ describe('decisions canary — approved connector calls run on the host (TASK-10
   });
 
   it('a call with no reliable answer never reads as nothing-completed', async () => {
-    const h = await boot();
+    const { h, sendOnceDue } = await bootWithClock();
     const connector = recordConnectorCalls(h, { outcome: 'unknown', reason: 'timeout' });
     const id = await holdAndId(h, routineCtx(h), CONNECTOR_CALL);
 
     await approve(h, userCtx(h), id, SHOWN);
+    await sendOnceDue();
 
     expect(connector.calls).toHaveLength(1);
     const row = await readDecision(h, userCtx(h), id);
@@ -3787,15 +3815,14 @@ describe('decisions canary — approved connector calls run on the host (TASK-10
   });
 
   it('a call the service said failed reads as "may have done part of it", never nothing-completed or interrupted (review F3)', async () => {
-    const h = await boot();
+    const { h, sendOnceDue } = await bootWithClock();
     const connector = recordConnectorCalls(h, { outcome: 'failed', reason: 'tool-error' });
     const id = await holdAndId(h, routineCtx(h), CONNECTOR_CALL);
 
-    const out = await approve(h, userCtx(h), id, SHOWN);
+    await approve(h, userCtx(h), id, SHOWN);
+    await sendOnceDue();
 
     expect(connector.calls).toHaveLength(1);
-    expect(out.executed).toBe(false);
-    expect(out.error).toBeNull();
     const row = await readDecision(h, userCtx(h), id);
     expect(row.status).toBe('failed');
     expect(row.replayAbandonedAt).not.toBeNull();
@@ -3902,17 +3929,439 @@ describe('decisions canary — approved connector calls run on the host (TASK-10
   });
 
   it('two concurrent approvals make the connector call exactly once', async () => {
-    const h = await boot();
+    const { h, sendOnceDue } = await bootWithClock();
     const connector = recordConnectorCalls(h, { outcome: 'succeeded' }, 25);
     const id = await holdAndId(h, routineCtx(h), CONNECTOR_CALL);
 
     const [a, b] = await Promise.all([approve(h, userCtx(h), id, SHOWN), approve(h, userCtx(h), id, SHOWN)]);
+    await sendOnceDue();
 
     expect(connector.calls).toHaveLength(1);
-    expect([a.executed, b.executed].filter(Boolean)).toHaveLength(1);
-    const loser = a.executed ? b : a;
+    expect([a.pendingUntil, b.pendingUntil].filter((t) => t !== null)).toHaveLength(1);
+    const loser = a.pendingUntil !== null ? b : a;
     expect(loser.decision).not.toBeNull();
     expect(loser.path).toBeNull();
+  });
+
+  // A yes to an app's action can be taken back for ten seconds, whatever the
+  // rule that held it said about `irreversible`: the host makes the call only
+  // once the window has closed. A connector call is a send as often as not, and
+  // we cannot tell a read from a write, so every one of them waits.
+  describe('a yes waits out the undo window before the call goes out', () => {
+    function undo(h: TestHarness, decisionId: string): Promise<DecisionsUndoOutput> {
+      return h.bus.call<unknown, DecisionsUndoOutput>('decisions:undo', userCtx(h), {
+        decisionId,
+        userId: 'u1',
+      });
+    }
+
+    it('sends nothing inside the window, then sends once', async () => {
+      const { h, clock } = await bootWithClock();
+      const connector = recordConnectorCalls(h);
+      const id = await holdAndId(h, routineCtx(h), CONNECTOR_CALL);
+      const due = new Date(clock.now().getTime() + UNDO_WINDOW_MS).toISOString();
+
+      const out = await approve(h, userCtx(h), id, SHOWN);
+
+      // Approved, and nothing claims it has happened.
+      expect(out).toMatchObject({
+        executed: false,
+        path: 'host-replays',
+        error: null,
+        pendingUntil: due,
+        streamReqId: null,
+      });
+      expect(out.decision).toMatchObject({
+        status: 'executed',
+        irreversible: false,
+        replayDueAt: due,
+        replayClaimedAt: null,
+        replayedAt: null,
+      });
+      expect(await readReceipts(h)).toEqual([]);
+
+      // To the last millisecond, a pass finds nothing due.
+      clock.advance(UNDO_WINDOW_MS - 1);
+      expect((await sweepNow(h)).replayed).toBe(0);
+      expect(connector.calls).toEqual([]);
+
+      clock.advance(1);
+      expect((await sweepNow(h)).replayed).toBe(1);
+      expect(connector.calls).toHaveLength(1);
+      const row = await readDecision(h, userCtx(h), id);
+      expect(row).toMatchObject({ status: 'executed', replayDueAt: null });
+      expect(row.replayedAt).not.toBeNull();
+      expect((await readReceipts(h)).map((r) => r.outcome)).toEqual(['executed']);
+
+      // And never again.
+      clock.advance(UNDO_WINDOW_MS * 100);
+      expect((await sweepNow(h)).replayed).toBe(0);
+      expect(connector.calls).toHaveLength(1);
+    });
+
+    it('an undo inside the window sends nothing and asks the question again; a new yes sends once, in its own time', async () => {
+      const { h, clock } = await bootWithClock();
+      const connector = recordConnectorCalls(h);
+      const id = await holdAndId(h, routineCtx(h), CONNECTOR_CALL);
+      await approve(h, userCtx(h), id, SHOWN);
+
+      clock.advance(8_000);
+      const undone = await undo(h, id);
+      expect(undone.undone).toBe(true);
+      expect(undone.decision).toMatchObject({ status: 'pending', replayDueAt: null, resolvedAt: null });
+      const open = await h.bus.call<unknown, DecisionsListOutput>('decisions:list', userCtx(h), {
+        userId: 'u1',
+      });
+      expect(open.decisions.map((d) => d.id)).toEqual([id]);
+
+      // t+13: past the FIRST yes's due-time. It was taken back, so nothing goes.
+      clock.advance(2_000);
+      const again = await approve(h, userCtx(h), id, SHOWN);
+      expect(again.pendingUntil).toBe(new Date(clock.now().getTime() + UNDO_WINDOW_MS).toISOString());
+      clock.advance(3_000);
+      expect((await sweepNow(h)).replayed).toBe(0);
+      expect(connector.calls).toEqual([]);
+
+      clock.pastWindow();
+      expect((await sweepNow(h)).replayed).toBe(1);
+      expect((await sweepNow(h)).replayed).toBe(0);
+      expect(connector.calls).toHaveLength(1);
+    });
+
+    it('an undo after the window is refused, whether or not the call has gone out yet', async () => {
+      const { h, clock } = await bootWithClock();
+      const connector = recordConnectorCalls(h);
+      const id = await holdAndId(h, routineCtx(h), CONNECTOR_CALL);
+      await approve(h, userCtx(h), id, SHOWN);
+
+      // The window has closed and no pass has run: still too late.
+      clock.pastWindow();
+      const late = await undo(h, id);
+      expect(late.undone).toBe(false);
+      expect(late.decision!.status).toBe('executed');
+
+      // A refused undo changes nothing, so the call goes out, once.
+      expect((await sweepNow(h)).replayed).toBe(1);
+      expect((await undo(h, id)).undone).toBe(false);
+      expect(connector.calls).toHaveLength(1);
+    });
+
+    // Exactly ten seconds after the yes, an undo is still allowed (`>`) and the
+    // call is due (`<=`): the one instant both can try.
+    it.each(['the undo first', 'the undo while the call is out', 'both at once'] as const)(
+      'at the edge of the window the call goes out OR the undo lands, never both: %s',
+      async (order) => {
+        const { h, clock } = await bootWithClock();
+        const connector = recordConnectorCalls(h, { outcome: 'succeeded' }, 50);
+        const id = await holdAndId(h, routineCtx(h), CONNECTOR_CALL);
+        await approve(h, userCtx(h), id, SHOWN);
+        clock.advance(UNDO_WINDOW_MS);
+
+        let undone: DecisionsUndoOutput;
+        if (order === 'the undo first') {
+          undone = await undo(h, id);
+          expect(undone.undone).toBe(true);
+          await sweepNow(h);
+        } else if (order === 'the undo while the call is out') {
+          const pass = sweepNow(h);
+          await vi.waitFor(() => expect(connector.calls).toHaveLength(1));
+          undone = await undo(h, id);
+          expect(undone.undone).toBe(false);
+          await pass;
+        } else {
+          [undone] = await Promise.all([undo(h, id), sweepNow(h)]);
+        }
+        // A later pass must not pick up a yes that was taken back.
+        clock.pastWindow();
+        await sweepNow(h);
+
+        expect(connector.calls).toHaveLength(undone.undone ? 0 : 1);
+        expect((await readDecision(h, userCtx(h), id)).status).toBe(
+          undone.undone ? 'pending' : 'executed',
+        );
+      },
+    );
+
+    it('a Deny saved inside the window stops the call', async () => {
+      // Its own tool name, for the reason the Deny test above gives.
+      const denied = { ...CONNECTOR_CALL, id: 'c-deny-late', name: 'mcp.c5e0235982f.deny_in_window' };
+      const { h, clock, sendOnceDue } = await bootWithClock();
+      const connector = recordConnectorCalls(h);
+      const id = await holdAndId(h, routineCtx(h), denied);
+      const out = await approve(h, userCtx(h), id, SHOWN);
+      expect(out.pendingUntil).not.toBeNull();
+
+      clock.advance(4_000);
+      await h.bus.call('tool-policy:set-agent-override', userCtx(h), {
+        agentId: 'a1',
+        toolKey: denied.name,
+        verdict: 'deny',
+      });
+      await sendOnceDue();
+
+      expect(connector.calls).toEqual([]);
+      const row = await readDecision(h, userCtx(h), id);
+      expect(row.status).toBe('failed');
+      expect(row.replayedAt).toBeNull();
+      expect((await readReceipts(h))[0]).toMatchObject({
+        decisionId: id,
+        receipt: FAILED_RECEIPT,
+        error: CONNECTOR_POLICY_DENIED_DETAIL,
+      });
+    });
+
+    it('an agent deleted inside the window sends nothing', async () => {
+      const { h, sendOnceDue } = await bootWithClock();
+      const connector = recordConnectorCalls(h);
+      const id = await holdAndId(h, routineCtx(h), CONNECTOR_CALL);
+      await approve(h, userCtx(h), id, SHOWN);
+
+      await h.bus.fire('agents:deleted', userCtx(h), { agentId: 'a1', ownerId: 'u1', ownerType: 'user' });
+
+      expect(await sendOnceDue()).toBe(0);
+      expect(connector.calls).toEqual([]);
+      const gone = await h.bus.call<unknown, DecisionsGetOutput>('decisions:get', userCtx(h), {
+        decisionId: id,
+        userId: 'u1',
+      });
+      expect(gone.decision).toBeNull();
+    });
+
+    it('the identical call, made again inside the window, is held and never rides on the yes', async () => {
+      const { h, clock, sendOnceDue } = await bootWithClock();
+      const connector = recordConnectorCalls(h);
+      const first = await holdAndId(h, routineCtx(h), CONNECTOR_CALL);
+      await approve(h, userCtx(h), first, SHOWN);
+
+      // A second run of the task asks for the same thing. The host holds the
+      // first yes, so this is not let through on it: it is its own question.
+      clock.advance(3_000);
+      const second = await holdAndId(h, routineCtx(h), { ...CONNECTOR_CALL, id: 'c-conn-again' });
+      expect(second).not.toBe(first);
+      // And while the first has not gone out, a yes to it is refused out loud.
+      const refused = await approve(h, userCtx(h), second, SHOWN);
+      expect(refused.error).toBe(CLAIM_REFUSED_DETAIL);
+      expect(refused.decision!.status).toBe('pending');
+
+      await sendOnceDue();
+      expect(connector.calls).toHaveLength(1);
+      expect(connector.calls[0]!.input).toMatchObject({ input: CONNECTOR_CALL.input });
+    });
+
+    it('a yes taken back beside its identical twin: whichever is approved, the call goes out once', async () => {
+      const { h, clock, sendOnceDue } = await bootWithClock();
+      const connector = recordConnectorCalls(h);
+      const first = await holdAndId(h, routineCtx(h), CONNECTOR_CALL);
+      await approve(h, userCtx(h), first, SHOWN);
+      clock.advance(3_000);
+      const second = await holdAndId(h, routineCtx(h), { ...CONNECTOR_CALL, id: 'c-conn-twin' });
+      // The undo reopens the first beside the second: two cards, one call.
+      expect((await undo(h, first)).undone).toBe(true);
+
+      await approve(h, userCtx(h), second, SHOWN);
+      expect((await approve(h, userCtx(h), first, SHOWN)).error).toBe(CLAIM_REFUSED_DETAIL);
+      await sendOnceDue();
+      expect(connector.calls).toHaveLength(1);
+      expect((await approve(h, userCtx(h), first, SHOWN)).error).toBe(CLAIM_ALREADY_RAN_DETAIL);
+      await sendOnceDue();
+      expect(connector.calls).toHaveLength(1);
+    });
+
+    it('a host that stops inside the window leaves the call to the next one: not early, and once', async () => {
+      const clock = movableClock();
+      const dead = await boot({ now: clock.now, sweepIntervalMs: 3_600_000 });
+      const lost = recordConnectorCalls(dead);
+      const id = await holdAndId(dead, routineCtx(dead), CONNECTOR_CALL);
+      const undoneId = await holdAndId(dead, routineCtx(dead), {
+        ...CONNECTOR_CALL,
+        id: 'c-conn-undone',
+        input: { body: 'taken back' },
+      });
+      await approve(dead, userCtx(dead), id, SHOWN);
+      await approve(dead, userCtx(dead), undoneId, SHOWN);
+      clock.advance(5_000);
+      // Its nudge dies with it.
+      await harnesses.pop()!.close({ onError: () => {} });
+
+      const h = await boot({ now: clock.now });
+      const connector = recordConnectorCalls(h);
+      expect((await sweepNow(h)).replayed).toBe(0);
+      // The undo still works on the new host, for what is left of the window.
+      expect((await undo(h, undoneId)).undone).toBe(true);
+
+      clock.advance(5_000);
+      expect(await sweepNow(h)).toMatchObject({ replayed: 1, reclaimed: 0 });
+      expect((await sweepNow(h)).replayed).toBe(0);
+      expect(connector.calls).toHaveLength(1);
+      expect(connector.calls[0]!.input).toMatchObject({ input: CONNECTOR_CALL.input });
+      expect(lost.calls).toEqual([]);
+      expect((await readDecision(h, userCtx(h), id)).replayedAt).not.toBeNull();
+    });
+
+    it('the nudge sends it at the close of the window without waiting on the interval sweep', async () => {
+      // As for the attended hand-over: the interval is out of reach, so only
+      // the one-shot pass armed by the approval can send it.
+      const clock = movableClock();
+      const h = await boot({ now: clock.now, sweepIntervalMs: 3_600_000, deliveryNudgeMs: 20 });
+      const connector = recordConnectorCalls(h);
+      const id = await holdAndId(h, routineCtx(h), CONNECTOR_CALL);
+      await approve(h, userCtx(h), id, SHOWN);
+      expect(connector.calls).toEqual([]);
+      clock.pastWindow();
+
+      await vi.waitFor(() => expect(connector.calls).toHaveLength(1), {
+        timeout: 5_000,
+        interval: 10,
+      });
+    });
+  });
+
+  describe('several calls come due together', () => {
+    /** A `connectors:call-tool` whose FIRST call stays out until `answer()`. */
+    function firstCallHangs(h: TestHarness): { calls: ConnectorCallSeen[]; answer: () => void } {
+      const calls: ConnectorCallSeen[] = [];
+      let answer: () => void = () => {};
+      const answered = new Promise<void>((resolve) => {
+        answer = resolve;
+      });
+      h.bus.registerService<unknown, unknown>(
+        'connectors:call-tool',
+        '@ax/decisions/test/first-hangs',
+        async (ctx, input) => {
+          calls.push({ ctx, input });
+          if (calls.length === 1) await answered;
+          return { outcome: 'succeeded' };
+        },
+      );
+      return { calls, answer: () => answer() };
+    }
+
+    /** Two approved calls, the first due a second before the second. */
+    async function approveTwo(
+      h: TestHarness,
+      clock: ReturnType<typeof movableClock>,
+    ): Promise<[string, string]> {
+      const first = await holdAndId(h, routineCtx(h), CONNECTOR_CALL);
+      await approve(h, userCtx(h), first, SHOWN);
+      clock.advance(1_000);
+      const second = await holdAndId(h, routineCtx(h), {
+        ...CONNECTOR_CALL,
+        id: 'c-conn-second',
+        input: { body: 'the second one' },
+      });
+      await approve(h, userCtx(h), second, SHOWN);
+      return [first, second];
+    }
+
+    /** Anything still on its way out when a case ends would hold the close. */
+    const abandon: Array<() => void> = [];
+    afterEach(() => {
+      while (abandon.length > 0) abandon.pop()!();
+    });
+
+    it('one behind a hung call is not claimed, never reads "cannot tell", and is sent once', async () => {
+      const { h, clock } = await bootWithClock();
+      const connector = firstCallHangs(h);
+      abandon.push(connector.answer);
+      const [hung, waiting] = await approveTwo(h, clock);
+      clock.pastWindow();
+
+      const pass = sweepNow(h);
+      await vi.waitFor(() => expect(connector.calls).toHaveLength(1));
+      expect(await readDecision(h, userCtx(h), waiting)).toMatchObject({
+        replayClaimedAt: null,
+        status: 'executed',
+      });
+
+      // Past the mark. The next pass gives up the hung one only, and sends the
+      // other for the first time.
+      clock.advance(STRANDED_REPLAY_TIMEOUT_MS + 60_000);
+      expect(await sweepNow(h)).toMatchObject({ reclaimed: 1, replayed: 1 });
+      expect((await readDecision(h, userCtx(h), hung)).status).toBe('failed');
+
+      connector.answer();
+      await pass;
+      expect(connector.calls).toHaveLength(2);
+      const row = await readDecision(h, userCtx(h), waiting);
+      expect(row).toMatchObject({ status: 'executed', replayAbandonedAt: null });
+      expect(row.replayedAt).toBe(clock.now().toISOString());
+    });
+
+    it('a host that shuts down waits for the call under way, starts no other, and leaves that one to the next host', async () => {
+      const { h, clock } = await bootWithClock();
+      const connector = firstCallHangs(h);
+      abandon.push(connector.answer);
+      const [out, waiting] = await approveTwo(h, clock);
+      clock.pastWindow();
+      const pass = sweepNow(h);
+      await vi.waitFor(() => expect(connector.calls).toHaveLength(1));
+
+      let closed = false;
+      const closing = harnesses
+        .pop()!
+        .close()
+        .then(() => {
+          closed = true;
+        });
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(closed).toBe(false);
+
+      connector.answer();
+      await closing;
+      await pass;
+      expect(connector.calls).toHaveLength(1);
+
+      const next = await boot({ now: clock.now });
+      const later = recordConnectorCalls(next);
+      // The outcome was written before the database went away…
+      const first = await readDecision(next, userCtx(next), out);
+      expect(first).toMatchObject({ status: 'executed', replayAbandonedAt: null });
+      expect(first.replayedAt).not.toBeNull();
+      // …and the other is simply still due.
+      expect((await sweepNow(next)).replayed).toBe(1);
+      expect(later.calls).toHaveLength(1);
+      expect(later.calls[0]!.input).toMatchObject({ input: { body: 'the second one' } });
+      expect((await readDecision(next, userCtx(next), waiting)).replayedAt).not.toBeNull();
+    });
+
+    it('shutdown waits only so long for a call that does not answer', async () => {
+      const clock = movableClock();
+      const h = await boot({ now: clock.now, shutdownWaitMs: 50 });
+      const connector = firstCallHangs(h);
+      abandon.push(connector.answer);
+      const id = await holdAndId(h, routineCtx(h), CONNECTOR_CALL);
+      await approve(h, userCtx(h), id, SHOWN);
+      clock.pastWindow();
+      const pass = sweepNow(h).catch(() => {});
+      await vi.waitFor(() => expect(connector.calls).toHaveLength(1));
+
+      const errors: unknown[] = [];
+      await harnesses.pop()!.close({ timeoutMs: 5_000, onError: (_name, err) => errors.push(err) });
+      // It came back by itself, not because the kernel gave up on it.
+      expect(errors).toEqual([]);
+
+      connector.answer();
+      await pass;
+    });
+
+    it('once the host begins to stop, before any plugin shuts down, nothing new goes out', async () => {
+      const clock = movableClock();
+      const h = await boot({ now: clock.now, sweepIntervalMs: 20, deliveryNudgeMs: 20 });
+      const connector = recordConnectorCalls(h);
+      const id = await holdAndId(h, routineCtx(h), CONNECTOR_CALL);
+      await approve(h, userCtx(h), id, SHOWN);
+
+      h.stopAdmission();
+      clock.pastWindow();
+      expect((await sweepNow(h)).replayed).toBe(0);
+      await new Promise((resolve) => setTimeout(resolve, 200));
+
+      expect(connector.calls).toEqual([]);
+      expect(await readDecision(h, userCtx(h), id)).toMatchObject({
+        status: 'executed',
+        replayClaimedAt: null,
+      });
+    });
   });
 
   describe('a connector flight stranded by a crash', () => {
@@ -3920,7 +4369,9 @@ describe('decisions canary — approved connector calls run on the host (TASK-10
     const T_RECOVERED = new Date(T_CRASH.getTime() + 60 * 60_000);
 
     it('is given up, never re-sent', async () => {
-      const dead = await boot({ now: () => T_CRASH });
+      let at = T_CRASH;
+      // A crash waits for nothing.
+      const dead = await boot({ now: () => at, shutdownWaitMs: 0 });
       const sent: unknown[] = [];
       // Takes the call and NEVER answers: what a crashed process leaves behind.
       dead.bus.registerService<unknown, unknown>(
@@ -3932,8 +4383,10 @@ describe('decisions canary — approved connector calls run on the host (TASK-10
         },
       );
       const id = await holdAndId(dead, routineCtx(dead), CONNECTOR_CALL);
+      await approve(dead, userCtx(dead), id, SHOWN);
+      at = new Date(T_CRASH.getTime() + UNDO_WINDOW_MS + 1);
       // Nobody awaits this: the host is about to die underneath it.
-      void approve(dead, userCtx(dead), id, SHOWN).catch(() => {});
+      void sweepNow(dead, routineCtx(dead)).catch(() => {});
       await vi.waitFor(() => expect(sent).toHaveLength(1), {
         timeout: 5_000,
         interval: 10,

@@ -152,7 +152,7 @@ export const DECISION_TOOL_RETIRED = 'This kind of request is gone, so nothing c
 export const DECISION_ASK_FOR_SKILL_AGAIN = 'Ask your agent for this skill again. You’ll get to read it first.';
 
 /**
- * Approved, irreversible, and the grace period has not run out yet.
+ * Approved, and the grace period has not run out yet.
  *
  * Phrased without naming the action. "About to be sent" would be right for an
  * email and wrong for a calendar move, a payment, a file deletion — and the one
@@ -163,14 +163,14 @@ export const DECISION_GOING_OUT_NOTE =
   'Nothing has happened yet. Undo stops it before it runs. Once it has run, we cannot take it back.';
 
 /**
- * TASK-941. A routine operation someone approved whose undo window has closed but whose
- * outcome hasn't come back: the host is running the call, or has told the agent to. It is
- * waiting, so it says so, in the going-ahead words above. Never "done": nobody has seen the
- * outcome. The queue keeps re-reading such a row until it lands (`needsRoutineRead`), which
- * is what "We’ll update this" promises. Only the routine branch of `decisionOutcome` reads it.
+ * TASK-941. An approval whose undo window has closed but whose outcome hasn't come back: a
+ * routine operation, or any call the host is making (`outcomePending`). It is waiting, so it
+ * says so, in the going-ahead words above. Never "done": nobody has seen the outcome. The
+ * queue keeps re-reading such a row until it lands (`awaitsOutcome`), which is what "We’ll
+ * update this" promises.
  */
-export const DECISION_ROUTINE_UNDERWAY = 'You said yes — it is going ahead now.';
-export const DECISION_ROUTINE_UNDERWAY_NOTE = 'We’ll update this when it’s done.';
+export const DECISION_UNDERWAY = 'You said yes — it is going ahead now.';
+export const DECISION_UNDERWAY_NOTE = 'We’ll update this when it’s done.';
 
 /** The host tried the call and the tool threw. */
 export const DECISION_FAILED = 'It tried to do this, and it did not work.';
@@ -206,7 +206,7 @@ export const DECISION_EXPIRED_NOTE =
 
 /** The undo POST came back saying it changed nothing. */
 export const DECISION_UNDO_TOO_LATE =
-  'That had already happened, so it could not be taken back.';
+  'It was too late to take that back.';
 
 /** An approve/dismiss/undo POST that never reached the server. */
 export const DECISION_ACTION_FAILED =
@@ -419,7 +419,7 @@ export function decisionOutcome(
     // TASK-941. In its undo window nothing has run, as for any other approval. A recorded
     // outcome above still wins: it was observed, and the clock is only a forecast.
     if (isAboutToHappen(d, now)) return { line: DECISION_GOING_OUT, note: DECISION_GOING_OUT_NOTE, tone: 'quiet' };
-    return { line: DECISION_ROUTINE_UNDERWAY, note: DECISION_ROUTINE_UNDERWAY_NOTE, tone: 'quiet' };
+    return { line: DECISION_UNDERWAY, note: DECISION_UNDERWAY_NOTE, tone: 'quiet' };
   }
   switch (d.status) {
     case 'pending':
@@ -427,10 +427,11 @@ export function decisionOutcome(
       return null;
     case 'executed':
       // The authorisation is final either way; whether the thing has HAPPENED
-      // is a different question, and `pendingUntil` is the only one who knows.
-      return isAboutToHappen(d, now)
-        ? { line: DECISION_GOING_OUT, note: DECISION_GOING_OUT_NOTE, tone: 'quiet' }
-        : { line: d.approvedText, note: null, tone: 'done' };
+      // is a different question. The clock says whether it is still to come, and
+      // the server says whether the host knows yet how it went.
+      if (isAboutToHappen(d, now)) return { line: DECISION_GOING_OUT, note: DECISION_GOING_OUT_NOTE, tone: 'quiet' };
+      if (d.outcomePending === true) return { line: DECISION_UNDERWAY, note: DECISION_UNDERWAY_NOTE, tone: 'quiet' };
+      return { line: d.approvedText, note: null, tone: 'done' };
     case 'approved-pending-agent':
       if (d.toolRetired === true) return { line: DECISION_TOOL_RETIRED, note: null, tone: 'quiet' };
       if (d.oldSkillQuestion === true) return { line: DECISION_ASK_FOR_SKILL_AGAIN, note: null, tone: 'quiet' };

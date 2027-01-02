@@ -217,9 +217,8 @@ export interface Decision {
   status: DecisionStatus;
   /**
    * Whether the rule that held this call said approving it cannot be taken
-   * back. Captured at hold time. An irreversible call is DEFERRED by the undo
-   * window rather than run immediately, so the grace period sits before the
-   * outward action instead of pretending to reverse one.
+   * back. Captured at hold time. Whether the call waits out the undo window is
+   * a different question, because others wait too: read `pendingUntil`.
    */
   irreversible: boolean;
   /** null when the action has nothing meaningful to re-check. */
@@ -300,8 +299,7 @@ export interface Decision {
   staleReason: string | null;
   /**
    * ISO instant an approved action will ACTUALLY happen, when it has not
-   * happened yet. Non-null only for an `irreversible` call whose execution the
-   * host deferred until the undo window closes.
+   * happened yet. Non-null only while it waits for the undo window to close.
    *
    * This is what stops the row claiming an outcome it has not observed (design
    * H1): for those ten seconds the status reads `executed` because the
@@ -312,6 +310,21 @@ export interface Decision {
    * queue is not a thing a browser knows about (invariant 1).
    */
   pendingUntil: string | null;
+  /**
+   * SERVER-DERIVED: true while the yes stands, the host is the one making the
+   * call, and nobody has seen how it went. `pendingUntil` is only a forecast, so
+   * it can end "about to go ahead" but never start "done"; this can. The queue
+   * re-reads the row until it turns false. Optional, like `outcomeUnknown`: an
+   * older server leaves it out, so read it as `d.outcomePending === true`.
+   */
+  outcomePending?: boolean;
+  /**
+   * NEVER ON THE WIRE: when this page first saw the outcome of a call it had
+   * been waiting for (`outcomePending` turned false). The queue writes it, and
+   * `isJustResolved` counts from it, so an outcome that lands long after the
+   * yes is still on screen long enough to read.
+   */
+  outcomeSeenAt?: string;
   /**
    * Can this still be taken back? SERVER-DERIVED, and the only reason the raw
    * bookkeeping fields above are not on the wire.
@@ -1180,7 +1193,10 @@ export const UNDO_WINDOW_MS = 10_000;
 export const JUST_RESOLVED_MS = 60_000;
 
 /**
- * True for a row that is resolved and still inside `JUST_RESOLVED_MS`.
+ * True for a resolved row that is still drawn as its own receipt: for as long
+ * as its call is on its way (`outcomePending`, which says "We'll update this
+ * when it's done"), and then for `JUST_RESOLVED_MS` from the yes or from the
+ * outcome, whichever this page saw last.
  *
  * ONE predicate for two jobs (TASK-509): Today uses it to pick which resolved
  * rows to draw as receipts, and the queue uses it to decide which resolved rows
@@ -1188,13 +1204,13 @@ export const JUST_RESOLVED_MS = 60_000;
  * two surfaces disagreeing about the same receipt — which is the bug.
  */
 export function isJustResolved(
-  d: { status: DecisionStatus; resolvedAt: string | null },
+  d: Pick<Decision, 'status' | 'resolvedAt' | 'outcomePending' | 'outcomeSeenAt'>,
   now: number,
 ): boolean {
+  if (isOpenDecision(d) || d.resolvedAt === null) return false;
   return (
-    !isOpenDecision(d) &&
-    d.resolvedAt !== null &&
-    now - Date.parse(d.resolvedAt) < JUST_RESOLVED_MS
+    d.outcomePending === true ||
+    now - Date.parse(d.outcomeSeenAt ?? d.resolvedAt) < JUST_RESOLVED_MS
   );
 }
 

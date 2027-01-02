@@ -195,7 +195,7 @@ export function receiptFor(decision: Decision): DecisionReceipt | null {
     // An `executed` row whose call has NOT gone out is two different states,
     // and the replay markers are what tell them apart (TASK-517):
     //
-    //   * The HOST holds it — `replayDueAt` (an irreversible call waiting out
+    //   * The HOST holds it — `replayDueAt` (a call waiting out
     //     its undo window) or `replayClaimedAt` (the host is making the call
     //     right now). No receipt: the host is about to report on this itself,
     //     and saying anything first would be a claim about something that has

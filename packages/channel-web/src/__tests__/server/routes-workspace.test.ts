@@ -3184,6 +3184,7 @@ describe('channel-web agent-workspace BFF', () => {
       'resolvedAt',
       'staleReason',
       'pendingUntil',
+      'outcomePending',
       'undoable',
       'outcomeUnknown',
       'toolReportedError',
@@ -4575,6 +4576,32 @@ describe('channel-web agent-workspace BFF', () => {
         // `null`, not `undefined`: the wire field is declared `string | null`.
         expect(out.pendingUntil).toBeNull();
         expect(out.undoable).toBe(true);
+      });
+
+      // The approval is final before the call is made, so `executed` alone must
+      // not read as done. `outcomePending` is the host still holding the call:
+      // due, or being made right now. It goes by what is stored, and a rule's
+      // `irreversible` says nothing about it.
+      it.each([
+        ['waiting out its undo window', { replayDueAt: '2026-08-21T11:00:10.000Z' }, true],
+        ['being made right now', { replayClaimedAt: '2026-08-21T11:00:10.250Z' }, true],
+        [
+          'made',
+          { replayClaimedAt: '2026-08-21T11:00:10.250Z', replayedAt: '2026-08-21T11:00:11.000Z' },
+          false,
+        ],
+        ['failed', { status: 'failed', replayClaimedAt: '2026-08-21T11:00:10.250Z' }, false],
+        ['parked for the agent', { status: 'approved-pending-agent' }, false],
+        ['the agent’s to make, in a chat', { deliveryDueAt: '2026-08-21T11:00:10.000Z' }, false],
+      ] as const)('outcomePending, for a call that is %s', (_what, over, pending) => {
+        for (const irreversible of [false, true]) {
+          const out = toWireDecision(
+            stored(
+              decision({ id: 'd1', status: 'executed', resolvedAt: RESOLVED_AT, irreversible, ...over }),
+            ),
+          );
+          expect(out.outcomePending).toBe(pending);
+        }
       });
 
       it('renames replayDueAt to pendingUntil', () => {

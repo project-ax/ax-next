@@ -1281,9 +1281,8 @@ export interface DecisionResponse {
  * Everything past `decision` is the plugin's answer about what actually
  * happened, passed straight through: `executed` is only ever true when a host
  * executor returned, and `pendingUntil` is non-null when what was approved
- * waits for the undo window to close — an irreversible call's deferred host
- * execution, or (TASK-574) the attended path's deferred delivery to the warm
- * agent. The one exception is `streamReqId` (TASK-278): the plugin reports
+ * waits for the undo window to close — a call's deferred host execution, or
+ * (TASK-574) the attended path's deferred delivery to the warm agent. The one exception is `streamReqId` (TASK-278): the plugin reports
  * whether it scheduled delivery to a warm agent, but the BIND that makes the
  * id streamable is this route's — so the route answers null whenever the bind
  * did not land.
@@ -3072,6 +3071,13 @@ export function toWireDecision(stored: StoredDecision, eligible = false, checkIn
     // closes (`deliveryDueAt`). The two never overlap on one row; replay wins
     // if a producer ever sent both, since that is the call itself going out.
     pendingUntil: stored.replayDueAt ?? stored.deliveryDueAt ?? (stored.consentDeliveryState === 'pending' ? stored.routineReleaseAt ?? null : null),
+    // The yes is final and the host still holds the call: due, or being made
+    // right now. Derived from what is stored, never from `irreversible`, which
+    // is the rule's word and not the only reason a call waits.
+    outcomePending:
+      stored.status === 'executed' &&
+      stored.replayedAt === null &&
+      (stored.replayDueAt !== null || stored.replayClaimedAt !== null),
     // The host sent the call and got no reliable answer (TASK-1046): the row is
     // `failed` AND abandoned. Derived here so the abandoned instant, which is
     // host bookkeeping, never crosses the wire. A definite failure is the same
