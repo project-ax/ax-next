@@ -205,6 +205,14 @@ describe('whether a memory says it', () => {
   ])('%s, known from "%s": "%s" is %s', (name, known, says, held) => expect(isHeld(name, { gone: [known] }, says)).toBe(held));
 });
 
+it.each([
+  ['Harrowgate Foods', 'user:me | has | a call with harrowgate on Thursday'],
+  ['Harrowgate Foods', 'ines | email | ines@harrowgate.com'],
+  ['Theo Marsh', 'user:me | met | Marsh on Monday'],
+  ['Theo Marsh', 'marsh | likes | tea'],
+  ['The Harrow Group', 'user:me | met | Harrow on Monday'],
+])('limits 18 and 36, missed though it says the name: %s, "%s"', (name, says) => expect(isHeld(name, {}, says)).toBe(false));
+
 describe('characters that nobody sees, or sees as a space', () => {
   const TAG = '\u{E0061}';
   /** Each reads as the plain one: to a person, or where the character is left out. */

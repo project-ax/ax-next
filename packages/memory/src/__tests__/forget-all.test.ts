@@ -815,6 +815,14 @@ describe('the agent and what is held', () => {
     expect(env.held()).toHaveLength(1);
     expect(eventsNamed(env.h.logs, 'memory_held_lift_failed')).toHaveLength(1);
     expect(logged(env.h)).not.toMatch(/harrowgate/i);
+    // As the runbook says: once more, with something else about it.
+    vi.restoreAllMocks();
+    const more = { about: 'harrowgate', relation: 'renews', value: 'in May', asked: true };
+    await nextMessage(env.h.bus, c);
+    expect(await note(env, more, c)).toMatchObject(ASKS);
+    await nextMessage(env.h.bus, c);
+    expect(await note(env, more, c)).toEqual({ ok: true });
+    expect(env.held()).toEqual([]);
   });
 
   it('a key that can not be opened: a note asked for gets the question, and after the yes it is saved', async () => {

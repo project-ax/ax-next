@@ -48,8 +48,13 @@ snapshots, its Memory pages and its `/memory` folder right away.
 When someone presses "Forget all of" on the Memory page, the agent also stops
 noting anything new that mentions that thing. We look for its name and its short
 form ("Harrowgate" for "Harrowgate Foods") in the whole memory. What doesn't say
-the name is still learned, for instance a note about a contact there. What a
-person types on the page is always saved.
+the name is still learned, for instance a note about a contact there. So is a
+short form in small letters ("harrowgate"). What a person types on the page is
+always saved.
+
+On a shared agent the thing can be a colleague. Then the agent also learns
+nothing that they say about themselves, in any chat, until somebody ends it.
+Nobody tells them that, unless they own the agent too.
 
 It ends with Undo, right after the press or later under "Recently forgotten" on
 the Memory page, or when the agent asks and the person says yes. The 30 days
@@ -62,12 +67,15 @@ Three things people may ask about:
   memory hears that all of a thing was forgotten, and only in a private chat. In
   a channel, in a scheduled task, to people from outside, and to a member who
   isn't an owner, the agent only says that it can't be saved from this
-  conversation. An owner can say yes in a private chat, or press Undo under
-  "Recently forgotten" on the page.
+  conversation. That also goes for a colleague whom an owner had forgotten as a
+  whole, and who says something about themselves. An owner can say yes in a
+  private chat, or press Undo under "Recently forgotten" on the page.
 - **"It said it didn't work, and now the agent learns nothing about it."** If the
   press fails halfway and some of the memories are gone, the name stays held
-  back. Undo on any of them, under "Recently forgotten", ends that. If nothing is
-  gone, press again, then Undo. `memory_held_lift_failed` names the agent.
+  back. Undo on one of them, under "Recently forgotten", ends that. In a rare case
+  it takes another one: a memory that was only waiting there for a heading of its
+  own doesn't count. If nothing is gone, press again, then Undo.
+  `memory_held_lift_failed` names the agent.
 - **"I pressed it by mistake, weeks ago."** After 30 days the memories are erased
   and the page has nothing left to press. Telling the agent to remember something
   about it, and then saying yes, ends it.
@@ -108,7 +116,8 @@ node -e 'console.log(require("crypto").createHash("sha256").update(JSON.stringif
   themselves are not kept. The note stops us learning the same thing again from
   a later chat.
 - **Names that are held back**, after "Forget all of". Keyed hashes of them, and
-  the ids of the memories that went. Not the names themselves.
+  of the account id when it was a colleague, and the ids of the memories that
+  went. Not the names or the account id themselves.
 
 A hash is not magic. Someone who has both the database and
 `AX_CREDENTIALS_KEY` could still guess common words and names, and check their
@@ -247,7 +256,7 @@ cases, also after this release returns:
 | `memory_erase_unavailable` | warn | This host can't erase: `missing` names what it lacks. Forgotten memories stay hidden in the database. Logged at every sweep. |
 | `memory_erase_agent_deleted_ignored` | warn | We were told an agent was deleted, but not which one. Nothing was removed. |
 | `memory_forgotten_note_unreadable` | warn | A stored note or held name could not be read and was skipped. |
-| `memory_held_lift_failed` | warn | A held name stays held, though a yes or a press that failed should have let go of it, or we couldn't see whether it should. After a press that failed: press again, then Undo. If all of it is off the page: Undo on any of its lines under "Recently forgotten". |
+| `memory_held_lift_failed` | warn | A held name stays held, though a yes or a press that failed should have let go of it, or we couldn't see whether it should. After a press that failed: press again, then Undo. If all of it is off the page: Undo on one of its lines under "Recently forgotten". After a yes that failed, the memory is saved and the name stays held: ask the agent to remember something else about it and say yes again, or press Undo on the page within the 30 days. |
 | `memory_observer_failed` | warn | The pass that learns after a chat failed: `agentId`, `reason`, and the error's `code`, never its message. `observer-threw` means it learned nothing. After every chat of an agent, its key may be one we can't open (see "If `AX_CREDENTIALS_KEY` is lost or changed"). |
 | `memory_pages_unreadable` | warn | Nobody could read an agent's stored Memory pages, so the sweep deleted them: `agentId` and `code`. They are made again. After a release that stores them differently, expect one for each agent that had something to erase. |
 | `session_postgres_start_texts_emptied` | info | The text that old sessions were started with is gone: `sessions` says how many. |
