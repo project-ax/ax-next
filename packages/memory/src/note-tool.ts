@@ -189,8 +189,8 @@ const NOT_BY_YOURSELF_MESSAGE =
 /** They were asked about the thing and wrote back, but not about this note. Only the agent knows whether that was a yes. */
 const ASKED_ABOUT_ANOTHER_MESSAGE =
   'The person had everything about this forgotten. You asked them about it, but not about this note, or not in these words. ' +
-  'If they said yes, make that call again first, in the words you asked about (a note with asked: true). ' +
-  'If not, ask them whether you may remember things about it again. ' +
+  "If they said yes and you haven't made that call again yet, make it first, in the words you asked about (a note with asked: true). " +
+  'Otherwise ask them whether you may remember things about it again. ' +
   'Only if they say yes in their next message, call this again in the same words, with asked: true.';
 /** The same once they were asked and wrote back, for a note that doesn't say what they want. */
 const ANSWERED_MESSAGE =
@@ -468,7 +468,8 @@ export async function registerMemoryNote(
         // What they were asked about counts as in use, once the agent says
         // they want it. What is in use doesn't come back: they have it already.
         const answered = askFirst.answered(ctx);
-        const isAnswered = answered.some((one) => saysTheSame(one, note));
+        const question = answered.find((one) => saysTheSame(one, note));
+        const isAnswered = question !== undefined;
         const isTheirWish = asked && (isAnswered || open.some((one) => saysTheSame(one, note)));
         // What is left of the forgotten ones that are erased. The same rule.
         // Their wish doesn't go by them, so in a private chat a lost key costs
@@ -509,7 +510,7 @@ export async function registerMemoryNote(
           throw new NoteInputError(isAskedAbout ? ASKED_ABOUT_ANOTHER_MESSAGE : ASK_FIRST.everything, 'forbidden');
         }
         // They said yes to the thing, whatever becomes of this note: memory can say it already.
-        if (asked && isAnswered && !othersHear) await liftAsked(bus, ctx, note);
+        if (asked && isAnswered && !othersHear) await liftAsked(bus, ctx, question);
         const isAgain = (why: 'forgotten' | 'neverRight', shown: InUse['shown'], yes: InUse['answered']): boolean =>
           saysGoneAgain(why, note, rows, erased, { shown, answered: yes });
         if (isAgain('forgotten', open, asked ? answered : [])) {

@@ -110,8 +110,8 @@ export function liftForRows(bus: HookBus, ctx: AgentContext, ids: ReadonlySet<st
 export interface Holds { over(memory: TwinCandidate): string[] }
 /** `undefined`: nothing is held. Throws when nobody can tell. */
 export function readHolds(bus: HookBus, ctx: AgentContext): Promise<Holds | undefined>;
-/** After a yes to this very `memory`: lifts what it names, but not what `old` names, the memory that it corrects. Never rejects. */
-export function liftAsked(bus: HookBus, ctx: AgentContext, memory: TwinCandidate, old?: TwinCandidate): Promise<void>;
+/** After a yes to `question`: lifts what it names, but not what `old` names, the memory that it corrects. Never rejects. */
+export function liftAsked(bus: HookBus, ctx: AgentContext, question: TwinCandidate, old?: TwinCandidate): Promise<void>;
 ```
 
 - Produces, in `forgotten-notes.ts`: `heldPrefix(agentId)`, `NO_KEY_MESSAGE`, `keyForNotes(bus, ctx): Promise<Hide>` (from `erase.ts`), `storedUnder(bus, ctx, prefix)` (was `storedNotes`), and the exports `strings` and `unreadableKey`.
@@ -201,9 +201,9 @@ Decides what a model's tool call may do, so it needs `security-checklist`.
 2. They were asked and answered, and the agent left out `asked`: the existing "call this again" answer.
 3. Without `asked`: `NOT_BY_YOURSELF_MESSAGE`, and nothing is remembered as asked.
 4. With `asked`: `askFirst.refused`, and the question.
-5. The same, but they were just asked about the same thing with another note, or in other words: `ASKED_ABOUT_ANOTHER_MESSAGE` instead of the question. It says both ways out: after a yes, the call they were asked about; otherwise, ask about this one.
+5. The same, but they were just asked about the same thing with another note, or in other words: `ASKED_ABOUT_ANOTHER_MESSAGE` instead of the question. It says both ways out: after a yes, the call they were asked about, if it wasn't made yet; otherwise, ask about this one.
 
-Right after this check, with `asked` and an answer about this very note: `await liftAsked(bus, ctx, note)`. Not later: a yes counts also when memory says it already and nothing is written.
+Right after this check, with `asked` and an answer about this very note: `await liftAsked(bus, ctx, question)`, with the note they were asked about. Its capitals can be others, and they decide what is a name. Not later: a yes counts also when memory says it already and nothing is written.
 
 **`memory_fix`.** The same read and the same check, for the new value. It is free when the memory being corrected already names the thing. Otherwise 1 as above, or the question, unless they just answered about this very correction. Only after such an answer `liftAsked`, before the first write or the answer "already corrected". Not for a name that the memory to correct says itself: that needed no yes, and `memory_fix` has no `asked` that tells a yes from a no.
 

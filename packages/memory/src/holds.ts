@@ -139,13 +139,14 @@ export function othersMayHear(ctx: Pick<AgentContext, 'audience' | 'source'>): b
 }
 
 /**
- * They were asked about this very `memory`, and wrote back. What it names isn't held any more, all of it. But not what
- * `old` names, the memory that it corrects: that needed no yes, and they may have said no.
+ * They were asked about `question`, and wrote back. All that it names isn't held any more. What the agent writes now
+ * doesn't count: with another capital it can name one thing more ("in full Bloom"). Nor does what `old` names, the
+ * memory that it corrects: that needed no yes, and they may have said no.
  */
-export async function liftAsked(bus: HookBus, ctx: AgentContext, memory: TwinCandidate, old?: TwinCandidate): Promise<void> {
+export async function liftAsked(bus: HookBus, ctx: AgentContext, question: TwinCandidate, old?: TwinCandidate): Promise<void> {
   await liftIfPossible(bus, ctx, async () => {
     const held = await readHolds(bus, ctx);
     const free = new Set(old === undefined ? [] : held?.over(old));
-    return (held?.over(memory) ?? []).filter((key) => !free.has(key));
+    return (held?.over(question) ?? []).filter((key) => !free.has(key));
   });
 }

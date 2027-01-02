@@ -648,11 +648,40 @@ describe('the agent and what is held', () => {
     });
   });
 
+  describe('a yes lets go of what the question named, however it is spelled the second time', () => {
+    type Say = (env: Env, c: AgentContext, value: string) => Promise<() => Promise<{ ok: boolean }>>;
+    const aNote: Say = async (env, c, value) => () => note(env, { about: 'orbell', relation: 'plans', value, asked: true }, c);
+    const aFix: Say = (env, c, value) => fixOf(env, c, 'route planning', value);
+    it.each<[string, Say, string, string, boolean]>([
+      ['a note, and a small word gets a capital', aNote, 'routes for Harrowgate in full bloom', 'routes for Harrowgate in full Bloom', false],
+      ['a fix, and a small word gets a capital', aFix, 'routes for Harrowgate in full bloom', 'routes for Harrowgate in full Bloom', false],
+      ['a fix, and they gave it the capital on the page', aFix, 'routes for Harrowgate in full bloom', 'routes for Harrowgate in full Bloom', true],
+      ['a note, and the name gets a small letter', aNote, 'routes for Harrowgate', 'routes for harrowgate', false],
+      ['a fix, and the name gets a small letter', aFix, 'routes for Harrowgate', 'routes for harrowgate', false],
+      ['a fix, and they gave it the small letter on the page', aFix, 'routes for Harrowgate', 'routes for harrowgate', true],
+    ])('%s', async (_why, say, first, second, isOnPage) => {
+      const env = await setup({ 'Harrowgate Foods': HARROWGATE, Bloom: [['user', 'works_with', 'Bloom, a florist']], Orbell: ORBELL });
+      const c = env.ctx('conv-a');
+      const { id } = (await scanFacts(env.h.bus, c, {})).find(({ value }) => value === 'route planning')!;
+      await env.forgetThing('Harrowgate Foods');
+      await env.forgetThing('Bloom');
+      const [ask, again] = [await say(env, c, first), await say(env, c, second)];
+      expect(await ask()).toMatchObject(ASKS);
+      if (isOnPage) await env.h.correct({ ids: [id], value: second }, c);
+      await nextMessage(env.h.bus, c);
+      expect(await again()).toMatchObject({ ok: true });
+      expect(env.held()).toHaveLength(1);
+      await env.chat(['harrowgate', 'renews_in', 'May'], ['bloom', 'closes_in', 'June']);
+      expect(await env.open()).toContain('May');
+      expect(await env.open()).not.toContain('June');
+    });
+  });
+
   describe('an answer to another question leaves it held', () => {
     const VAN = 'Harrowgate with one van';
     const VANS = 'Harrowgate with two vans';
     const OTHER = { about: 'mara', relation: 'met', value: 'Harrowgate on Friday' };
-    const OTHER_WAYS = { ok: false, error: 'forbidden', message: expect.stringMatching(/^NOT SAVED: (?!.*harrowgate).*make that call again first.*ask them whether you may remember things about it again/is) };
+    const OTHER_WAYS = { ok: false, error: 'forbidden', message: expect.stringMatching(/^NOT SAVED: (?!.*harrowgate).*make it first.*otherwise ask them whether you may remember things about it again/is) };
     const begin = async () => {
       const env = await setup({ 'Harrowgate Foods': HARROWGATE, Orbell: [...ORBELL, ['orbell', 'ships_for', VAN], ['orbell', 'ships_for', 'the north'], ['orbell', 'opens', 'at nine']] });
       return { env, c: env.ctx('conv-a') };
@@ -759,6 +788,38 @@ describe('the agent and what is held', () => {
       expect(env.held()).toEqual([]);
       expect(await note(env, reworded, c)).toEqual({ ok: true });
       expect(await env.open()).toEqual(expect.arrayContaining([NOTE.value, reworded.value]));
+    });
+
+    /** Does what the answer says, to the letter. How often it made the call again before the answer sent it to the person. */
+    const follow = async (env: Env, c: AgentContext, makeThatCall: () => Promise<unknown>): Promise<number> => {
+      for (let made = 0; made < 5; made += 1) {
+        const { message = '' } = await note(env, { ...OTHER, asked: true }, c);
+        if (!message.includes('If they said yes') || (made > 0 && message.includes("you haven't made that call again yet"))) return made;
+        await makeThatCall();
+      }
+      throw new Error('round in circles');
+    };
+
+    it.each<[string, string, string, (env: Env, c: AgentContext) => Promise<unknown>]>([
+      ['needed no yes for the name', VAN, VANS, async (env, c) => {
+        await env.chat(['orbell', 'used_to_ship_for', VANS]);
+        await env.h.forget({ ids: [(await scanFacts(env.h.bus, c, {})).find((row) => row.value === VANS)!.id] }, c);
+      }],
+      ['was made on the page in other words', 'route planning', 'route planning for Harrowgate', async () => {}],
+    ])('a yes to a fix that %s: another note ends with a question to them', async (why, old, value, before) => {
+      const { env, c } = await begin();
+      await before(env, c);
+      const { id } = (await scanFacts(env.h.bus, c, {})).find((row) => row.value === old)!;
+      const fix = await fixOf(env, c, old, value);
+      await env.forgetThing('Harrowgate Foods');
+      expect(await fix()).toMatchObject({ ok: false, error: 'forbidden' });
+      if (why.startsWith('was made')) await env.h.correct({ ids: [id], value: 'routes for Harrowgate' }, c);
+      await nextMessage(env.h.bus, c);
+      expect(await follow(env, c, fix)).toBe(1);
+      expect(env.held()).toHaveLength(1);
+      await nextMessage(env.h.bus, c);
+      expect(await note(env, { ...OTHER, asked: true }, c)).toEqual({ ok: true });
+      expect(env.held()).toEqual([]);
     });
 
     it('a fix, and they were asked about the new value only, and then it comes twice', async () => {
