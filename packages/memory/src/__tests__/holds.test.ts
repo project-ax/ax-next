@@ -44,6 +44,18 @@ describe('what "Forget all of" leaves', () => {
     expect(await readHolds(new HookBus(), env.ctx)).toBeUndefined();
   });
 
+  it('a short name and a long one that are both held: each counts as it would alone', async () => {
+    const env = setup();
+    const [apart, together] = ['har row gate foods', 'Harrow Gate Foods'];
+    const says = [apart, together, `${apart}, ${together}`, `${together}, ${apart}`];
+    const held = async () => Promise.all(says.map((value) => env.isHeld(value)));
+    await env.forget('Harrowgate Foods', ['m1']);
+    expect(await held()).toEqual([false, true, true, true]);
+    await env.forget('Society of Friends of Vexley Harbour', ['m2']);
+    expect(await held()).toEqual([false, true, true, true]);
+    expect(await env.isHeld('the society of friends of vexley harbour')).toBe(true);
+  });
+
   it('goes by its own answer, or with any of its memories, and no other goes along', async () => {
     const env = setup();
     const takeBack = await env.forget('Harrowgate Foods', ['m1', 'm2']);
@@ -130,13 +142,18 @@ describe('what "Forget all of" leaves', () => {
       ['memory:forgotten-key:Agent-1', 'memory:forgotten-key:agent-10', 'memory:held:Agent-1', 'memory:held:agent-10']);
   });
 
-  it('a long text and many names: each word is hidden once', async () => {
+  it('a long text and many long names: it is cut and hidden once, not once for each name', async () => {
     const env = setup();
-    for (let i = 0; i < 200; i += 1) await env.forget(`Orbell${i}x Foods`, [`m${i}`]);
+    const letters = [...'bcdefghjklmnopqrtuvwxyz'];
+    for (let i = 0; i < 200; i += 1) {
+      const name = Array.from({ length: 30 }, (_, k) => letters[(k * (1 + (i % 11)) + i) % letters.length]).join(' ');
+      await env.forget(name, [`m${i}`]);
+    }
     const held = (await readHolds(env.bus, env.ctx))!;
+    const value = Array.from({ length: 2730 }, (_, i) => (i % 900).toString(36).padStart(2, '0')).join(' ');
     const began = process.cpuUsage();
-    expect(held.over(saying('a b c d '.repeat(1024)))).toEqual([]);
-    // About 0.5 s, and 5 s when every name hides the text again. Not by the clock: other tests run beside this one.
+    expect(held.over(saying(value))).toEqual([]);
+    // Not by the clock: other tests run beside this one.
     const { user, system } = process.cpuUsage(began);
     expect((user + system) / 1000).toBeLessThan(2_500);
   });

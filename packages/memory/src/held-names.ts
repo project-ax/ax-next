@@ -142,21 +142,35 @@ export function hideNames(names: readonly HeldName[], hide: Hide): HiddenNames {
   };
 }
 
-/** Whether the memory says one of the names: in its subject, its relation or its value. */
-export function saysOneOf({ about, relation, value }: TwinCandidate, { capital, any, most }: HiddenNames, hide: Hide): boolean {
+/** All that a memory could say a name with, hidden. `runs`: words that stand together, and the fewest words each takes. */
+export interface Pieces {
+  words: ReadonlySet<string>;
+  runs: ReadonlyMap<string, number>;
+}
+
+/** Of its subject, its relation and its value. Once for all names: `most` is that of the longest one. */
+export function piecesOf({ about, relation, value }: TwinCandidate, most: number, hide: Hide): Pieces {
   // Subjects and relations are written small, so a capital says nothing there. And nobody's own subject is a name.
   const labels = [isSomeone(about) ? [] : plainWords(about), plainWords(relation)];
   const said = wordsIn(value);
   const big = said.flatMap(({ word, isBig }) => (isBig ? [word] : []));
-  if (capital.length > 0 && [...labels.flat(), ...big].some((word) => capital.includes(hide('name', word)))) return true;
-  if (any.length === 0) return false;
-  return [...labels, said.map(({ word }) => word)].some((text) =>
-    text.some((_, i) => {
+  const fewest = new Map<string, number>();
+  for (const text of [...labels, said.map(({ word }) => word)]) {
+    for (let i = 0; i < text.length; i += 1) {
       // One word more than the name has: "Harrow Gate Foods".
       for (let n = 1; n <= most + 1 && i + n <= text.length; n += 1) {
-        if (any.includes(hide('name', joined(text.slice(i, i + n))))) return true;
+        const run = joined(text.slice(i, i + n));
+        if (n < (fewest.get(run) ?? Infinity)) fewest.set(run, n);
       }
-      return false;
-    }),
-  );
+    }
+  }
+  return {
+    words: new Set([...labels.flat(), ...big].map((word) => hide('name', word))),
+    runs: new Map([...fewest].map(([run, n]) => [hide('name', run), n])),
+  };
+}
+
+/** Whether the memory says one of the names of a thing. */
+export function saysAName({ words, runs }: Pieces, { capital, any, most }: HiddenNames): boolean {
+  return capital.some((name) => words.has(name)) || any.some((name) => (runs.get(name) ?? Infinity) <= most + 1);
 }

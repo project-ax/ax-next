@@ -13,10 +13,10 @@ import {
   unreadableKey,
   UNREADABLE_NOTE_EVENT,
 } from './forgotten-notes.js';
-import { hideNames, saysOneOf, type HeldName, type HiddenNames } from './held-names.js';
+import { hideNames, piecesOf, saysAName, type HeldName, type HiddenNames } from './held-names.js';
 import { STORAGE_SET_HOOK } from './incremental.js';
 import { STORAGE_DELETE_HOOK } from './snapshots.js';
-import type { Hide, TwinCandidate } from './twins.js';
+import type { TwinCandidate } from './twins.js';
 
 /**
  * What "Forget all of" leaves, so that nothing new that names the thing is noted until the person asks for it.
@@ -117,17 +117,11 @@ export async function readHolds(bus: HookBus, ctx: AgentContext): Promise<Holds 
   if (holds.size === 0) return undefined;
   const hide = await hideFor(bus, ctx, { create: false });
   if (hide === undefined) throw unreadableKey(NO_KEY_MESSAGE);
+  const most = Math.max(...[...holds.values()].map((names) => names.most));
   return {
     over: (memory) => {
-      // Each piece of the text is hidden once, however many names are held.
-      const hidden = new Map<string, string>();
-      const once: Hide = (kind, text) => {
-        const piece = `${kind}\0${text}`;
-        const known = hidden.get(piece) ?? hide(kind, text);
-        hidden.set(piece, known);
-        return known;
-      };
-      return [...holds].filter(([, names]) => saysOneOf(memory, names, once)).map(([key]) => key);
+      const pieces = piecesOf(memory, most, hide);
+      return [...holds].filter(([, names]) => saysAName(pieces, names)).map(([key]) => key);
     },
   };
 }

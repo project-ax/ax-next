@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import { hideNames, namesOf, saysOneOf } from '../held-names.js';
+import { hideNames, namesOf, piecesOf, saysAName, type HiddenNames } from '../held-names.js';
+import type { TwinCandidate } from '../twins.js';
 import { keyedHide } from './forgotten-pairs.js';
 
 const hide = keyedHide('names');
@@ -13,7 +14,8 @@ const named = (name: string, { gone = [], stays = [], headings = [] }: Known = {
   namesOf({ name, gone: gone.map(memory), stays: stays.map(memory), headings });
 /** "harrowgate (capital)" counts in a value only when it is written like a name. */
 const called = (name: string, known?: Known) => named(name, known).map(({ words, needsCapital }) => words.join(' ') + (needsCapital ? ' (capital)' : ''));
-const isHeld = (name: string, known: Known, says: string) => saysOneOf(memory(says), hideNames(named(name, known), hide), hide);
+const saysOneOf = (said: TwinCandidate, names: HiddenNames) => saysAName(piecesOf(said, names.most, hide), names);
+const isHeld = (name: string, known: Known, says: string) => saysOneOf(memory(says), hideNames(named(name, known), hide));
 
 const HARROWGATE = ['user:me | works_with | Harrowgate Foods, a customer', 'harrowgate_foods | contact_is | Ines Calloway', 'Ines Calloway | role | Contact at Harrowgate Foods'];
 
@@ -59,7 +61,7 @@ describe('whether a memory says it', () => {
     const names = hideNames(named('Q Z', { gone: [`${'q_z_'.repeat(256)} | is | late`] }), hide);
     const value = Array.from({ length: 2730 }, (_, i) => (i % 900).toString(36).padStart(2, '0')).join(' ');
     const began = process.cpuUsage();
-    expect(saysOneOf({ about: 'user:me', relation: 'said', value }, names, hide)).toBe(false);
+    expect(saysOneOf({ about: 'user:me', relation: 'said', value }, names)).toBe(false);
     const { user, system } = process.cpuUsage(began);
     expect((user + system) / 1000).toBeLessThan(2_500);
   });
@@ -101,5 +103,7 @@ describe('whether a memory says it', () => {
     // Whoever speaks, or the agent, is nobody's name.
     ['User research', 'user:me | leads | user research', 'user:me | lives_in | Leeds', false],
     ['User research', 'user:me | leads | user research', 'assistant | told_user | the plan', false],
+    ['User Research', 'user:me | leads | User Research', 'user:me | lives_in | Leeds', false],
+    ['Assistant Manager', 'user:me | is | Assistant Manager', 'assistant | recommended | an early start', false],
   ])('%s, known from "%s": "%s" is %s', (name, known, says, held) => expect(isHeld(name, { gone: [known] }, says)).toBe(held));
 });
