@@ -1236,8 +1236,8 @@ describe('a run another plugin refuses is not captured (TASK-908)', () => {
     expect(h.llmCalls).toHaveLength(0);
     const failures = eventsNamed(h.logs, OBSERVER_FAILED_EVENT);
     expect(failures.map((e) => [e.level, e.bindings.reason])).toEqual([['warn', 'observer-threw']]);
-    // The error names no value from the answer.
-    expect((failures[0]?.bindings.err as Error).message).not.toContain('Pulim');
+    expect(failures[0]?.bindings).toMatchObject({ code: 'invalid-return' });
+    expect(JSON.stringify(failures[0])).not.toContain('Pulim');
     // Not a refusal: nobody refused, memory couldn't read the answer.
     expect(eventsNamed(h.logs, CAPTURE_REFUSED_EVENT)).toEqual([]);
   });

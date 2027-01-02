@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 
 import {
   audienceOf,
+  faultLogFields,
   isOutsiderTurn,
   makeAgentContext,
   PluginError,
@@ -280,7 +281,7 @@ async function restatesExtractedRow(
       agentId: ctx.agentId,
       path: 'note',
       reason: 'twin-check-failed',
-      err: err instanceof Error ? err : new Error(String(err)),
+      ...faultLogFields(err),
     });
     return false;
   }

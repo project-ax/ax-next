@@ -1,5 +1,6 @@
 import {
   MEMORY_PRE_CAPTURE_SUBSCRIBER_TIMEOUT_MS as CORE_MEMORY_PRE_CAPTURE_SUBSCRIBER_TIMEOUT_MS,
+  faultLogFields,
   PluginError,
   parseModelRef,
   type AgentContext,
@@ -1885,7 +1886,6 @@ async function observe(
     if (result !== undefined) logObserverResult(ctx, result, trigger);
     return true;
   } catch (err) {
-    const error = err instanceof Error ? err : new Error(String(err));
     // A missing credential will not fix itself and costs every turn until
     // somebody stores a key, so it gets its own event at `error` volume —
     // the "memory paused" state. Everything else keeps the path's `warn`.
@@ -1898,7 +1898,7 @@ async function observe(
         trigger !== undefined && trigger !== 'chat-end' && userId !== undefined && cfg.pausedUsers.has(userId);
       if (userId !== undefined) cfg.pausedUsers.add(userId);
       const bindings = {
-        err: error,
+        ...faultLogFields(err),
         agentId: ctx.agentId,
         path: 'observer',
         ...(trigger !== undefined ? { trigger } : {}),
@@ -1909,7 +1909,7 @@ async function observe(
       return false;
     }
     ctx.logger.warn(memoryFailureEvent(err, OBSERVER_FAILED_EVENT), {
-      err: error,
+      ...faultLogFields(err),
       agentId: ctx.agentId,
       reason: 'observer-threw',
       ...(trigger !== undefined ? { trigger } : {}),
@@ -2301,7 +2301,7 @@ async function persistCursor(
   } catch (err) {
     cfg.pendingCursors.set(ctx.conversationId, next);
     ctx.logger.warn(OBSERVER_FAILED_EVENT, {
-      err: err instanceof Error ? err : new Error(String(err)),
+      ...faultLogFields(err),
       agentId: ctx.agentId,
       reason: 'cursor-write-failed',
       trigger,
@@ -2422,8 +2422,9 @@ function logObserverResult(
 /**
  * The twin read threw and the batch was recorded unfiltered (TASK-641). Its
  * own `warn` line, because a fail-open that nobody hears about is a silent
- * return of the duplicates this check exists to stop. Carries the cause
- * (TASK-649): the facts read's own error, as the cursor-write warning does.
+ * return of the duplicates this check exists to stop. Carries the codes of the
+ * facts read's own error (TASK-649), as the cursor-write warning does, and never
+ * its message, which can quote a memory.
  */
 function logTwinCheckFailed(
   ctx: AgentContext,
@@ -2433,7 +2434,7 @@ function logTwinCheckFailed(
   ctx.logger.warn(OBSERVER_FAILED_EVENT, {
     ...base,
     reason: 'twin-check-failed',
-    ...(err !== undefined ? { err } : {}),
+    ...(err !== undefined ? faultLogFields(err) : {}),
   });
 }
 

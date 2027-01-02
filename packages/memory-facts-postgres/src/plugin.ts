@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { makeAgentContext, PluginError, type Plugin } from '@ax/core';
+import { faultLogFields, makeAgentContext, PluginError, type Plugin } from '@ax/core';
 import { sql, type Kysely } from 'kysely';
 import type {
   RecordInput,
@@ -1220,7 +1220,7 @@ export function createMemoryFactsPostgresPlugin(): Plugin {
           const purged = await purgeFactsForAgentId(requireDb(), agentId);
           ctx.logger.info('memory_facts_purged_for_deleted_agent', { agentId, purged });
         } catch (err) {
-          ctx.logger.error('memory_facts_purge_for_deleted_agent_failed', { agentId, err });
+          ctx.logger.error('memory_facts_purge_for_deleted_agent_failed', { agentId, ...faultLogFields(err) });
         }
         return undefined;
       });
