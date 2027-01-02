@@ -7,7 +7,7 @@ import { KEEP_FORGOTTEN_DAYS } from './erase.js';
 import type { ExportFact } from './export-render.js';
 import { readAllRows } from './facts-scan.js';
 import { namesOf } from './held-names.js';
-import { hold } from './holds.js';
+import { hold, LIFT_FAILED_EVENT } from './holds.js';
 import { STORAGE_GET_HOOK, STORAGE_SET_HOOK } from './incremental.js';
 import { subjectTexts } from './member-names.js';
 import {
@@ -266,9 +266,13 @@ export function registerMemoryPages(bus: HookBus, worker: PagesWorker, changes: 
       return { ids: [...others, ...ids] };
     } catch (error) {
       // Some of it can be gone all the same. Then the name stays held, and bringing one of those back lets go of it.
-      const isOpen = async (): Promise<boolean> =>
-        (await readAllRows(bus, ctx, access)).every((row) => !its.has(row.id) || row.until === undefined);
-      if (await isOpen().catch(() => false)) await takeBack();
+      try {
+        const now = await readAllRows(bus, ctx, access);
+        if (now.every((row) => !its.has(row.id) || row.until === undefined)) await takeBack();
+      } catch (unread) {
+        // Nobody can say. It stays held, and the log says so.
+        ctx.logger.warn(LIFT_FAILED_EVENT, { agentId: ctx.agentId, ...faultLogFields(unread) });
+      }
       throw error;
     }
   });

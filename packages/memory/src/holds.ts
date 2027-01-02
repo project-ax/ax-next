@@ -139,18 +139,21 @@ export function othersMayHear(ctx: Pick<AgentContext, 'audience' | 'source'>): b
 
 /**
  * They were asked about the memories in `answered`, and wrote back. What `memory` and one of those both name isn't held
- * any more, all of it. What only `memory` names stays.
+ * any more, all of it. What only `memory` names stays. So does what `old` names, the memory that `memory` corrects:
+ * that needed no yes, and they may have said no.
  */
 export async function liftAsked(
   bus: HookBus,
   ctx: AgentContext,
   memory: TwinCandidate,
   answered: readonly TwinCandidate[],
+  old?: TwinCandidate,
 ): Promise<void> {
   if (answered.length === 0) return;
   await liftIfPossible(bus, ctx, async () => {
     const held = await readHolds(bus, ctx);
     const asked = new Set(answered.flatMap((one) => held?.over(one) ?? []));
-    return (held?.over(memory) ?? []).filter((key) => asked.has(key));
+    const free = new Set(old === undefined ? [] : held?.over(old));
+    return (held?.over(memory) ?? []).filter((key) => asked.has(key) && !free.has(key));
   });
 }

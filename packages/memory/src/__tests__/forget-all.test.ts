@@ -340,6 +340,8 @@ describe('"Forget all of" and the chats after it', () => {
       });
       await expect(env.forgetThing('Harrowgate Foods')).rejects.toThrow('store unavailable');
       expect(env.held()).toHaveLength(1);
+      // Nobody presses again on a page that can look the same. So the log says it.
+      expect(eventsNamed(env.h.logs, 'memory_held_lift_failed')).toMatchObject([{ level: 'warn', bindings: { agentId: AGENT } }]);
     });
 
     it('somebody else had just forgotten all of it: this press holds nothing', async () => {
@@ -486,13 +488,16 @@ describe('the agent and what is held', () => {
   });
 
   const SHARED_WITH_BOB = { ownerUserId: ALICE, shared: true, members: new Set([BOB]) };
-  const fixer = (env: Env, c: AgentContext) => async (old: string, value: string): Promise<{ ok: boolean; message?: string }> => {
+  /** One and the same call, as often as it is made. */
+  const fixOf = async (env: Env, c: AgentContext, old: string, value: string) => {
     const found = String(await env.h.bus.call('tool:execute:memory_recall', c, { input: { query: old } }));
     const recallId = /recall[^:]*: *"?([\w-]+)/i.exec(found)?.[1] ?? '';
     const { id } = (await scanFacts(env.h.bus, c, {})).find((row) => row.value === old && row.until === undefined)!;
     await aMoment();
-    return env.h.bus.call(MEMORY_FIX_TOOL_HOOK, c, { input: { recallId, id, value, reason: 'changed' } });
+    return (from = c): Promise<{ ok: boolean; message?: string }> =>
+      env.h.bus.call(MEMORY_FIX_TOOL_HOOK, from, { input: { recallId, id, value, reason: 'changed' } });
   };
+  const fixer = (env: Env, c: AgentContext) => async (old: string, value: string) => (await fixOf(env, c, old, value))();
   const ASKS = { ok: false, message: expect.stringContaining('whether you may remember things about it again') };
 
   it('a fix that brings the name in asks', async () => {
@@ -592,12 +597,8 @@ describe('the agent and what is held', () => {
     it('they had corrected it on the page by then', async () => {
       const env = await setup(undefined, { agent: SHARED_WITH_BOB });
       await env.forgetThing('Harrowgate Foods');
-      const found = String(await env.h.bus.call('tool:execute:memory_recall', c(env), { input: { query: 'route planning' } }));
       const { id } = (await scanFacts(env.h.bus, c(env), {})).find(({ value }) => value === 'route planning')!;
-      const fix = (from = c(env)): Promise<unknown> => env.h.bus.call(MEMORY_FIX_TOOL_HOOK, from, {
-        input: { recallId: /recall[^:]*: *"?([\w-]+)/i.exec(found)![1], id, value: 'route planning for Harrowgate', reason: 'changed' },
-      });
-      await aMoment();
+      const fix = await fixOf(env, c(env), 'route planning', 'route planning for Harrowgate');
       expect(await fix()).toMatchObject(ASKS);
       await env.h.correct({ ids: [id], value: 'route planning for Harrowgate' }, c(env));
       await nextMessage(env.h.bus, c(env));
@@ -607,6 +608,50 @@ describe('the agent and what is held', () => {
       expect(await fix()).toMatchObject({ ok: true });
       expect(await env.open()).toEqual(rows);
       expect(env.held()).toEqual([]);
+    });
+  });
+
+  describe('a fix that needed no yes for the name leaves it held, whatever they answered', () => {
+    const VAN = 'Harrowgate with one van';
+    const VANS = 'Harrowgate with two vans';
+    const begin = async () => {
+      const env = await setup({ 'Harrowgate Foods': HARROWGATE, Orbell: [...ORBELL, ['orbell', 'ships_for', VAN]] });
+      return { env, c: env.ctx('conv-a') };
+    };
+    const staysHeld = async (env: Env): Promise<void> => {
+      expect(env.held()).toHaveLength(1);
+      await env.chat(['harrowgate', 'renews_in', 'May']);
+      expect(await env.open()).not.toContain('May');
+    };
+
+    it.each<[string, string, string, boolean]>([
+      ['the memory to correct names it', VAN, VANS, false],
+      ['it was made before the press', 'route planning', 'route planning for Harrowgate', true],
+    ])('%s', async (_why, old, value, isMade) => {
+      const { env, c } = await begin();
+      const fix = await fixOf(env, c, old, value);
+      if (isMade) expect(await fix()).toMatchObject({ ok: true });
+      await env.forgetThing('Harrowgate Foods');
+      // "Shall I remember that again?" "No. And it's two vans."
+      expect(await note(env, { ...NOTE, asked: true }, c)).toMatchObject(ASKS);
+      await nextMessage(env.h.bus, c);
+      expect(await fix()).toMatchObject({ ok: true });
+      await staysHeld(env);
+    });
+
+    it('they were asked about the new value only, and then the call comes twice', async () => {
+      const { env, c } = await begin();
+      await env.chat(['orbell', 'used_to_ship_for', VANS]);
+      const { id } = (await scanFacts(env.h.bus, c, {})).find((row) => row.value === VANS)!;
+      await env.h.forget({ ids: [id] }, c);
+      await env.forgetThing('Harrowgate Foods');
+      const fix = await fixOf(env, c, VAN, VANS);
+      expect(await fix()).toMatchObject({ ok: false, message: expect.stringContaining('This says something the person had taken out of memory.') });
+      await nextMessage(env.h.bus, c);
+      for (const _time of ['first', 'second']) {
+        expect(await fix()).toMatchObject({ ok: true });
+        await staysHeld(env);
+      }
     });
   });
 

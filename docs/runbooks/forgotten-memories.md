@@ -58,14 +58,15 @@ for the one memory it was about.
 Three things people may ask about:
 
 - **"Why does it say it can't save this here?"** Only someone who may change the
-  memory hears that something was forgotten, and only in a private chat. In a
-  channel, in a scheduled task, to people from outside, and to a member who
-  isn't an owner, the agent says it can't be saved from this conversation. An
-  owner can say yes in a private chat, or press Undo or "Remember again" on the
-  page.
+  memory hears that all of a thing was forgotten, and only in a private chat. In
+  a channel, in a scheduled task, to people from outside, and to a member who
+  isn't an owner, the agent only says that it can't be saved from this
+  conversation. An owner can say yes in a private chat, or press Undo or
+  "Remember again" on the page.
 - **"It said it didn't work, and now the agent learns nothing about it."** If the
   press fails halfway and some of the memories are gone, the name stays held
-  back. "Remember again" on any of them ends that.
+  back. "Remember again" on any of them ends that. If nothing is gone, press
+  again, then Undo. `memory_held_lift_failed` names the agent.
 - **"I pressed it by mistake, weeks ago."** After 30 days the memories are erased
   and the page has nothing left to press. Telling the agent to remember something
   about it, and then saying yes, ends it.
@@ -183,7 +184,7 @@ cases, also after this release returns:
 | `memory_erase_unavailable` | warn | This host can't erase: `missing` names what it lacks. Forgotten memories stay hidden in the database. Logged at every sweep. |
 | `memory_erase_agent_deleted_ignored` | warn | We were told an agent was deleted, but not which one. Nothing was removed. |
 | `memory_forgotten_note_unreadable` | warn | A stored note or held name could not be read and was skipped. |
-| `memory_held_lift_failed` | warn | A held name should have gone, after a yes or a press that failed, and couldn't. It stays held. After a press that failed: press again, then Undo. |
+| `memory_held_lift_failed` | warn | A held name stays held, though a yes or a press that failed should have let go of it, or we couldn't see whether it should. After a press that failed: press again, then Undo. |
 | `memory_pages_unreadable` | warn | Nobody could read an agent's stored Memory pages, so the sweep deleted them: `agentId` and `code`. They are made again. After a release that stores them differently, expect one for each agent that had something to erase. |
 | `session_postgres_start_texts_emptied` | info | The text that old sessions were started with is gone: `sessions` says how many. |
 | `session_postgres_empty_start_texts_failed` | error | That stopped, with the error's code. The next day tries again. |

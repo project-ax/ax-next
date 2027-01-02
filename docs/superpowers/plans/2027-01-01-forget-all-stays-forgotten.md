@@ -204,7 +204,7 @@ Decides what a model's tool call may do, so it needs `security-checklist`.
 
 Right after this check, with `asked`: `await liftAsked(bus, ctx, note, answered)`. Not later: a yes counts also when memory says it already and nothing is written.
 
-**`memory_fix`.** The same read and the same check, for the new value. It is free when the memory being corrected already names the thing. Otherwise 1 as above, or the question. `liftAsked` before the first write, and before the answer "already corrected".
+**`memory_fix`.** The same read and the same check, for the new value. It is free when the memory being corrected already names the thing. Otherwise 1 as above, or the question. `liftAsked` before the first write, and before the answer "already corrected" when they were asked about this very correction. Not for a name that the memory to correct says itself: that needed no yes, and `memory_fix` has no `asked` that tells a yes from a no.
 
 **Tests** (in the prototype's file):
 - `a note of its own is refused and not asked about`: refused; the person's next message; with `asked` the question; the next message; without `asked` the "call this again" answer; with it saved, nothing is held, and a later chat is learned from.

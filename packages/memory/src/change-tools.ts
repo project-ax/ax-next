@@ -455,8 +455,9 @@ export async function registerMemoryFix(
       closer?.value === value &&
       !retractedRementionRows(rows, rows).has(closer)
     ) {
-      // By the person, after they were asked: their yes counts all the same.
-      if (!othersMayHear(ctx)) await liftAsked(bus, ctx, closer, askFirst.answered(ctx));
+      // By the person, after they were asked about it: their yes counts all the same.
+      const asked = askFirst.answered(ctx).filter((one) => saysTheSame(one, closer));
+      if (!othersMayHear(ctx)) await liftAsked(bus, ctx, closer, asked, row);
       return { ok: true, done: ALREADY_CORRECTED };
     }
     // Closed already is a refusal, unless it was this chat's own never-right
@@ -541,7 +542,7 @@ export async function registerMemoryFix(
       change = { id: randomUUID(), at: new Date().toISOString(), kind: 'fixed', before: [old] };
       await recordMemoryChange(bus, ctx, change);
     }
-    if (!othersHear) await liftAsked(bus, ctx, note, inUse.answered);
+    if (!othersHear) await liftAsked(bus, ctx, note, inUse.answered, row);
 
     const { about, relation } = old;
     let newId: string | undefined;
