@@ -8,7 +8,7 @@ export const RUN_END_LIMITS = Object.freeze({
   /** The pause after a failed try. It doubles each time, up to the second number. */
   firstPauseMs: 1_000,
   maxPauseMs: 30_000,
-  /** After this long an end is given up, so one the database never takes can't keep its task busy for good. */
+  /** The first try after this long is an end's last, so one the database never takes can't keep its task busy for good. */
   keepMs: 15 * 60_000,
   kept: 200,
   /** The longest anyone waits for one write, a stopping host included: just under the 10 s the kernel gives each plugin. */
@@ -42,7 +42,7 @@ export function createRunEnds({ store, stopping, logger }: {
     let saved = false;
     run.writing = true;
     const write = store.finishDispatch({ dispatchId: run.dispatchId, outcome: run.outcome }).then(
-      () => { saved = true; kept.delete(run.dispatchId); },
+      () => { saved = true; failures = 0; kept.delete(run.dispatchId); },
       (err: unknown) => { logger.warn('routines_run_end_not_saved', { dispatchId: run.dispatchId, ...faultLogFields(err) }); },
     ).finally(() => { run.writing = false; });
     await noLongerThan(RUN_END_LIMITS.waitMs, write);
@@ -72,12 +72,19 @@ export function createRunEnds({ store, stopping, logger }: {
       if (Date.now() < nextTryAt) return;
       for (const run of [...kept.values()]) {
         if (stopping()) return;
-        if (Date.now() - run.since >= RUN_END_LIMITS.keepMs) { giveUp(run); continue; }
-        if (run.writing) continue;
-        if (await save(run)) { failures = 0; continue; }
-        // To the back: one end the database refuses can't hold up the others.
-        kept.delete(run.dispatchId);
-        kept.set(run.dispatchId, run);
+        const last = Date.now() - run.since >= RUN_END_LIMITS.keepMs;
+        if (run.writing) {
+          // The last try is the one that is still out.
+          if (last) giveUp(run);
+          continue;
+        }
+        if (await save(run)) continue;
+        if (last) giveUp(run);
+        else {
+          // To the back: one end the database refuses can't hold up the others.
+          kept.delete(run.dispatchId);
+          kept.set(run.dispatchId, run);
+        }
         pause();
         return;
       }

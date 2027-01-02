@@ -105,6 +105,20 @@ describe('the ends a host still has to save', () => {
     expect(await t.run(5_000)).toEqual([1]);
   });
 
+  it('starts from a short pause again once an end is saved, at its first try too', async () => {
+    const t = setup();
+    t.write.mockImplementation(AWAY);
+    await t.end('lost');
+    await t.run(LIMIT.keepMs + LIMIT.maxPauseMs);
+    expect(t.ends.unsaved()).toEqual([]);
+    await t.run(LIMIT.maxPauseMs);
+    t.write.mockImplementation(SAVED);
+    await t.end('healthy');
+    t.write.mockImplementationOnce(AWAY);
+    await t.end('d');
+    expect(await t.run(5_000)).toEqual([1]);
+  });
+
   it("doesn't let one end the database refuses hold up the others", async () => {
     const t = setup();
     t.write.mockImplementation(AWAY);
@@ -125,6 +139,30 @@ describe('the ends a host still has to save', () => {
     t.write.mockClear();
     expect(await t.run(120_000)).toEqual([]);
     expect(t.logged().filter(entry => entry.level === 'error')).toEqual([{ level: 'error', msg: 'routines_run_end_given_up', dispatchId: 'd' }]);
+  });
+
+  it('tries once more before it gives an end up', async () => {
+    const t = setup();
+    t.write.mockImplementation(AWAY);
+    await t.end('d');
+    await t.run(LIMIT.keepMs - 12_000);
+    t.write.mockImplementation(SAVED);
+    await t.run(LIMIT.maxPauseMs);
+    expect(t.ends.unsaved()).toEqual([]);
+    expect(t.logged().filter(entry => entry.level === 'error')).toEqual([]);
+    expect(t.write.mock.lastCall).toEqual([{ dispatchId: 'd', outcome: ANSWER }]);
+  });
+
+  it("doesn't rush the last tries: one in every pause, though several ends are due", async () => {
+    const t = setup();
+    t.write.mockImplementation(AWAY);
+    for (const id of ['a', 'b', 'c']) await t.end(id);
+    await t.run(LIMIT.keepMs - 30_000);
+    t.write.mockClear();
+    const at = await t.run(5 * LIMIT.maxPauseMs);
+    expect(new Set(at.slice(1).map((second, i) => second - at[i]!))).toEqual(new Set([LIMIT.maxPauseMs / 1000]));
+    expect(t.tried()).toHaveLength(at.length);
+    expect(t.ends.unsaved()).toEqual([]);
   });
 
   it('gives up an end whose write never comes back, too', async () => {
