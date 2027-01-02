@@ -12,7 +12,9 @@ import { noteOf, type Forgotten, type ForgottenNote, type Hide } from './twins.j
 /**
  * The notes that keep a forgotten memory forgotten once its row is erased.
  * A note holds keyed hashes and no words (`twins.ts`'s `noteOf`), one document
- * per erased row, under one key per agent. The key is stored sealed.
+ * per erased row, under one key per agent. The key is stored sealed. The names
+ * that "Forget all of" left are hidden with it too (`holds.ts`), and go along
+ * when the agent is deleted.
  *
  * Nothing here logs a note, the key or a memory's text.
  */
@@ -20,7 +22,7 @@ import { noteOf, type Forgotten, type ForgottenNote, type Hide } from './twins.j
 const ENCRYPT_HOOK = 'credentials:envelope-encrypt';
 const DECRYPT_HOOK = 'credentials:envelope-decrypt';
 
-/** Without any one of these there are no notes, so nothing may be erased. */
+/** Without any one of these there are no notes, so nothing may be erased. Nor is a new name held. */
 export const NOTE_HOOKS = [
   STORAGE_GET_HOOK,
   STORAGE_SET_HOOK,
@@ -60,7 +62,7 @@ export function heldPrefix(agentId: string): string {
   return `memory:held:${encodeURIComponent(agentId)}:`;
 }
 
-export const NO_KEY_MESSAGE = 'there are notes of forgotten memories and no key for them';
+export const NO_KEY_MESSAGE = 'there are notes or names of what was forgotten and no key for them';
 
 export function unreadableKey(message: string): PluginError {
   return new PluginError({ code: 'invalid-return', plugin: PLUGIN_NAME, message });
@@ -223,10 +225,14 @@ export async function notedRows(bus: HookBus, ctx: AgentContext): Promise<string
 export async function keyForNotes(bus: HookBus, ctx: AgentContext): Promise<Hide> {
   const there = await hideFor(bus, ctx, { create: false });
   if (there !== undefined) return there;
+  let isLeft = false;
   for (const prefix of [notesPrefix(ctx.agentId), heldPrefix(ctx.agentId)]) {
-    if ((await storedUnder(bus, ctx, prefix)).length > 0) throw unreadableKey(NO_KEY_MESSAGE);
+    isLeft ||= (await storedUnder(bus, ctx, prefix)).length > 0;
   }
-  return (await hideFor(bus, ctx, { create: true }))!;
+  // Where something is left, this looks once more: whoever left it may have made the key since.
+  const hide = await hideFor(bus, ctx, { create: !isLeft });
+  if (hide === undefined) throw unreadableKey(NO_KEY_MESSAGE);
+  return hide;
 }
 
 /**

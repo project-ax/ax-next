@@ -13,9 +13,9 @@ import {
   unreadableKey,
   UNREADABLE_NOTE_EVENT,
 } from './forgotten-notes.js';
-import { hideNames, piecesOf, saysAName, type HeldName, type HiddenNames } from './held-names.js';
+import { hideNames, MOST_WORDS, piecesOf, saysAName, type HeldName, type HiddenNames } from './held-names.js';
 import { STORAGE_SET_HOOK } from './incremental.js';
-import { STORAGE_DELETE_HOOK } from './snapshots.js';
+import { STORAGE_DELETE_HOOK, STORAGE_LIST_PREFIX_HOOK } from './snapshots.js';
 import type { TwinCandidate } from './twins.js';
 
 /**
@@ -45,14 +45,16 @@ function toHold(bytes: Uint8Array): StoredHold | undefined {
   const kept = (raw ?? {}) as Record<string, unknown>;
   const [ids, capital, any] = [strings(kept.ids), strings(kept.capital), strings(kept.any)];
   const most = Number.isSafeInteger(kept.most) ? (kept.most as number) : 0;
-  if (kept.v !== STORED_VERSION || ids === undefined || capital === undefined || any === undefined || most < 1) return undefined;
+  if (kept.v !== STORED_VERSION || ids === undefined || capital === undefined || any === undefined) return undefined;
+  if (most < 1 || most > MOST_WORDS) return undefined;
   return { ids, capital, any, most };
 }
 
 /** What is kept for this agent, by key. One that can't be read is left out, so that it doesn't take the others along. */
 async function storedHolds(bus: HookBus, ctx: AgentContext): Promise<Map<string, StoredHold>> {
   const holds = new Map<string, StoredHold>();
-  if (!canKeepNotes(bus)) return holds;
+  // Not `canKeepNotes`: without the hooks for the key, a name that is held still is.
+  if (!bus.hasService(STORAGE_LIST_PREFIX_HOOK)) return holds;
   const stored = await storedUnder(bus, ctx, heldPrefix(ctx.agentId));
   for (const { key, value } of stored) {
     const one = toHold(value);

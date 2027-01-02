@@ -29,6 +29,9 @@ describe('what "Forget all of" leaves', () => {
     expect(await env.isHeld('Harrowgate on Thursday')).toBe(true);
     expect(await env.isHeld('lunch on Thursday')).toBe(false);
     expect(await env.isHeld('Harrowgate on Thursday', env.ctxFor('agent-2'))).toBe(false);
+    // An id that begins like another one's key.
+    await env.forget('Orbell', ['m3'], env.ctxFor('a:b'));
+    expect(await env.isHeld('Orbell', env.ctxFor('a'))).toBe(false);
     const [key] = env.keys();
     expect(key).toMatch(/^memory:held:agent-1:[0-9a-f-]{36}$/);
     const kept = JSON.parse(Buffer.from(env.store.values.get(key!)!).toString('utf8'));
@@ -98,12 +101,51 @@ describe('what "Forget all of" leaves', () => {
     await expect(readHolds(env.bus, env.ctx)).rejects.toThrow('storage unavailable');
   });
 
-  it.each(['not json', '{"v":2,"ids":[],"capital":[],"any":[],"most":1}', '{"v":1,"ids":["m"],"capital":["x"],"any":[7],"most":1}', '{"v":1,"ids":["m"],"capital":[],"any":[],"most":0}'])('one that is not ours to read is left out, and said: %s', async (bytes) => {
+  it('a second press that saw no key, and then what the first one left, goes on with the key that is there now', async () => {
+    const env = setup();
+    const real = env.bus.call.bind(env.bus);
+    let isFirst = true;
+    vi.spyOn(env.bus, 'call').mockImplementation(async (name, c, input) => {
+      if (name === 'storage:list-prefix' && isFirst) {
+        isFirst = false;
+        await env.forget('Orbell', ['m1']);
+      }
+      return real(name, c, input);
+    });
+    await env.forget('Vexley Marine', ['m2']);
+    expect([await env.isHeld('Orbell'), await env.isHeld('Vexley')]).toEqual([true, true]);
+  });
+
+  it('with storage and nothing to open the key with: it throws, and an Undo works', async () => {
+    const env = setup();
+    await env.forget('Orbell', ['m1']);
+    const bare = new HookBus();
+    for (const hook of ['storage:get', 'storage:list-prefix', 'storage:delete']) {
+      bare.registerService(hook, 'test', (c, input) => env.bus.call(hook, c, input));
+    }
+    await expect(readHolds(bare, env.ctx)).rejects.toThrow('envelope-decrypt');
+    await liftForRows(bare, env.ctx, new Set(['m1']));
+    expect(env.keys()).toEqual([]);
+  });
+
+  it.each([
+    'not json',
+    '{"v":2,"ids":[],"capital":[],"any":[],"most":1}',
+    '{"v":1,"capital":["x"],"any":[],"most":1}',
+    '{"v":1,"ids":["m"],"any":["x"],"most":1}',
+    '{"v":1,"ids":["m"],"capital":["x"],"any":[7],"most":1}',
+    '{"v":1,"ids":["m"],"capital":[],"any":[],"most":0}',
+    '{"v":1,"ids":["m"],"capital":["x"],"any":[],"most":1.5}',
+    // Longer than any name. Each memory would be cut for it.
+    '{"v":1,"ids":["m"],"capital":["x"],"any":[],"most":65}',
+  ])('one that is not ours to read is left out, and said: %s', async (bytes) => {
     const env = setup();
     await env.forget('Orbell', ['m1']);
     env.store.values.set('memory:held:agent-1:odd', Buffer.from(bytes));
     expect(await env.isHeld('Orbell')).toBe(true);
     expect(eventsNamed(env.logs, 'memory_forgotten_note_unreadable').map(({ bindings }) => bindings)).toEqual([{ agentId: 'agent-1', unreadable: 1 }]);
+    await liftForRows(env.bus, env.ctx, new Set(['m1']));
+    expect(await env.isHeld('Orbell')).toBe(false);
   });
 
   it('a lift that fails leaves it held and logs no words', async () => {

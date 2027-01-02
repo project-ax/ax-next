@@ -29,10 +29,22 @@ describe('what a thing is called', () => {
     ['Porto offsite', { gone: ['porto_travel | booked | flights on Monday'] }, ['porto offsite', 'porto (capital)']],
     // Its own memories write it small.
     ['Cello', { gone: ['user:me | plays | cello in the evenings'] }, ['cello']],
-    ['Bloom', { gone: ['user:me | works_with | Bloom, a florist'] }, ['bloom (capital)']],
+    // Only its own: what the others say doesn't make it an ordinary word.
+    ['Bloom', { gone: ['user:me | works_with | Bloom, a florist'], stays: ['user:me | grows | roses in full bloom'] }, ['bloom (capital)']],
+    // It never has a capital.
+    ['iPhone', { gone: ['iphone | model | 15 Pro'] }, ['iphone']],
+    ['k8s', { gone: ['k8s | runs | in Leeds'] }, ['k8s']],
+    ['Harrowgate Foods', { headings: ['Harrowgate Foods renewal'] }, ['harrowgate food', 'harrowgate (capital)']],
     // A file name says nothing about how the name is written.
     ['Fellside Trust', { gone: ['fellside | ran | fellside_sync_v2.sql on fellside.example'] }, ['fellside trust', 'fellside (capital)']],
     ['IT', {}, ['IT (capital)']],
+    // Georgian letters count as small ones, and have no capitals.
+    ['ოქრო', {}, ['ოქრო (capital)']],
+    // A code keeps its "s".
+    ['AB1s rollout', {}, ['ab1s rollout']],
+    // Whoever speaks is no name for it, and neither is a word that stands beside many names.
+    ['User research', { gone: ['user | leads | the interviews'] }, ['user research']],
+    ['Lantern project', { gone: ['project | due | in May'] }, ['lantern project', 'lantern (capital)']],
     // Small words make a label longer than the name.
     ['Leeds Bank', { gone: ['bank_of_leeds | opens | in May'] }, ['leed bank', 'bank of leed', 'leed (capital)']],
     // Twice as many words and two more, and no longer.
@@ -46,14 +58,32 @@ describe('what a thing is called', () => {
     ['an ordinary word elsewhere', { stays: ['user:me | drinks | green tea'] }, 'Green Valley Farms'],
     ['another heading has it', { headings: ['Harrowgate renewal'] }, 'Harrowgate Foods'],
     ['a month', {}, 'May Partners'],
+    ['another month', {}, 'August Orbell'],
+    ['a short month', {}, 'Jan Orbell'],
+    ['a day', {}, 'Friday Orbell'],
+    ['a short day', {}, 'Sun Valley Solar'],
     ['a word that begins many names', {}, 'New Leaf'],
+    ['another opener', {}, 'South Harrow'],
+    ['a small word', {}, 'The Harrow Trust'],
+    ['a small word that ends in "s"', {}, 'This Week'],
+    ['a second title', {}, 'Prof. Dr. Harle'],
     ['half a name', {}, 'Mid-Harle'],
     ['an owner', {}, "Theo's sync script"],
+    ['an owner, all in capitals', {}, "Theo's Sync Script"],
     ['a code', {}, 'ORB-1184'],
+    ['a code, and a word', {}, 'ORB-1184 Rollout'],
+    ['one letter', { gone: ['x | is | late'] }, 'X team'],
+    ['a letter and a digit', { gone: ['q3 | is | late'] }, 'Q3 plan'],
+    ['its label has the next word too', { gone: ['kitchen_renovation | starts | in May'] }, 'Kitchen renovation'],
+    ['its own memories write it small', { gone: ['user:me | plans | a birthday party'] }, 'Birthday Party'],
+    ['a script without capitals', {}, '주식회사 한빛'],
+    // 61 words, and a label of 91: one of these letters is several words.
+    ['a label of more than 64 words', { gone: [`${'\uFDFA'.repeat(30)} | is | late`] }, '\uFDFA'.repeat(20)],
     ['a description', { gone: ['user:me | wrote | the three-year plan'] }, 'Three-year plan'],
   ])('no short form: %s', (_why, known, name) => expect(named(name, known)).toHaveLength(1));
 
-  it.each(['The', '—', ''])('"%s" is no name', (name) => expect(named(name)).toEqual([]));
+  // The last one has 181 words.
+  it.each(['The', '—', '', '\uFDFA'.repeat(60)])('"%s" is no name', (name) => expect(named(name)).toEqual([]));
 });
 
 describe('whether a memory says it', () => {
@@ -77,6 +107,7 @@ describe('whether a memory says it', () => {
     'user:me | reads | harrowgatefoods.example',
     'user:me | met | Hárrowgate Foods',
     'user:me | met | Harrow\u200bgate Foods',
+    'user:me | met | Harrow\u200bgate on Thursday',
     'harrowgate | opens | a depot in Selby',
   ])('%s', (says) => expect(isHeld('Harrowgate Foods', { gone: HARROWGATE }, says)).toBe(true));
 
@@ -99,7 +130,12 @@ describe('whether a memory says it', () => {
     ['IT', 'user:me | asked | IT for a laptop', 'it_contract | ends | It ends in May', false],
     ['US launch', 'user:me | plans | the US launch', 'us_launch | moved_to | May', true],
     ['US launch', 'user:me | plans | the US launch', 'user:me | told | us the launch is late', false],
+    ['IT', 'user:me | asked | IT for a laptop', 'user:me | waits_for | the laptop from ＩＴ', true],
+    ['iPhone', 'iphone | model | 15 Pro', 'user:me | sells | their iPhone', true],
+    ['n8n', 'n8n | runs | the nightly sync', 'user:me | restarts | n8n on Mondays', true],
     ['山田商事', 'user:me | works_with | 山田商事', 'user:me | met | 山田商事', true],
+    ['주식회사 한빛', 'user:me | works_with | 주식회사 한빛', 'user:me | met | 주식회사 한빛', true],
+    ['주식회사 한빛', 'user:me | works_with | 주식회사 한빛', 'user:me | met | 주식회사 가온', false],
     // Whoever speaks, or the agent, is nobody's name.
     ['User research', 'user:me | leads | user research', 'user:me | lives_in | Leeds', false],
     ['User research', 'user:me | leads | user research', 'assistant | told_user | the plan', false],
