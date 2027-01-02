@@ -1,0 +1,159 @@
+import { isPersonSubject, nameWords } from './audience.js';
+import { isCalledBy, SMALL_WORDS } from './pages-names.js';
+import { isAgentSubject } from './self-report.js';
+import type { Hide, TwinCandidate } from './twins.js';
+
+/**
+ * The names of a thing that was forgotten as a whole, and whether a memory says one of them.
+ *
+ * It looks for names, not for what a memory is about: nothing on a memory says that it belongs to "Harrowgate Foods"
+ * when its subject is the person or a contact. What doesn't say the name isn't found ("Ines is ill").
+ */
+
+/** A thing on the page. `gone`: its memories. `stays`: every other one in use. `headings`: the names of the other things. */
+export interface NamedThing {
+  name: string;
+  gone: readonly TwinCandidate[];
+  stays: readonly TwinCandidate[];
+  headings: readonly string[];
+}
+
+/** `needsCapital`: a single word, which could be one like any other. In a value it counts only as a name is written. */
+export interface HeldName {
+  words: string[];
+  needsCapital: boolean;
+}
+
+/** The names as they are kept. `most`: how many words the longest one has. */
+export interface HiddenNames {
+  capital: string[];
+  any: string[];
+  most: number;
+}
+
+/** They stand beside a name, and aren't one. */
+const TITLES: ReadonlySet<string> = new Set('dr mr mrs ms prof project saint st'.split(' '));
+/** They have a capital anyway, or begin many names. */
+const SHARED: ReadonlySet<string> = new Set(
+  (
+    'monday tuesday wednesday thursday friday saturday sunday ' +
+    'january february march april may june july august september october november december ' +
+    'east el la las le los new north san santa south west'
+  ).split(' '),
+);
+
+interface Word {
+  word: string;
+  /** Written as a name is. A script without capitals counts. */
+  isBig: boolean;
+  /** "Theo's". */
+  isOwner: boolean;
+}
+
+/**
+ * As `tellingWords` cuts a text, but in order and with the small words: less a final "s", and accents don't matter.
+ * "IT" and "US" keep their capitals: they aren't "it" and "us".
+ */
+function wordsIn(text: string): Word[] {
+  const plain = text.normalize('NFKC').replace(/\p{Cf}/gu, '');
+  const inOneForm = (word: string, written: string): string => {
+    if (SMALL_WORDS.has(word) && written.length > 1 && written === written.toUpperCase()) return written;
+    return /\p{N}/u.test(word) ? word : word.replace(/(?<=\p{L}{2}[^s])s$/u, '');
+  };
+  return [...plain.matchAll(/([\p{L}\p{M}\p{N}]+)(['’]s(?![\p{L}\p{N}]))?/giu)].flatMap(([, written = '', owner]) =>
+    nameWords(written).map((word) => ({
+      word: inOneForm(word, written),
+      isBig: !/^(?!\p{Script=Georgian})\p{Ll}/u.test(written),
+      isOwner: owner !== undefined,
+    })),
+  );
+}
+
+const plainWords = (text: string): string[] => wordsIn(text).map(({ word }) => word);
+
+const isSomeone = (about: string): boolean => isPersonSubject(about) || isAgentSubject(about);
+
+/** Run together: "Harrow Gate Foods" and "harrowgatefoods" are the same name. */
+const joined = (words: readonly string[]): string => (words.length === 1 ? words[0]! : words.join('').toLowerCase());
+
+/** Whether these words stand in `text` one after the other. */
+const standsIn = (words: readonly string[], text: readonly string[]): boolean =>
+  text.some((_, i) => words.every((word, k) => text[i + k] === word));
+
+/** The words that are written small somewhere. Only ones that stand alone: nobody gives a file name or an address capitals. */
+const writtenSmall = (memories: readonly TwinCandidate[]): Set<string> =>
+  new Set(
+    memories
+      .flatMap(({ value }) => value.split(/\s+/).map(wordsIn))
+      .flatMap(([first, ...more]) => (first !== undefined && more.length === 0 && !first.isBig ? [first.word] : [])),
+  );
+
+/** All that the thing is called: its name, the labels of its memories that say it, and its first word or so. */
+export function namesOf({ name, gone, stays, headings }: NamedThing): HeldName[] {
+  const whole = plainWords(name);
+  if (whole.every((word) => SMALL_WORDS.has(word))) return [];
+  const labels = gone.flatMap(({ about }) => (isSomeone(about) ? [] : [about]));
+  const others = headings.map(plainWords).filter((other) => !standsIn(whole, other));
+  const small = writtenSmall([...gone, ...stays]);
+  const isAName = (word: string): boolean =>
+    /^\p{L}{2,}$/u.test(word) && !SMALL_WORDS.has(word) && !SHARED.has(word) && !small.has(word);
+  const short = shortName(name, labels.map(plainWords));
+  // Not one that another heading has too, nor a single word that isn't a name.
+  const more = [...labels.filter((about) => isCalledBy(name, about)).map(plainWords), ...(short === undefined ? [] : [short])]
+    .filter((words) => !others.some((other) => standsIn(words, other)))
+    .filter((words) => words.length > 1 || isAName(words[0]!));
+  // "Cello" is a word like any other when its own memories write it small. "Bloom" isn't.
+  const ordinary = writtenSmall(gone);
+  return [...new Map([whole, ...more].map((words) => [words.join(' '), words])).values()].map((words) => ({
+    words,
+    needsCapital: words.length === 1 && !ordinary.has(words[0]!),
+  }));
+}
+
+/**
+ * "Harrowgate" for "Harrowgate Foods", "Lantern" for "Project Lantern": only when the whole name is written like one,
+ * or when one of its memories is filed under the short form without the word after it.
+ */
+function shortName(name: string, labels: readonly string[][]): string[] | undefined {
+  const written = name.split(/\s+/).map(wordsIn).filter((some) => some.length > 0);
+  const words = written.flat();
+  const at = TITLES.has(words[0]!.word) ? 1 : 0;
+  const first = written[at];
+  // "ORB-1184" and "Q3 plan" are codes.
+  if (first === undefined || written.length < 2 || words.some(({ word }) => /\p{N}/u.test(word))) return undefined;
+  // "Theo's script" isn't Theo.
+  if (at < written.length - 1 && first.some(({ isOwner }) => isOwner)) return undefined;
+  const short = first.map(({ word }) => word);
+  const next = written[at + 1]?.[0]?.word;
+  const isProper = words.every(({ word, isBig }) => isBig || SMALL_WORDS.has(word) || TITLES.has(word));
+  const isALabel = labels.some((label) => standsIn(short, label) && !(next !== undefined && label.includes(next)));
+  return isProper || isALabel ? short : undefined;
+}
+
+export function hideNames(names: readonly HeldName[], hide: Hide): HiddenNames {
+  const hidden = (some: readonly HeldName[]): string[] => some.map(({ words }) => hide('name', joined(words)));
+  return {
+    capital: hidden(names.filter(({ needsCapital }) => needsCapital)),
+    any: hidden(names.filter(({ needsCapital }) => !needsCapital)),
+    most: Math.max(1, ...names.map(({ words }) => words.length)),
+  };
+}
+
+/** Whether the memory says one of the names: in its subject, its relation or its value. */
+export function saysOneOf({ about, relation, value }: TwinCandidate, { capital, any, most }: HiddenNames, hide: Hide): boolean {
+  // Subjects and relations are written small, so a capital says nothing there. And nobody's own subject is a name.
+  const labels = [isSomeone(about) ? [] : plainWords(about), plainWords(relation)];
+  const said = wordsIn(value);
+  const big = said.flatMap(({ word, isBig }) => (isBig ? [word] : []));
+  if (capital.length > 0 && [...labels.flat(), ...big].some((word) => capital.includes(hide('name', word)))) return true;
+  if (any.length === 0) return false;
+  return [...labels, said.map(({ word }) => word)].some((text) =>
+    text.some((_, i) => {
+      // One word more than the name has: "Harrow Gate Foods".
+      for (let n = 1; n <= most + 1 && i + n <= text.length; n += 1) {
+        if (any.includes(hide('name', joined(text.slice(i, i + n))))) return true;
+      }
+      return false;
+    }),
+  );
+}
