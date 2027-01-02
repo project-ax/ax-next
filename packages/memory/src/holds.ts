@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
-import { audienceOf, faultLogFields, isOutsiderTurn, type AgentContext, type HookBus } from '@ax/core';
+import { audienceOf, faultLogFields, isAttendedTurn, type AgentContext, type HookBus } from '@ax/core';
 
 import {
   canKeepNotes,
@@ -129,11 +129,12 @@ export async function readHolds(bus: HookBus, ctx: AgentContext): Promise<Holds 
 }
 
 /**
- * Whether the answer may reach somebody who shouldn't hear that a thing was forgotten. Then no question is asked about
- * it and no yes counts: an owner says so in a chat of their own, or on the Memory page.
+ * Whether the answer may reach somebody who shouldn't hear that a thing was forgotten: in a channel, from an outsider's
+ * turn, or from a scheduled task, whose text can end up anywhere. Then no question is asked about it and no yes counts:
+ * an owner says so in a chat of their own, or on the Memory page.
  */
 export function othersMayHear(ctx: Pick<AgentContext, 'audience' | 'source'>): boolean {
-  return audienceOf(ctx) !== 'private' || isOutsiderTurn(ctx);
+  return !isAttendedTurn(ctx) || audienceOf(ctx) !== 'private';
 }
 
 /**

@@ -456,14 +456,10 @@ describe('the agent and what is held', () => {
     expect(await note(env, { ...NOTE, relation: 'r'.repeat(1024), value: value.slice(0, -10) + 'Vexleygate' }, env.ctx('conv-a'))).toEqual({ ok: true });
   });
 
-  it.each([
-    ['somebody who is not an owner of a shared agent', SHARED_WITH_BOB, { userId: BOB }],
-    ['a scheduled task', { ownerUserId: ALICE }, { source: 'routine' }],
-  ] as const)('%s gets a no', async (_who, agent, turn) => {
-    const env = await setup(undefined, { agent });
+  it('somebody who is not an owner of a shared agent gets a no, alone with it', async () => {
+    const env = await setup(undefined, { agent: SHARED_WITH_BOB });
     await env.forgetThing('Harrowgate Foods');
-    const c = env.h.ctx({ agentId: AGENT, conversationId: 'conv-a', userId: ALICE, ...turn });
-    expect(await note(env, { ...NOTE, about: 'the team', asked: true }, c)).toMatchObject({ ok: false, message: expect.stringContaining('Only an owner') });
+    expect(await note(env, { ...NOTE, about: 'the team', asked: true }, env.ctx('conv-a', BOB))).toMatchObject({ ok: false, message: expect.stringContaining('Only an owner') });
   });
 
   describe('where others may hear of it', () => {
@@ -487,6 +483,9 @@ describe('the agent and what is held', () => {
       ['an outsider, on a shared agent', SHARED_WITH_BOB, { source: 'external', audience: 'shared' }, 'only an owner of this agent'],
       ['an outsider whose turn says nothing of a channel', SHARED_WITH_BOB, { source: 'external' }, 'only an owner of this agent'],
       ['a turn nobody can place', SHARED_WITH_BOB, { source: 'unrecognized', audience: 'shared' }, 'only an owner of this agent'],
+      // Nobody can tell where its text ends up.
+      ['a scheduled task, on a Just-me agent', JUST_ME, { source: 'routine' }, 'only an owner of this agent'],
+      ['a scheduled task, on a shared agent', SHARED_WITH_BOB, { source: 'routine' }, 'only an owner of this agent'],
     ])('nobody is told, nor asked: %s', async (_who, agent, turn, noFix) => {
       const env = await setup(undefined, { agent });
       await learnedThere(env);
