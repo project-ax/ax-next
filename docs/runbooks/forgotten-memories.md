@@ -55,7 +55,8 @@ always saved.
 On a shared agent the thing can be a colleague: a heading under People that is
 their name or a part of it. Then the agent also learns nothing that they say
 about themselves, in any chat, until somebody ends it. Nobody tells them that,
-unless they own the agent too.
+unless they own the agent too. On an old team agent every member is asked,
+because every member may change its memory there.
 
 It ends with Undo, right after the press or later under "Recently forgotten" on
 the Memory page, or when the agent asks and the person says yes. The 30 days

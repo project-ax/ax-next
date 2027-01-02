@@ -17,7 +17,7 @@ We look for the name, and that isn't perfect:
 
 On an agent you share, only who may change its memory can press it, and it counts in everyone's chats. In a channel, in a scheduled task, and to everybody else, the agent only says that it can't save this here. It doesn't say what was forgotten.
 
-That goes for people too. After "Forget all of" a colleague, a shared agent also learns nothing that they tell it about themselves, and they only hear that it can't be saved here. If they own the agent as well, it asks them. What the agent knows of them under other headings stays.
+That goes for people too. After "Forget all of" a colleague, a shared agent also learns nothing that they tell it about themselves, and they only hear that it can't be saved here. If they may change its memory as well, it asks them. What the agent knows of them under other headings stays.
 
 It doesn't end after 30 days, when the memories are erased for good. So we keep the names, scrambled and with no readable word in them, until you end it or delete the agent.
 
