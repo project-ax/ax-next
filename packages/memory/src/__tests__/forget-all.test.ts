@@ -788,6 +788,24 @@ describe('the agent and what is held', () => {
     });
   });
 
+  it.each(['a note', 'a fix', 'a fix made on the page'])('two questions in one message, and only %s is done: the other name stays held', async (way) => {
+    const env = await setup({ 'Harrowgate Foods': HARROWGATE, Bloom: [['user', 'works_with', 'Bloom, a florist']], Orbell: ORBELL });
+    const c = env.ctx('conv-a');
+    const { id } = (await scanFacts(env.h.bus, c, {})).find(({ value }) => value === 'route planning')!;
+    await env.forgetThing('Harrowgate Foods');
+    await env.forgetThing('Bloom');
+    const value = 'routes for Harrowgate';
+    const again = way === 'a note' ? () => note(env, { about: 'orbell', relation: 'plans', value, asked: true }, c) : await fixOf(env, c, 'route planning', value);
+    expect(await note(env, { about: 'mara', relation: 'met', value: 'Bloom on Friday', asked: true }, c)).toMatchObject(ASKS);
+    expect(await again()).toMatchObject(ASKS);
+    if (way === 'a fix made on the page') await env.h.correct({ ids: [id], value }, c);
+    await nextMessage(env.h.bus, c);
+    expect(await again()).toMatchObject({ ok: true });
+    await env.chat(['harrowgate', 'renews_in', 'May'], ['bloom', 'closes_in', 'June']);
+    expect(await env.open()).toContain('May');
+    expect(await env.open()).not.toContain('June');
+  });
+
   describe('a yes lets go of what the question named, however it is spelled the second time', () => {
     type Say = (env: Env, c: AgentContext, value: string) => Promise<() => Promise<{ ok: boolean }>>;
     const aNote: Say = async (env, c, value) => () => note(env, { about: 'orbell', relation: 'plans', value, asked: true }, c);
