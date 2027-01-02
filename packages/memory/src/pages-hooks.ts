@@ -1,12 +1,12 @@
 import { faultLogFields, PluginError, type AgentContext, type HookBus } from '@ax/core';
 
 import { assertMayChangeMemory, mayChangeMemory, resolveMemoryAccess, type MemoryAccess } from './access.js';
-import { isPersonSubject, recallAudienceScope } from './audience.js';
+import { recallAudienceScope } from './audience.js';
 import { notInUse, rejectPrivilegeFields, requireNonEmptyString } from './checks.js';
 import { KEEP_FORGOTTEN_DAYS } from './erase.js';
 import type { ExportFact } from './export-render.js';
 import { readAllRows } from './facts-scan.js';
-import { namesOf } from './held-names.js';
+import { isSomeone, namesOf } from './held-names.js';
 import { hold, LIFT_FAILED_EVENT } from './holds.js';
 import { STORAGE_GET_HOOK, STORAGE_SET_HOOK } from './incremental.js';
 import { subjectTexts } from './member-names.js';
@@ -35,7 +35,6 @@ import { pagesAudience, topicsFor } from './pages-topics.js';
 import type { PagesWorker } from './pages-worker.js';
 import { PLUGIN_NAME } from './plugin-name.js';
 import { isForgotten, isRetracted } from './profile.js';
-import { isAgentSubject } from './self-report.js';
 import { goneAlong, goneWith, isCopyOf, ONE_FORGET_MS } from './twins.js';
 import type {
   MemoryForgetThingInput,
@@ -336,7 +335,7 @@ function onlyAbout(thing: PageThing, doc: PagesDoc, rows: PageRows): string[] {
   const elsewhere = subjects(placesIn({ ...doc, things: others }));
   const its = new Set(
     [...subjects(allIn(thing))].filter(
-      (about) => isCalledBy(thing.name, about) && !elsewhere.has(about) && !isPersonSubject(about) && !isAgentSubject(about),
+      (about) => isCalledBy(thing.name, about) && !elsewhere.has(about) && !isSomeone(about),
     ),
   );
   return [...rows.live].filter((id) => its.has(rows.all.get(id)!.about));

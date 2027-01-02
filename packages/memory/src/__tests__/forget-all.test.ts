@@ -1,10 +1,12 @@
-import type { AgentContext, LlmCallInput } from '@ax/core';
+import { inspect } from 'node:util';
+import { PluginError, type AgentContext, type LlmCallInput } from '@ax/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { MEMORY_FIX_TOOL_HOOK } from '../change-tools.js';
 import { heedForgets } from '../changes.js';
 import { eraseForgotten } from '../erase.js';
 import { scanFacts } from '../facts-scan.js';
+import { isMissingCredential } from '../failure.js';
 import { namesOf } from '../held-names.js';
 import { hold } from '../holds.js';
 import { MEMORY_NOTE_TOOL_HOOK } from '../note-tool.js';
@@ -12,6 +14,9 @@ import type { MemoryForgetThingOutput, MemoryPagesOutput } from '../types.js';
 import { ALICE, aMoment, BOB, capturingLogger, engineRecord, eventsNamed, makeMemoryHarness, messageComesIn, nextMessage, replyIsOut, type MemoryHarness, type MemoryHarnessOptions } from './harness.js';
 import { registerNoteStorage, type NoteStore } from './notes-harness.js';
 import { pagesModel, type Placed } from './pages-model.js';
+
+/** An error's message too, which JSON leaves out. */
+const logged = (h: MemoryHarness): string => inspect(h.logs, { depth: null, showHidden: true });
 
 const AGENT = 'agent-1';
 const DAY = 24 * 60 * 60 * 1000;
@@ -38,8 +43,9 @@ interface Env {
   ctx: (conversationId?: string, userId?: string) => AgentContext;
   forgetThing: (name: string, c?: AgentContext) => Promise<string[]>;
   undo: (ids: string[]) => Promise<void>;
-  /** A chat after which the model answers with these. */
+  /** A chat after which the model answers with these. Alice's, unless `speaker` says otherwise. */
   chat: (...facts: Fact[]) => Promise<void>;
+  speaker: { id: string };
   open: () => Promise<string[]>;
   held: () => string[];
   headings: () => Promise<string[]>;
@@ -52,6 +58,7 @@ interface Env {
 async function setup(things: Record<string, Fact[]> = { 'Harrowgate Foods': HARROWGATE, Orbell: ORBELL }, options: MemoryHarnessOptions = {}): Promise<Env> {
   const table: Record<string, Placed> = {};
   const model: Env['model'] = {};
+  const speaker = { id: ALICE };
   let answers: readonly Fact[] = [];
   const h = await makeMemoryHarness({ pages: { restMs: 1 } }, {
     anthropic: pagesModel(table, (asked, call) => model.say?.(asked, call)),
@@ -78,7 +85,7 @@ async function setup(things: Record<string, Fact[]> = { 'Harrowgate Foods': HARR
   await page();
   let chats = 0;
   return {
-    h, store, ctx, model,
+    h, store, ctx, model, speaker,
     place: (value, thing, page = 'Customers and partners') => void (table[value] = { page, thing }),
     forgetThing: async (name, c = ctx()) => {
       const { id: thing } = (await page()).topics.flatMap((topic) => topic.things).find((one) => one.name === name)!;
@@ -88,7 +95,7 @@ async function setup(things: Record<string, Fact[]> = { 'Harrowgate Foods': HARR
     chat: async (...facts) => {
       answers = facts;
       for (const [about, , value] of facts) table[value] ??= { page: 'Customers and partners', thing: about === 'user' ? 'You' : 'Harrowgate Foods' };
-      const c = ctx(`conv-${(chats += 1)}`);
+      const c = ctx(`conv-${(chats += 1)}`, speaker.id);
       await h.bus.fire('chat:end', c, { outcome: { kind: 'complete', messages: [{ role: 'user', content: facts.map((f) => f.join(' ')).join('. ') }] } });
       await h.settleObserver();
     },
@@ -113,7 +120,7 @@ describe('"Forget all of" and the chats after it', () => {
     expect(await env.headings()).not.toContain('Harrowgate Foods');
     const [run] = eventsNamed(env.h.logs, 'memory_observer_run').slice(-1);
     expect(run!.bindings).toMatchObject({ retracted: 3, recorded: 1 });
-    expect(JSON.stringify(env.h.logs)).not.toMatch(/harrowgate|calloway/i);
+    expect(logged(env.h)).not.toMatch(/harrowgate|calloway/i);
     expect([...env.store.values.values()].map((v) => Buffer.from(v).toString('latin1')).join('\n')).not.toMatch(/harrowgate"/i);
   });
 
@@ -130,6 +137,54 @@ describe('"Forget all of" and the chats after it', () => {
     await env.forgetThing(Object.keys(things)[0]!);
     await env.chat(fact);
     expect((await env.open()).includes(fact[2])).toBe(isLearned);
+  });
+
+  it('a character that nobody sees, or a blank one, hides the name from nobody', async () => {
+    const env = await setup();
+    await env.forgetThing('Harrowgate Foods');
+    await env.chat(['user', 'invoices', 'Harrow\u200bgate\u3164Foods monthly'], ['harrow\u034fgate', 'renews', 'in May'], ['user', 'has_call_with', 'Harrowgate\u2800on Thursday']);
+    expect(await env.open()).toEqual(['route planning']);
+  });
+
+  it('two owners of one agent: the same names are held whoever presses, and for both', async () => {
+    const env = await setup({
+      'User Research': [
+        ['user_research', 'costs', '£900 a month'],
+        [`user:${BOB}`, 'plans', 'User Research in May'],
+        // Nobody can say who was meant. On the page both read "someone".
+        ['you', 'booked', 'a room for User Research'],
+        ['the_user', 'leads', 'User Research on Fridays'],
+      ],
+      Orbell: ORBELL,
+    }, { agent: { ownerUserId: ALICE, coOwners: [BOB], shared: true }, authUser: (id) => ({ id, email: null, displayName: id === BOB ? 'Bob' : 'Alice', isAdmin: false }) });
+    const press = async (owner: string): Promise<{ ids: string[]; kept: unknown }> => {
+      const ids = (await env.forgetThing('User Research', env.ctx('conv-page', owner))).sort();
+      expect(env.held()).toHaveLength(1);
+      return { ids, kept: JSON.parse(Buffer.from(env.store.values.get(env.held()[0]!)!).toString('utf8')) };
+    };
+    const first = await press(ALICE);
+    expect(first.ids).toHaveLength(4);
+    await env.undo(first.ids);
+    const { ids: _ids, ...names } = first.kept as { ids: string[] };
+    expect((await press(BOB)).kept).toMatchObject(names);
+
+    for (const id of [ALICE, BOB]) {
+      env.speaker.id = id;
+      const other: Fact[] = [['user', 'likes', `tea of ${id}`], ['orbell', 'asked', `the user ${id}`]];
+      const before = await env.open();
+      await env.chat(...other, ['user', 'plans', 'User Research in June'], ['user_research', 'opens', 'in July']);
+      expect((await env.open()).filter((value) => !before.includes(value))).toEqual(other.map(([, , value]) => value).sort());
+    }
+  });
+
+  it('what is known about "the user" has nothing to do with User Research', async () => {
+    const env = await setup({ 'User Research': [['the_user', 'leads', 'User Research on Fridays']], Orbell: ORBELL });
+    const { topics } = await env.h.bus.call<Record<string, never>, MemoryPagesOutput>('memory:pages', env.ctx(), {});
+    const { id: thing } = topics.flatMap(({ things }) => things).find(({ name }) => name === 'User Research')!;
+    // Nobody has sorted it yet.
+    await engineRecord(env.h.bus, env.ctx(), [{ about: 'the_user', relation: 'likes', value: 'green tea', when: new Date().toISOString(), ownerUserId: ALICE }]);
+    await env.h.bus.call('memory:forget-thing', env.ctx(), { thing });
+    expect(await env.open()).toEqual(['green tea', 'route planning']);
   });
 
   it('Undo: it is learned again', async () => {
@@ -255,6 +310,37 @@ describe('"Forget all of" and the chats after it', () => {
     expect(await env.open()).toHaveLength(3);
   });
 
+  // What the runbook says of a lost `AX_CREDENTIALS_KEY`.
+  it('a key that nobody can open: after Undo it learns, but nothing can be forgotten as a whole or erased until that key is deleted', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const env = await setup();
+    env.h.bus.registerService('agents:list-ids', 'test', async () => ({ agentIds: [AGENT] }));
+    const sweep = (): Promise<unknown> => eraseForgotten(env.h.bus, { now: () => new Date(), logger: capturingLogger(env.h.logs) });
+    await sweep();
+    const ids = await env.forgetThing('Harrowgate Foods');
+    const real = env.h.bus.call.bind(env.h.bus);
+    const old = env.store.values.get(`memory:forgotten-key:${AGENT}`)!;
+    vi.spyOn(env.h.bus, 'call').mockImplementation(async (name, c, input) => {
+      if (name.endsWith('envelope-decrypt') && (input as { ciphertext: unknown }).ciphertext === old) throw new PluginError({ code: 'decrypt-failed', plugin: '@ax/credentials', message: 'authentication tag mismatch' });
+      return real(name, c, input);
+    });
+    await env.undo(ids);
+    await env.chat(['harrowgate', 'renews', 'in May']);
+    expect(await env.open()).toContain('in May');
+
+    const [tea] = (await engineRecord(env.h.bus, env.ctx(), [{ about: 'orbell', relation: 'drinks', value: 'tea', when: new Date().toISOString(), ownerUserId: ALICE }])).records;
+    await env.h.forget({ ids: [tea!.id] }, env.ctx());
+    vi.setSystemTime(new Date(Date.now() + 31 * DAY));
+    await expect(env.forgetThing('Harrowgate Foods')).rejects.toMatchObject({ code: 'decrypt-failed' });
+    expect(await sweep()).toMatchObject({ erased: 0, failed: 1 });
+    expect(eventsNamed(env.h.logs, 'memory_erase_failed').map(({ bindings }) => bindings.stage)).toEqual(['notes']);
+
+    env.store.values.delete(`memory:forgotten-key:${AGENT}`);
+    expect(await sweep()).toMatchObject({ erased: 1, failed: 0 });
+    expect(await env.forgetThing('Harrowgate Foods')).not.toEqual([]);
+    expect(env.held()).toHaveLength(1);
+  });
+
   it('the names of a deleted agent go, and of no other', async () => {
     const env = await setup();
     await env.forgetThing('Harrowgate Foods');
@@ -320,7 +406,7 @@ describe('"Forget all of" and the chats after it', () => {
       ['the second write fails', 2, fail, 4],
       ['the write works, and its answer is lost', 1, async (forget) => { await forget(); return fail(); }, 4],
       ['only some are gone', 1, async (forget, ids) => { await forget(ids.slice(0, 2)); return fail(); }, 2],
-    ])('%s: the name stays held, and "Remember again" on a line lets go of it', async (_what, nth, run, gone) => {
+    ])('%s: the name stays held, and Undo on a line under "Recently forgotten" lets go of it', async (_what, nth, run, gone) => {
       const env = await setup();
       // York takes the place of Leeds, which is open again once York is forgotten.
       for (const city of ['Leeds', 'York']) await env.chat(['harrowgate_foods', 'lives_in', city]);
@@ -355,12 +441,14 @@ describe('"Forget all of" and the chats after it', () => {
       let isDown = false;
       vi.spyOn(env.h.bus, 'call').mockImplementation(async (name, c, input) => {
         isDown ||= name === 'memory:facts:supersede';
-        return isDown && name.startsWith('memory:facts:') ? fail() : real(name, c, input);
+        if (isDown && name.startsWith('memory:facts:')) throw new PluginError({ code: 'store-down', plugin: '@ax/made-up', message: 'about Harrowgate' });
+        return real(name, c, input);
       });
-      await expect(env.forgetThing('Harrowgate Foods')).rejects.toThrow('store unavailable');
+      await expect(env.forgetThing('Harrowgate Foods')).rejects.toMatchObject({ code: 'store-down' });
       expect(env.held()).toHaveLength(1);
       // Nobody presses again on a page that can look the same. So the log says it.
-      expect(eventsNamed(env.h.logs, 'memory_held_lift_failed')).toMatchObject([{ level: 'warn', bindings: { agentId: AGENT } }]);
+      expect(eventsNamed(env.h.logs, 'memory_held_lift_failed')).toMatchObject([{ level: 'warn', bindings: { agentId: AGENT, code: 'store-down' } }]);
+      expect(logged(env.h)).not.toMatch(/harrowgate/i);
     });
 
     it('nor does the log say that a name is held when the heading has none', async () => {
@@ -413,6 +501,58 @@ describe('"Forget all of" and the chats after it', () => {
     // Nobody has said anything since.
     expect(await pass()).toEqual(['green tea']);
     expect(h.llmCalls).toHaveLength(1);
+  });
+
+  describe('when something fails', () => {
+    /** These hooks do this instead. */
+    const instead = (env: Env, hooks: RegExp, run: () => unknown): void => {
+      const real = env.h.bus.call.bind(env.h.bus);
+      vi.spyOn(env.h.bus, 'call').mockImplementation(async (name, c, input) => (hooks.test(name) ? (run() as never) : real(name, c, input)));
+    };
+    const quotes = (code: string): never => {
+      throw new PluginError({ code, plugin: '@ax/made-up', message: 'refused "Harrowgate Foods pays £48,000"' });
+    };
+
+    it.each(['storage:list-prefix', 'storage:get', 'storage:set', 'storage:delete', 'envelope-decrypt', 'facts:scan', 'facts:record'])('no line has a word of a memory, though the error of %s quotes one', async (hook) => {
+      const env = await setup();
+      const ids = await env.forgetThing('Harrowgate Foods');
+      const c = env.ctx('conv-a');
+      const harrowgate = { about: 'user', relation: 'has_call_with', value: 'Harrowgate on Thursday', asked: true };
+      const { id: thing } = (await env.h.bus.call<unknown, MemoryPagesOutput>('memory:pages', env.ctx(), {})).topics.flatMap(({ things }) => things).find(({ name }) => name === 'Orbell')!;
+      await env.h.bus.call(MEMORY_NOTE_TOOL_HOOK, c, { input: harrowgate });
+      await nextMessage(env.h.bus, c);
+      instead(env, new RegExp(`${hook}$`), () => quotes('store-down'));
+      await env.chat(['harrowgate', 'renews', 'in May'], ['user', 'likes', 'green tea']);
+      await env.h.bus.call(MEMORY_NOTE_TOOL_HOOK, c, { input: harrowgate }).catch(() => {});
+      await env.h.bus.call('memory:forget-thing', env.ctx(), { thing }).catch(() => {});
+      await env.undo(ids).catch(() => {});
+      expect(env.h.logs.map(({ bindings }) => bindings)).toContainEqual(expect.objectContaining({ code: 'store-down' }));
+      expect(logged(env.h)).not.toMatch(/harrowgate|48,000/i);
+    });
+
+    const KEY = /envelope-decrypt$/;
+    const FAULTS: [string, (env: Env) => void, string][] = [
+      ['what is kept can not be listed', (env) => instead(env, /list-prefix$/, () => ({ entries: 'Harrowgate' })), 'forgotten-unlisted'],
+      ['the key is gone', (env) => void env.store.values.delete(`memory:forgotten-key:${AGENT}`), 'forgotten-key-missing'],
+      ['what is opened is no key', (env) => instead(env, KEY, () => ({ plaintext: 'Harrowgate' })), 'forgotten-key-unreadable'],
+      ['the key can not be opened', (env) => instead(env, KEY, () => quotes('decrypt-failed')), 'decrypt-failed'],
+    ];
+    it.each(FAULTS)('a pass that learns nothing says why: %s', async (_what, breakIt, code) => {
+      const env = await setup();
+      await env.forgetThing('Harrowgate Foods');
+      breakIt(env);
+      await env.chat(['user', 'likes', 'green tea']);
+      expect(eventsNamed(env.h.logs, 'memory_observer_failed').map(({ level, bindings }) => [level, bindings.agentId, bindings.reason, bindings.code])).toEqual([['warn', AGENT, 'observer-threw', code]]);
+      expect(logged(env.h)).not.toMatch(/harrowgate/i);
+      expect(isMissingCredential(new PluginError({ code, plugin: '@ax/memory', message: '' }))).toBe(false);
+    });
+
+    it.each([['sealed', /envelope-encrypt$/, 'forgotten-key-unsealed'], ['stored', /storage:set$/, 'forgotten-key-unstored']])('and so does a press whose new key can not be %s', async (_what, hook, code) => {
+      const env = await setup();
+      instead(env, hook, () => ({}));
+      await expect(env.forgetThing('Harrowgate Foods')).rejects.toMatchObject({ code, plugin: '@ax/memory' });
+      expect(await env.open()).toHaveLength(4);
+    });
   });
 
   it('a chat in which something else was forgotten: both count, and a new Forget in it comes first', async () => {
@@ -491,7 +631,7 @@ describe('the agent and what is held', () => {
     expect(await note(env, { ...NOTE, asked: true }, c)).toEqual({ ok: true });
     expect(env.held()).toHaveLength(1);
     expect(eventsNamed(env.h.logs, 'memory_held_lift_failed')).toHaveLength(1);
-    expect(JSON.stringify(env.h.logs)).not.toMatch(/harrowgate/i);
+    expect(logged(env.h)).not.toMatch(/harrowgate/i);
   });
 
   it('a key that can not be opened: a note asked for gets the question, and after the yes it is saved', async () => {

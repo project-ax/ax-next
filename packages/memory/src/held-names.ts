@@ -1,5 +1,7 @@
-import { isPersonSubject } from './audience.js';
+import { isPersonSubject, nameWords, readsAsSpeaker } from './audience.js';
+import { BLANKS } from './member-names.js';
 import { isCalledBy, SMALL_WORDS } from './pages-names.js';
+import { asSeenOnOneLine } from './render.js';
 import { isAgentSubject } from './self-report.js';
 import { SPEAKER_SUBJECT } from './subject.js';
 import type { Hide, TwinCandidate } from './twins.js';
@@ -69,6 +71,11 @@ interface Word {
   isOwner: boolean;
 }
 
+/** Without what nobody sees. What is drawn as a space is one. */
+const asRead = (text: string): string => asSeenOnOneLine(text.replace(BLANKS, ' '));
+/** And where a memory is shown it is left out ({@link asSeenOnOneLine}), so a text with one in it reads in two ways. */
+const bothWays = (text: string): string[] => [...new Set([asRead(text), asSeenOnOneLine(text)])];
+
 /** Less its accents, and less what only says how to draw it. Vowel signs stay: without them "राम" is "रोम". */
 const folded = (written: string): string =>
   written
@@ -82,7 +89,7 @@ const folded = (written: string): string =>
  * are written, other than in `tellingWords`. "IT" and "US" keep their capitals: they aren't "it" and "us".
  */
 function wordsIn(text: string): Word[] {
-  const plain = text.normalize('NFKC').replace(/\p{Cf}/gu, '');
+  const plain = asRead(text).normalize('NFKC').replace(/\p{Cf}/gu, '');
   const inFull = (word: string, written: string): string =>
     SMALL_WORDS.has(word) && written.length > 1 && written === written.toUpperCase() ? written : word;
   const inOneForm = (word: string): string =>
@@ -106,7 +113,9 @@ const plainWords = (text: string): string[] => withoutS(wordsIn(text));
 /** "Orbells" for "Orbell's": many write it so, and an address has to. */
 const withoutApostrophe = ({ full, isOwner }: Word): string => (isOwner ? `${full}s` : full);
 
-const isSomeone = (about: string): boolean => isPersonSubject(about) || isAgentSubject(about);
+/** The person, whatever they are called there ("the_user"), or the agent: by how the subject is shown, like the rest of memory. */
+export const isSomeone = (about: string): boolean =>
+  isPersonSubject(about) || readsAsSpeaker(about) || isAgentSubject(nameWords(about).join('_'));
 
 /** Run together: "Harrow Gate Foods" and "harrowgatefoods" are the same name. */
 const joined = (words: readonly string[]): string => (words.length === 1 ? words[0]! : words.join('').toLowerCase());
@@ -119,7 +128,7 @@ const standsIn = (words: readonly string[], text: readonly string[]): boolean =>
 const writtenSmall = (memories: readonly TwinCandidate[]): Set<string> =>
   new Set(
     memories
-      .flatMap(({ value }) => value.split(/\s+/).map(wordsIn))
+      .flatMap(({ value }) => asRead(value).split(' ').map(wordsIn))
       .flatMap(([first, ...more]) => (first !== undefined && more.length === 0 && !first.isBig ? [first.word] : [])),
   );
 
@@ -132,10 +141,11 @@ const isTheirOwn = (word: string, labels: readonly string[], memories: readonly 
   !memories.some(({ value }) => wordsIn(value).slice(1).some((one) => one.word === word && one.hasCapital));
 
 /** All that the thing is called: its name, the labels of its memories that say it, and its first word or so. */
-export function namesOf({ name, gone, stays, headings }: NamedThing): HeldName[] {
+export function namesOf({ name: written, gone, stays, headings }: NamedThing): HeldName[] {
+  const name = asRead(written);
   const whole = wordsIn(name);
   if (whole.length > MOST_WORDS || whole.every(({ word }) => SMALL_WORDS.has(word))) return [];
-  const labels = gone.flatMap(({ about }) => (isSomeone(about) ? [] : [about]));
+  const labels = gone.flatMap(({ about }) => (isSomeone(about) ? [] : bothWays(about)));
   const others = headings.map(plainWords).filter((other) => !standsIn(withoutS(whole), other));
   const small = writtenSmall([...gone, ...stays]);
   const isAName = ({ word, full }: Word): boolean =>
@@ -204,10 +214,10 @@ export interface Pieces {
 /** Of its subject, its relation and its value. Once for all names: `most` is that of the longest one. */
 export function piecesOf({ about, relation, value }: TwinCandidate, most: number, hide: Hide): Pieces {
   // Subjects and relations are written small, so a capital says nothing there. And nobody's own subject is a name.
-  const labels = [isSomeone(about) ? [] : wordsIn(about), wordsIn(relation)];
-  const said = wordsIn(value);
+  const labels = [...(isSomeone(about) ? [] : bothWays(about)), ...bothWays(relation)].map(wordsIn);
+  const said = bothWays(value).map(wordsIn);
   const fewest = new Map<string, number>();
-  for (const text of [...labels, said].map(withoutS)) {
+  for (const text of [...labels, ...said].map(withoutS)) {
     for (let i = 0; i < text.length; i += 1) {
       // One word more than the name has: "Harrow Gate Foods".
       for (let n = 1; n <= most + 1 && i + n <= text.length; n += 1) {
@@ -219,7 +229,7 @@ export function piecesOf({ about, relation, value }: TwinCandidate, most: number
   // A label has no apostrophe: "noors_team" is Noor's. So there a word counts with its "s" and without.
   const single = [
     ...labels.flat().flatMap(({ word, full }) => [word, full]),
-    ...said.flatMap(({ full, isBig }) => (isBig ? [full] : [])),
+    ...said.flat().flatMap(({ full, isBig }) => (isBig ? [full] : [])),
   ];
   return {
     words: new Set(single.map((word) => hide('name', word))),

@@ -190,5 +190,69 @@ describe('whether a memory says it', () => {
     ['User research', 'user:me | leads | user research', 'assistant | told_user | the plan', false],
     ['User Research', 'user:me | leads | User Research', 'user:me | lives_in | Leeds', false],
     ['Assistant Manager', 'user:me | is | Assistant Manager', 'assistant | recommended | an early start', false],
+    // A shared page says "someone" for a stored "you".
+    ['Someone', 'you | likes | tea', 'user:me | met | Someone from Leeds', true],
+    ['Someone', 'you | likes | tea', 'you | likes | oolong', false],
+    // A Cyrillic letter that looks the same.
+    ['Harrowgate', 'harrowgate | is | late', 'user:me | met | H\u0430rrowgate', false],
   ])('%s, known from "%s": "%s" is %s', (name, known, says, held) => expect(isHeld(name, { gone: [known] }, says)).toBe(held));
+});
+
+describe('characters that nobody sees, or sees as a space', () => {
+  const TAG = '\u{E0061}';
+  /** Each reads as the plain one: to a person, or where the character is left out. */
+  const THEO = ['The\u200bo', 'T\u034fheo', `Theo${TAG}`, '\u202eTheo', 'The\u00ado', 'Theo\u3164', '\uffa0Theo', 'Th\u3164eo', 'Theo\u2800', 'Th\u2800eo'];
+  const TWO_WORDS = ['\u00a0', '\u2003', '\u3000', '\u2028', '\t', ' \u200b ', '\u3164', '\uffa0', '\u2800', ` ${TAG}`].map((gap) => `Harrowgate${gap}Foods`);
+
+  it.each(THEO)('one word: %j', (written) => {
+    const small = written.toLowerCase();
+    for (const says of [`user:me | met | ${written} in Leeds`, `${small} | lives_in | Leeds`, `user:me | told_${small}_about | the move`]) {
+      expect(isHeld('Theo', {}, says)).toBe(true);
+    }
+    for (const says of ['user:me | met | Theo in Leeds', 'theo | lives_in | Leeds']) expect(isHeld(written, {}, says)).toBe(true);
+  });
+
+  it.each(TWO_WORDS)('two words: %j', (written) => {
+    expect(called(written)).toEqual(called('Harrowgate Foods'));
+    for (const says of [`user:me | invoices | ${written} monthly`, `${written.toLowerCase()} | pays | monthly`]) {
+      expect(isHeld('Harrowgate Foods', {}, says)).toBe(true);
+      expect(isHeld(written, {}, says)).toBe(true);
+    }
+    // The short form, with the same character behind it.
+    const [, gap] = /^Harrowgate(.+)Foods$/su.exec(written)!;
+    expect(isHeld('Harrowgate Foods', {}, `user:me | met | Harrowgate${gap}on Thursday`)).toBe(true);
+  });
+
+  it('nor do they hide another heading, a label, or a word that is written small', () => {
+    expect(called('Harrowgate Foods', { headings: ['Harrow\u200bgate\u3164renewal'] })).toEqual(['harrowgate food']);
+    expect(called('Harrow deal', { gone: ['har\u3164row | plan | a takeover'] })).toEqual(['harrow deal', 'harrow (capital)']);
+    expect(called('Leeds Bank', { gone: ['bank_of\u2800lee\u034fds | opens | in May'] })).toEqual(called('Leeds Bank', { gone: ['bank_of_leeds | opens | in May'] }));
+    expect(called('Cello', { gone: ['user:me | plays | cel\u034flo\u3164in the evenings'] })).toEqual(['cello']);
+    expect(called('Landlord', { gone: ['us\u200ber_land\u3164lord | raises | the rent in March'] })).toEqual(['landlord']);
+    expect(called('Theo', { gone: ['user_theo | role | support lead'], stays: ['user:me | works_with | Noor and\u3164The\u200bo'] })).toEqual(['theo (capital)']);
+  });
+
+  it('nor make a name of two others, or of a part of one', () => {
+    expect(isHeld('Theo', {}, 'user:me | met | Theodor\u200ba in Leeds')).toBe(false);
+    expect(isHeld('Theo', {}, 'user:me | met | The\u3164Orbells in Leeds')).toBe(false);
+    expect(isHeld('राम', {}, 'user:me | visited | रो\u200dम')).toBe(false);
+  });
+});
+
+describe('whoever speaks is nobody\'s name, and neither is the agent', () => {
+  it.each(['user', 'user:me', 'User', 'the_user', 'The User', 'us\u200ber', 'user\u3164', 'user\ufe0f:me', '_user:me', 'user_:me', 'User:me'])('the person: %j', (about) => {
+    expect(called('User research', { gone: [`${about} | leads | the interviews`] })).toEqual(['user research']);
+    expect(isHeld('User Research', { gone: [`${about} | leads | the interviews`] }, `${about} | lives_in | Leeds`)).toBe(false);
+  });
+
+  it.each(['assistant', 'the_assistant', 'The Assistant', 'assis\u200btant', 'assistant\u3164', '_assistant', 'the_assis\u{E0061}tant'])('the agent: %j', (about) => {
+    expect(called('The Assistant Manager', { gone: [`${about} | told | them`] })).toEqual(called('The Assistant Manager'));
+    expect(isHeld('Assistant Manager', {}, `${about} | recommended | an early start`)).toBe(false);
+  });
+
+  // Somebody of theirs, and things that only begin like it.
+  it.each(['user_research', 'users', 'the_users', 'assistant_manager'])('but this is: %j', (about) => {
+    const name = about.replace('the_', '').replace('_', ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+    expect(isHeld(name, {}, `${about} | starts | in May`)).toBe(true);
+  });
 });

@@ -7,10 +7,9 @@ import {
   heldPrefix,
   hideFor,
   keyForNotes,
-  NO_KEY_MESSAGE,
+  noKey,
   storedUnder,
   strings,
-  unreadableKey,
   UNREADABLE_NOTE_EVENT,
 } from './forgotten-notes.js';
 import { hideNames, MOST_WORDS, piecesOf, saysAName, type HeldName, type HiddenNames } from './held-names.js';
@@ -119,7 +118,7 @@ export async function readHolds(bus: HookBus, ctx: AgentContext): Promise<Holds 
   const holds = await storedHolds(bus, ctx);
   if (holds.size === 0) return undefined;
   const hide = await hideFor(bus, ctx, { create: false });
-  if (hide === undefined) throw unreadableKey(NO_KEY_MESSAGE);
+  if (hide === undefined) throw noKey();
   const most = Math.max(...[...holds.values()].map((names) => names.most));
   return {
     over: (memory) => {

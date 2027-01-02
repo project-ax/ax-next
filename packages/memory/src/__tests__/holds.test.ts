@@ -1,3 +1,4 @@
+import { inspect } from 'node:util';
 import { HookBus, makeAgentContext } from '@ax/core';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -171,7 +172,7 @@ describe('what "Forget all of" leaves', () => {
     await liftAsked(env.bus, env.ctx, saying('Orbell'));
     expect(await env.isHeld('Orbell')).toBe(true);
     expect(eventsNamed(env.logs, 'memory_held_lift_failed')).toHaveLength(2);
-    expect(JSON.stringify(env.logs)).not.toMatch(/orbell/i);
+    expect(inspect(env.logs, { depth: null, showHidden: true })).not.toMatch(/orbell/i);
     await expect(liftForRows(env.bus, env.ctx, new Set(['m1']))).rejects.toThrow();
   });
 
