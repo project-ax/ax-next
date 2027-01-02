@@ -62,6 +62,7 @@ vi.mock('../lib/workspace-api', async (importOriginal) => ({
 }));
 
 import { useDecisionQueue } from '../lib/workspace-decisions';
+import { REQUEST_TIMEOUT_MS } from '../lib/http';
 import { WorkspaceApiError, WorkspaceShapeError } from '../lib/workspace-api';
 import {
   decisionFixture,
@@ -1128,6 +1129,38 @@ describe('an app’s action the host makes after the undo window', () => {
     readDecision.mockResolvedValue({ decision: settledAs(waiting, { status: 'failed' }) });
     await tick(POLL_MS);
     expect(result.current.decisions[0]!.status).toBe('failed');
+  });
+
+  it('a server that takes the question and never answers has one read open at a time, and the outcome still arrives', async () => {
+    const real = await vi.importActual<typeof import('../lib/workspace-api')>('../lib/workspace-api');
+    readDecision.mockImplementation((id: string) => real.workspaceApi.decision(id));
+    const signals: (AbortSignal | null | undefined)[] = [];
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation((_path, init) => {
+      signals.push(init?.signal);
+      return new Promise<Response>(() => {});
+    });
+    try {
+      const waiting = waitingSince(20_000);
+      const { result } = await mountWith([waiting]);
+      for (let second = 0; second < 60; second += 1) {
+        await tick(POLL_MS);
+        expect(signals.filter((signal) => signal?.aborted !== true).length).toBeLessThanOrEqual(1);
+      }
+      // Given up on and asked again, at the pace of a server that is down.
+      expect(signals.length).toBeGreaterThan(2);
+      expect(signals.length).toBeLessThan(7);
+      expect(result.current.decisions).toEqual([waiting]);
+
+      const failed = settledAs(waiting, { status: 'failed' });
+      fetchSpy.mockImplementation(
+        async () =>
+          ({ ok: true, status: 200, json: async () => ({ decision: failed }) }) as unknown as Response,
+      );
+      await tick(REQUEST_TIMEOUT_MS + 10_000 + POLL_MS);
+      expect(result.current.decisions[0]!.status).toBe('failed');
+    } finally {
+      fetchSpy.mockRestore();
+    }
   });
 });
 

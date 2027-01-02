@@ -95,8 +95,10 @@ export const DEFAULT_DECISION_TTL_MS = 48 * 60 * 60 * 1000;
  * because it is doing the same kind of work and there is no reason for two
  * different answers to "how quickly does a timer notice something".
  *
- * The floor that matters is the undo window (10 s): a deferred replay is late
- * by at most one interval, and being a few seconds late to send is fine.
+ * The floor that matters is the undo window (10 s): the next pass after it
+ * takes a deferred replay, and being a few seconds late to send is fine. It can
+ * be later than that when several are due and slow: each pass is then held up
+ * by its first one, so they start one interval apart.
  */
 export const DEFAULT_SWEEP_INTERVAL_MS = 5_000;
 
@@ -224,8 +226,9 @@ export function createDecisionsPlugin(opts?: DecisionsPluginOptions): Plugin {
    * the warm agent is told, or the host makes the call, ~10 s after the click
    * rather than up to one sweep interval later. A LATENCY aid only: the durable
    * due-time and the interval sweep are the guarantee (patterns: a grace period
-   * is a due-time plus a sweep, never a `setTimeout`), and a nudge lost to a
-   * restart or landing on another replica costs at most one interval.
+   * is a due-time plus a sweep, never a `setTimeout`). A nudge lost to a
+   * restart or landing on another replica leaves the row to the interval sweep,
+   * in its turn.
    */
   const nudges = new Set<ReturnType<typeof setTimeout>>();
   let nudge: (() => void) | null = null;

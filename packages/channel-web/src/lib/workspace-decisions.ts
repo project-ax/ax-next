@@ -729,6 +729,9 @@ export function useDecisionQueue(hooks?: DecisionQueueHooks): DecisionQueue {
    */
   const pollFailures = useRef(new Map<string, { runs: number; at: number }>());
 
+  /** Rows whose re-read is still out. One that hangs must not be joined by another every second. */
+  const pollsOut = useRef(new Set<string>());
+
   /**
    * The set of rows still worth re-reading, as a STABLE
    * string key — sorted ids, joined. Using the ids (not the `Decision`
@@ -766,7 +769,7 @@ export function useDecisionQueue(hooks?: DecisionQueueHooks): DecisionQueue {
         // A POST is already in flight for this row (e.g. the person just hit
         // Undo) — a poll racing that response is exactly what `applyPolledRow`
         // guards against, but there is no reason to fire the extra request.
-        if (busyIdsRef.current.has(d.id)) continue;
+        if (busyIdsRef.current.has(d.id) || pollsOut.current.has(d.id)) continue;
         // A server that stays down is asked less often, but it is still asked:
         // the outcome is owed for as long as the row says it is coming.
         const failing = pollFailures.current.get(d.id);
@@ -776,6 +779,7 @@ export function useDecisionQueue(hooks?: DecisionQueueHooks): DecisionQueue {
           Date.now() - failing.at < FAILING_POLL_MS
         )
           continue;
+        pollsOut.current.add(d.id);
         void workspaceApi
           .decision(d.id)
           .then((out) => {
@@ -826,7 +830,8 @@ export function useDecisionQueue(hooks?: DecisionQueueHooks): DecisionQueue {
                   'its Undo control and its outcome may be behind the server',
               );
             }
-          });
+          })
+          .finally(() => pollsOut.current.delete(d.id));
       }
     }, UNDO_POLL_MS);
     return () => clearInterval(id);

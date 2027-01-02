@@ -1645,10 +1645,13 @@ export const workspaceApi = {
       isSelfChangesResponse,
     ),
 
-  /** One row, re-read by id. See `DecisionRead` for why this exists. */
+  /**
+   * One row, re-read by id. See `DecisionRead` for why this exists. With a time
+   * limit, so that a server that never answers counts as one that is down.
+   */
   decision: async (id: string) => {
     const path = `/decisions/${encodeURIComponent(id)}`;
-    const body = await req<unknown>(path);
+    const body = await req<unknown>(path, { timeoutMs: REQUEST_TIMEOUT_MS });
     /*
       The ROW has to be there, not merely the key.
 
