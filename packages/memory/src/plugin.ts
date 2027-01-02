@@ -1,5 +1,6 @@
 import {
   MEMORY_PRE_CAPTURE_SUBSCRIBER_TIMEOUT_MS as CORE_MEMORY_PRE_CAPTURE_SUBSCRIBER_TIMEOUT_MS,
+  faultLogFields,
   PluginError,
   parseModelRef,
   type AgentContext,
@@ -77,7 +78,13 @@ import {
   selectProfileRows,
 } from './profile.js';
 import { formatEvidenceWhen } from './evidence.js';
-import { AUTH_GET_USER_HOOK, subjectTexts, TEAMS_IS_MEMBER_HOOK } from './member-names.js';
+import {
+  AUTH_GET_USER_HOOK,
+  readsOthersMemory,
+  subjectTexts,
+  TEAMS_IS_MEMBER_HOOK,
+  withSubjectOfToday,
+} from './member-names.js';
 import { MEMORY_RECALL_TOOL_HOOK, registerMemoryRecall, registerMemoryUse } from './recall-tool.js';
 import { MEMORY_NOTE_TOOL_HOOK, registerMemoryNote } from './note-tool.js';
 import {
@@ -155,6 +162,7 @@ import {
   type MemoryStatementKind,
   type MemoryStatusInput,
   type MemoryStatusOutput,
+  type MemoryUsedStatement,
 } from './types.js';
 
 const PLUGIN_VERSION = '0.0.0';
@@ -1612,9 +1620,19 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
           const changes = await readMemoryChanges(bus, ctx, conversationId, () =>
             readAllRows(bus, ctx, access),
           );
+          const ofOthers = readsOthersMemory(ctx, access);
+          const today = (row: MemoryUsedStatement): MemoryUsedStatement => withSubjectOfToday(row, ofOthers);
           return {
-            receipts,
-            ...(changes.length > 0 ? { changes } : {}),
+            receipts: receipts.map((one) => ({ ...one, statements: one.statements.map(today) })),
+            ...(changes.length > 0
+              ? {
+                  changes: changes.map(({ after, ...one }) => ({
+                    ...one,
+                    before: one.before.map(today),
+                    ...(after !== undefined ? { after: today(after) } : {}),
+                  })),
+                }
+              : {}),
             visibility: access.visibility,
           };
         },
@@ -1885,7 +1903,6 @@ async function observe(
     if (result !== undefined) logObserverResult(ctx, result, trigger);
     return true;
   } catch (err) {
-    const error = err instanceof Error ? err : new Error(String(err));
     // A missing credential will not fix itself and costs every turn until
     // somebody stores a key, so it gets its own event at `error` volume —
     // the "memory paused" state. Everything else keeps the path's `warn`.
@@ -1898,7 +1915,7 @@ async function observe(
         trigger !== undefined && trigger !== 'chat-end' && userId !== undefined && cfg.pausedUsers.has(userId);
       if (userId !== undefined) cfg.pausedUsers.add(userId);
       const bindings = {
-        err: error,
+        ...faultLogFields(err),
         agentId: ctx.agentId,
         path: 'observer',
         ...(trigger !== undefined ? { trigger } : {}),
@@ -1909,7 +1926,7 @@ async function observe(
       return false;
     }
     ctx.logger.warn(memoryFailureEvent(err, OBSERVER_FAILED_EVENT), {
-      err: error,
+      ...faultLogFields(err),
       agentId: ctx.agentId,
       reason: 'observer-threw',
       ...(trigger !== undefined ? { trigger } : {}),
@@ -2059,7 +2076,11 @@ async function runConversationPass(
     // a loop), then fails at the provider's credential lookup, before any
     // network call. `observe()` logs a repeat of a known pause at `debug`.
     if (userId === undefined) {
-      throw new Error('an incremental pass needs the caller userId to read the transcript');
+      throw new PluginError({
+        code: 'caller-missing',
+        plugin: PLUGIN_NAME,
+        message: 'an incremental pass needs the caller userId to read the transcript',
+      });
     }
 
     // The durable cursor, unless a write this process could not persist got
@@ -2217,7 +2238,12 @@ async function readPriorRows(
       limit: PRIOR_ROWS_PER_ABOUT,
     });
     if (raw == null || !Array.isArray(raw.statements)) {
-      throw new Error(`${FACTS_RECALL_HOOK} returned no statements array for the twin check`);
+      throw new PluginError({
+        code: 'twin-rows-unreadable',
+        plugin: PLUGIN_NAME,
+        hookName: FACTS_RECALL_HOOK,
+        message: `${FACTS_RECALL_HOOK} returned no statements array for the twin check`,
+      });
     }
     for (const row of raw.statements as unknown[]) {
       if (row === null || typeof row !== 'object') continue;
@@ -2256,7 +2282,12 @@ async function readRetractedValue(
     limit: PRIOR_ROWS_PER_ABOUT,
   });
   if (raw == null || !Array.isArray(raw.statements)) {
-    throw new Error(`${FACTS_RECALL_HOOK} returned no statements array for the twin check's chain read`);
+    throw new PluginError({
+      code: 'twin-chain-unreadable',
+      plugin: PLUGIN_NAME,
+      hookName: FACTS_RECALL_HOOK,
+      message: `${FACTS_RECALL_HOOK} returned no statements array for the twin check's chain read`,
+    });
   }
   return isRetractedValue(raw.statements, query.about, query.slot, query.value);
 }
@@ -2301,7 +2332,7 @@ async function persistCursor(
   } catch (err) {
     cfg.pendingCursors.set(ctx.conversationId, next);
     ctx.logger.warn(OBSERVER_FAILED_EVENT, {
-      err: err instanceof Error ? err : new Error(String(err)),
+      ...faultLogFields(err),
       agentId: ctx.agentId,
       reason: 'cursor-write-failed',
       trigger,
@@ -2394,7 +2425,7 @@ function logObserverResult(
         // failure.
         selfReports: result.selfReports,
         // Facts the speaker scope filed nowhere: a person subject (`user`,
-        // `user:<id>`, a speaker's name) in a turn that keeps the speaker
+        // `user:<id>`, `you`, a speaker's name) in a turn that keeps the speaker
         // rule, another person's key in a team agent's member turn
         // (TASK-1091, TASK-1146, TASK-1204). 0 in a private turn.
         // Informational: the rule working, not a failure.
@@ -2422,8 +2453,9 @@ function logObserverResult(
 /**
  * The twin read threw and the batch was recorded unfiltered (TASK-641). Its
  * own `warn` line, because a fail-open that nobody hears about is a silent
- * return of the duplicates this check exists to stop. Carries the cause
- * (TASK-649): the facts read's own error, as the cursor-write warning does.
+ * return of the duplicates this check exists to stop. Carries the codes of the
+ * facts read's own error (TASK-649), as the cursor-write warning does, and never
+ * its message, which can quote a memory.
  */
 function logTwinCheckFailed(
   ctx: AgentContext,
@@ -2433,7 +2465,7 @@ function logTwinCheckFailed(
   ctx.logger.warn(OBSERVER_FAILED_EVENT, {
     ...base,
     reason: 'twin-check-failed',
-    ...(err !== undefined ? { err } : {}),
+    ...(err !== undefined ? faultLogFields(err) : {}),
   });
 }
 

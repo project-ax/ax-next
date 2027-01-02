@@ -19,6 +19,7 @@ import {
   breaksSpeakerRule,
   isPersonSubject,
   namesASpeaker,
+  readsAsSpeaker,
   recallAudienceScope,
   recallFacts,
   recordFacts,
@@ -1004,14 +1005,57 @@ const PERSON_SUBJECTS = [
   'user :abc',
   'USER\t:abc',
 ];
+/**
+ * Other words for the person talking, which say nobody's key. A shared turn
+ * stores nothing about them either: read back, they are whoever reads them.
+ */
+const SELF_SUBJECTS = [
+  'you',
+  'You',
+  ' You. ',
+  'yourself',
+  'the user',
+  'the_user',
+  'The User',
+  'i',
+  'I',
+  'me',
+  'Me',
+  'myself',
+  '\uff59\uff4f\uff55', // fullwidth "you"
+  'y\u200bou', // zero-width space inside
+  'you\u3164', // a filler that draws nothing, and is a letter to Unicode
+  'user\u3164',
+  // Somebody's key, once what nobody sees in it is gone.
+  'user\u3164:abc',
+  'user\ufe0f:abc',
+  // And once an underscore in it is shown as a space.
+  '_user:abc',
+  'user_:abc',
+  'me\ufe0f', // a mark that nobody sees is no accent
+];
 /** Subjects that only look like one. A false match costs a fact, so these stay. */
 const NOT_PERSON_SUBJECTS = [
+  'user_id: 5',
+  'user_agent',
+  // An accent makes it another word: "mother" and "sesame" in Vietnamese, "in" in Icelandic.
+  'mẹ',
+  'mè',
+  'me\u0323',
+  'í',
   'users',
   'username',
   'user_research',
   'User Research',
   'superuser',
-  'the user',
+  // A company, a country, a mine: what people call themselves, and also names.
+  'we',
+  'us',
+  'mine',
+  'my',
+  'me_too',
+  'you_media',
+  'the_users',
   'user-abc',
   'assistant',
   'billing_service',
@@ -1880,6 +1924,21 @@ describe('isPersonSubject — what a shared turn stores nothing about', () => {
   it.each(NOT_PERSON_SUBJECTS)('%j is not', (about) => {
     expect(isPersonSubject(about)).toBe(false);
   });
+
+  // The notes kept of erased memories go by it (`twins.ts`), and can't be made again.
+  it.each(SELF_SUBJECTS)('%j is not: `readsAsSpeaker` knows it', (about) => {
+    expect(isPersonSubject(about)).toBe(false);
+  });
+});
+
+describe('readsAsSpeaker — a word for whoever reads it', () => {
+  it.each(SELF_SUBJECTS)('%j does', (about) => {
+    expect(readsAsSpeaker(about)).toBe(true);
+  });
+
+  it.each([...NOT_PERSON_SUBJECTS, `user:${ALICE}`, ''])('%j does not', (about) => {
+    expect(readsAsSpeaker(about)).toBe(false);
+  });
 });
 
 describe("namesASpeaker — a subject made of a speaker's names (TASK-1146)", () => {
@@ -1948,7 +2007,7 @@ describe("namesASpeaker — a subject made of a speaker's names (TASK-1146)", ()
 });
 
 describe('breaksSpeakerRule — the one speaker rule (TASK-1136, TASK-1146)', () => {
-  it.each(PERSON_SUBJECTS)('%j breaks it in a shared or unknown audience, never in a private one', (about) => {
+  it.each([...PERSON_SUBJECTS, ...SELF_SUBJECTS])('%j breaks it in a shared or unknown audience, never in a private one', (about) => {
     expect(breaksSpeakerRule('shared', about, [])).toBe(true);
     expect(breaksSpeakerRule('public' as AgentContextAudience, about, [])).toBe(true);
     expect(breaksSpeakerRule('private', about, [])).toBe(false);
@@ -2050,7 +2109,14 @@ describe('drift guard: the observer, memory_note and recordFacts refuse exactly 
   // way: `toStatements` from its caller, `memory_note` from its own ask, and
   // `recordFacts`, called without names, by asking `engine` itself.
   const SUBJECTS = [
-    ...new Set([...PERSON_SUBJECTS, ...NOT_PERSON_SUBJECTS, ...NAMES_A_SPEAKER, ...NOT_A_SPEAKER, TOO_LONG_TO_READ]),
+    ...new Set([
+      ...PERSON_SUBJECTS,
+      ...SELF_SUBJECTS,
+      ...NOT_PERSON_SUBJECTS,
+      ...NAMES_A_SPEAKER,
+      ...NOT_A_SPEAKER,
+      TOO_LONG_TO_READ,
+    ]),
   ];
   it.each([
     ['an absent', undefined],
@@ -2095,10 +2161,10 @@ describe('drift guard: the observer, memory_note and recordFacts refuse exactly 
     }
     expect(disagreements).toEqual([]);
     // Not vacuous: a shared or unknown audience refuses every person subject,
-    // every subject made of the speakers' names and the one too long to
-    // read, and nothing else.
+    // every other word for the person talking, every subject made of the
+    // speakers' names and the one too long to read, and nothing else.
     expect(SUBJECTS.filter((about) => breaksSpeakerRule(audienceOf(ctx), about, NAMES))).toHaveLength(
-      audienceOf(ctx) === 'shared' ? PERSON_SUBJECTS.length + NAMES_A_SPEAKER.length + 1 : 0,
+      audienceOf(ctx) === 'shared' ? PERSON_SUBJECTS.length + SELF_SUBJECTS.length + NAMES_A_SPEAKER.length + 1 : 0,
     );
   });
 
@@ -2168,13 +2234,13 @@ describe('drift guard: the observer, memory_note and recordFacts refuse exactly 
     expect(disagreements).toEqual([]);
     // Not vacuous: `user` and every subject made of the speaker's names are
     // filed under the runner's own key (and the note saved each one there),
-    // every other person subject and the one too long to read are filed
-    // nowhere, and the rest stay as written.
+    // every other person subject, every other word for the person talking and
+    // the one too long to read are filed nowhere, and the rest stay as written.
     const OWN = `user:${ALICE}`;
     const filedUnder = SUBJECTS.map((about) => speakerSubject('team', about, ALICE, NAMES));
     const personSubjectsButUser = PERSON_SUBJECTS.filter((about) => about !== 'user');
     expect(filedUnder.filter((out) => out === OWN)).toHaveLength(1 + NAMES_A_SPEAKER.length);
-    expect(filedUnder.filter((out) => out === undefined)).toHaveLength(personSubjectsButUser.length + 1);
+    expect(filedUnder.filter((out) => out === undefined)).toHaveLength(personSubjectsButUser.length + SELF_SUBJECTS.length + 1);
     expect(storedRows(h).filter((r) => r.about === OWN)).toHaveLength(1 + NAMES_A_SPEAKER.length);
   });
 });
@@ -2232,7 +2298,7 @@ describe('recordFacts — the one door every engine write goes through', () => {
     expect(statements[1]).toEqual({ about: 'b', value: '2', audience: 'private' });
   });
 
-  it.each(PERSON_SUBJECTS)(
+  it.each([...PERSON_SUBJECTS, ...SELF_SUBJECTS])(
     'a shared write about %j is refused forbidden: the whole batch, naming nothing, sending nothing',
     async (about) => {
       const { bus, written } = engineRecording();
@@ -2630,7 +2696,11 @@ describe('one rule for every write: whose memory, and who is talking (TASK-1204)
     ['user:user-y', undefined],
     ['user:bob', undefined],
     ['user :x', undefined],
+    ['you', undefined],
+    ['the_user', undefined],
+    ['Me', undefined],
     ['a'.repeat(1025), undefined],
+    ['we', 'we'],
     ['team_standup', 'team_standup'],
     ['billing_service', 'billing_service'],
     ['ada', 'ada'],
@@ -2695,6 +2765,7 @@ describe('one rule for every write: whose memory, and who is talking (TASK-1204)
   const EVERY_SUBJECT = [
     ...new Set([
       ...PERSON_SUBJECTS,
+      ...SELF_SUBJECTS,
       ...NOT_PERSON_SUBJECTS,
       ...NAMES_A_SPEAKER,
       ...NOT_A_SPEAKER,

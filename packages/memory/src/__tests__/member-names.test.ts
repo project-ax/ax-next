@@ -85,6 +85,14 @@ describe('member names (TASK-1209)', () => {
       expect(memberName('Bob Smith')).toBe('Bob Smith');
     });
 
+    // Each is drawn as a space, so a name with one looks like the name with a space.
+    it.each(['\u2800', '\u3164', '\uffa0'])('a blank that is not a space (%j) is one in a name', (blank) => {
+      expect(memberName(`Bob${blank}Smith${blank}`)).toBe('Bob Smith');
+      expect(memberName(`the${blank}user`)).toBeUndefined();
+      expect(memberName(`a${blank}teammate`)).toBeUndefined();
+      expect(memberName(`Fern${blank}Li`, 'Fern Li')).toBeUndefined();
+    });
+
     it(`clamps a name to ${MEMBER_NAME_MAX} code units without splitting a surrogate pair`, () => {
       // 79 + 2 units: the cut at 80 would land inside the emoji, so it all goes.
       expect(memberName('a'.repeat(79) + '\u{1F600}')).toBe('a'.repeat(79));
@@ -123,6 +131,7 @@ describe('member names (TASK-1209)', () => {
       'user',
       'User',
       'user:abc',
+      'user\u3164:abc', // shown without the filler, it is the one above
       'The User',
       'Me',
       'I',
@@ -144,10 +153,10 @@ describe('member names (TASK-1209)', () => {
     );
 
     // TASK-1213: "a teammate" is what memory shows for a member it can't
-    // name. A member named that would pass for the fallback, so the reader
-    // couldn't tell a name from no name.
-    it.each(['a teammate', 'A Teammate', 'a-teammate', 'A  TEAMMATE.', 'ａ ｔｅａｍｍａｔｅ'])(
-      '%j is refused: it reads like "a teammate"',
+    // name, and "someone" for a subject that says nobody. A member named that
+    // would pass for one of them, so the reader couldn't tell a name from no name.
+    it.each(['a teammate', 'A Teammate', 'a-teammate', 'A  TEAMMATE.', 'ａ ｔｅａｍｍａｔｅ', 'someone', 'Someone.'])(
+      '%j is refused: it reads like a person memory can’t name',
       (raw) => {
         expect(memberName(raw)).toBeUndefined();
       },

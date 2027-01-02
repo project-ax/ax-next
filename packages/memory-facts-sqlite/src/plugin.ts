@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { makeAgentContext, PluginError, type AgentContext, type HookBus, type Plugin } from '@ax/core';
+import { faultLogFields, makeAgentContext, PluginError, type AgentContext, type HookBus, type Plugin } from '@ax/core';
 import type {
   RecordInput,
   RecordOutput,
@@ -1851,7 +1851,7 @@ export function createMemoryFactsSqlitePlugin(config: MemoryFactsSqliteConfig): 
           ctx.logger.info('memory_facts_purged_for_deleted_agent', { agentId, purged });
           if (purged > 0) rewriteAfterDelete(ctx);
         } catch (err) {
-          ctx.logger.error('memory_facts_purge_for_deleted_agent_failed', { agentId, err });
+          ctx.logger.error('memory_facts_purge_for_deleted_agent_failed', { agentId, ...faultLogFields(err) });
         }
         return undefined;
       });

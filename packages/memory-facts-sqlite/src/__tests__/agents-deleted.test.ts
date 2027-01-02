@@ -323,7 +323,9 @@ describe('@ax/memory-facts-sqlite — agents:deleted purge (TASK-718)', () => {
     expect(errors).toHaveLength(1);
     expect(errors[0]!.msg).toBe('memory_facts_purge_for_deleted_agent_failed');
     expect(errors[0]!.bindings?.agentId).toBe(DELETED);
-    expect(errors[0]!.bindings?.err).toBeDefined();
+    // Its codes, never the error: a message can quote what was stored.
+    expect(errors[0]!.bindings).toMatchObject({ name: expect.any(String) });
+    expect(errors[0]!.bindings).not.toHaveProperty('err');
     expect(rawCount(DELETED)).toBe(3);
   });
 

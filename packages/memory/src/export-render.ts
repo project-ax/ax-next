@@ -1,6 +1,8 @@
 import { PluginError } from '@ax/core';
+import { withoutHiddenCharacters } from '@ax/core/surface-text';
 
 import type { MemoryAccess } from './access.js';
+import { readsAsSpeaker } from './audience.js';
 import { factsPath, subjectSlug, type FactsPath } from './export-paths.js';
 import {
   isForgotten,
@@ -8,6 +10,7 @@ import {
   retractedRementionRows,
   selectProfileRows,
 } from './profile.js';
+import { storedSubject } from './member-names.js';
 import { escapeStatementText, formatDay, renderNotedAt } from './render.js';
 import { SLOTS } from './slots.js';
 import { PLUGIN_NAME } from './plugin-name.js';
@@ -104,18 +107,45 @@ export function validateExportRows(scanned: readonly ExportFact[]): void {
   scanned.forEach(validateRow);
 }
 
+/** How a subject reads in the export, made safe to write. */
+type SubjectText = (about: string) => string;
+
 /**
  * How a subject reads in the export: its label when it has one (a member's
- * name, or "a teammate", TASK-1213), else the subject as written. Escaped like
- * any statement text either way: a label is account-holder text.
+ * name, or "a teammate", TASK-1213), else the subject as written, unless that is
+ * plain `you` on an agent whose memory is shared ({@link storedSubject}). Escaped
+ * like any statement text either way: a label is account-holder text.
+ *
+ * It goes by the agent alone and not by the turn that wrote the file: every
+ * session of the agent reads the same one.
  */
-function subjectText(about: string, labels: ReadonlyMap<string, string>): string {
-  return escapeStatementText(labels.get(about) ?? about, UNBOUNDED);
+function subjectTextIn(access: MemoryAccess, labels: ReadonlyMap<string, string>): SubjectText {
+  return (about) => escapeStatementText(labels.get(about) ?? storedSubject(about, isShared(access)), UNBOUNDED);
 }
+
+const isShared = (access: MemoryAccess): boolean => access.visibility === 'team';
+
+/**
+ * What was written, as the search compares it: without any character that nobody
+ * sees. Files from before `escapeStatementText` left those out still hold them,
+ * with the spaces around them. Alike is enough: a file deleted for nothing is
+ * written again, and an erased value must not stay.
+ */
+function asCompared(written: string): string {
+  const seen = withoutHiddenCharacters(written);
+  return seen === written ? written : seen.replace(/ {2,}/g, ' ').replace(/ $/gm, '');
+}
+
+/** U+FEFF is white space to a pattern, so files from before have a space where it was. */
+const formsOf = (value: string): string[] =>
+  value.includes('\ufeff') ? [value, value.replaceAll('\ufeff', ' ')] : [value];
 
 /** Values as the export writes them, prepared once for any number of files. */
 export interface ExportedValues {
+  /** As {@link asCompared} leaves them. */
   written: ReadonlySet<string>;
+  /** One has only characters that nobody sees. A file from before may hold it, so each with such a character counts. */
+  unseen: boolean;
   /** How long they are: nothing of another length is worth cutting out of a line. */
   lengths: ReadonlySet<number>;
   longest: number;
@@ -124,15 +154,19 @@ export interface ExportedValues {
 export function asExported(values: readonly string[]): ExportedValues {
   const written = new Set<string>();
   const lengths = new Set<number>();
+  let unseen = false;
   let longest = 0;
-  for (const value of values) {
-    const text = escapeStatementText(value, UNBOUNDED);
-    if (text === '') continue;
+  for (const value of values.flatMap(formsOf)) {
+    const text = asCompared(escapeStatementText(value, UNBOUNDED));
+    if (text === '') {
+      unseen ||= value.trim() !== '';
+      continue;
+    }
     written.add(text);
     lengths.add(text.length);
     longest = Math.max(longest, text.length);
   }
-  return { written, lengths, longest };
+  return { written, unseen, lengths, longest };
 }
 
 /** What one file may cost to search: about 1 for a place a piece starts at, 1 for a piece looked at and 1 for a character cut out. */
@@ -152,14 +186,19 @@ export const SEARCH_WORK_LIMIT = 16_000_000;
  * Past it the answer is yes: the file is then deleted and written again at the
  * next change or session, while a no could leave an erased value in it.
  *
+ * Hidden characters count for nothing here ({@link asCompared}), so that a file
+ * from before they were left out is searched as well.
+ *
  * The line forms are {@link statementLine}'s and the profile's in
  * {@link buildProfile}. Change one of them and this has to change with it, or
  * an erased value stays in the files.
  */
 export function searchExport(text: string, values: ExportedValues): { held: boolean; work: number } {
   let work = 0;
+  const compared = asCompared(text);
+  if (values.unseen && compared !== text) return { held: true, work };
   if (values.written.size === 0) return { held: false, work };
-  for (const line of text.split('\n')) {
+  for (const line of compared.split('\n')) {
     // Where a piece may end. Found once: looking again from each start would be uncounted work.
     const ends: number[] = [];
     for (let at = line.indexOf(' ('); at >= 0; at = line.indexOf(' (', at + 1)) ends.push(at);
@@ -189,13 +228,9 @@ export function holdsAny(text: string, values: ExportedValues): boolean {
   return searchExport(text, values).held;
 }
 
-function statementLine(
-  row: ExportFact,
-  includeAbout: boolean,
-  labels: ReadonlyMap<string, string> = NO_LABELS,
-): string {
+function statementLine(row: ExportFact, subjectText?: SubjectText): string {
   const parts = [formatDay(row.when)!];
-  if (includeAbout) parts.push(subjectText(row.about, labels));
+  if (subjectText !== undefined) parts.push(subjectText(row.about));
   parts.push(
     escapeStatementText(row.relation, UNBOUNDED),
     escapeStatementText(row.value, UNBOUNDED),
@@ -225,7 +260,7 @@ function buildProfile(
   rows: readonly ExportFact[],
   withheld: readonly ExportFact[],
   access: MemoryAccess,
-  labels: ReadonlyMap<string, string>,
+  subjectText: SubjectText,
 ): string {
   const active = rows.filter(
     (r) => r.until === undefined && r.slot !== undefined && SLOT_SET.has(r.slot),
@@ -255,14 +290,14 @@ function buildProfile(
     for (const subject of subjects) {
       const lines = dedup(renderGroup(active.filter((r) => r.about === subject)));
       if (lines.length === 0) continue;
-      sections.push(`## ${subjectText(subject, labels)}\n\n${lines.join('\n')}`);
+      sections.push(`## ${subjectText(subject)}\n\n${lines.join('\n')}`);
     }
     out += sections.join('\n\n');
   }
   return out.endsWith('\n') ? out : `${out}\n`;
 }
 
-function buildRecent(rows: readonly ExportFact[], labels: ReadonlyMap<string, string>): string {
+function buildRecent(rows: readonly ExportFact[], subjectText: SubjectText): string {
   let out = '# Recent\n\n';
   const groups = new Map<string, ExportFact[]>();
   for (const row of rows) {
@@ -291,7 +326,7 @@ function buildRecent(rows: readonly ExportFact[], labels: ReadonlyMap<string, st
           b.recordedAt.localeCompare(a.recordedAt) || b.id.localeCompare(a.id),
       )
       .slice(0, 3);
-    const lines = dedup(top.map((row) => statementLine(row, true, labels)));
+    const lines = dedup(top.map((row) => statementLine(row, subjectText)));
     sections.push(
       `## ${formatDay(group.newest.recordedAt)!}\n\n${lines.join('\n')}`,
     );
@@ -308,7 +343,8 @@ function buildRecent(rows: readonly ExportFact[], labels: ReadonlyMap<string, st
  * would print the key: team Profile headings, user-journal headings and
  * Recent lines. A key with no label prints as written, so a Just-me agent's
  * export (no labels) is unchanged. Sort orders and file paths stay keyed by
- * the subject itself, so a rename never moves a section.
+ * the subject itself, so a rename never moves a section. On a shared agent a
+ * page about a stored `you` has its subject's hash for a name.
  */
 export function buildFactsExport(
   scanned: readonly ExportFact[],
@@ -349,13 +385,14 @@ export function buildFactsExport(
   // Recent shows closed rows as well, so it hides that set too.
   const hiddenFromRecent = new Set([...rementionedSlotRows(rows, withheld), ...hiddenFromRecord]);
 
+  const subjectText = subjectTextIn(access, labels);
   const out = new Map<FactsPath, string>();
-  out.set(factsPath({ kind: 'profile' }), buildProfile(rows, withheld, access, labels));
+  out.set(factsPath({ kind: 'profile' }), buildProfile(rows, withheld, access, subjectText));
   out.set(
     factsPath({ kind: 'recent' }),
     buildRecent(
       rows.filter((row) => !hiddenFromRecent.has(row)),
-      labels,
+      subjectText,
     ),
   );
 
@@ -381,9 +418,9 @@ export function buildFactsExport(
     const sections: string[] = [];
     for (const subject of [...bySubject.keys()].sort()) {
       const lines = dedup(
-        bySubject.get(subject)!.sort(byWhenThenId).map((row) => statementLine(row, false)),
+        bySubject.get(subject)!.sort(byWhenThenId).map((row) => statementLine(row)),
       );
-      sections.push(`## ${subjectText(subject, labels)}\n\n${lines.join('\n')}`);
+      sections.push(`## ${subjectText(subject)}\n\n${lines.join('\n')}`);
     }
     text += sections.join('\n\n');
     out.set(factsPath({ kind: 'journal', speaker: 'user', month }), `${text}\n`);
@@ -391,7 +428,7 @@ export function buildFactsExport(
 
   for (const [month, list] of [...assistantJournals.entries()].sort(([a], [b]) => a.localeCompare(b))) {
     const lines = dedup(
-      [...list].sort(byWhenThenId).map((row) => statementLine(row, false)),
+      [...list].sort(byWhenThenId).map((row) => statementLine(row)),
     );
     out.set(
       factsPath({ kind: 'journal', speaker: 'assistant', month }),
@@ -401,11 +438,11 @@ export function buildFactsExport(
 
   for (const subject of [...subjects.keys()].sort()) {
     const lines = dedup(
-      subjects.get(subject)!.sort(byWhenThenId).map((row) => statementLine(row, false)),
+      subjects.get(subject)!.sort(byWhenThenId).map((row) => statementLine(row)),
     );
     out.set(
-      factsPath({ kind: 'subject', subject }),
-      `# ${escapeStatementText(subject, UNBOUNDED)}\n\n${lines.join('\n')}\n`,
+      factsPath({ kind: 'subject', subject, unnamed: isShared(access) && readsAsSpeaker(subject) }),
+      `# ${subjectText(subject)}\n\n${lines.join('\n')}\n`,
     );
   }
 

@@ -196,11 +196,12 @@ describe('memoryText', () => {
     expect(read('Footer', 'says', '<b>Hi</b> [x](https://e.com)')).toBe('Footer says: <b>Hi</b> [x](https://e.com)');
   });
 
-  // It runs for each row at each draw, and a value can be this long.
+  // It runs for each row at each draw, and a value can be this long. Five rounds take about 12 ms, and with one pattern that
+  // has more than one way to match they take seconds. So the limit is far from both, also on a machine that is busy.
   it('the longest values take no time', () => {
     const long = ['a'.repeat(8192), ' '.repeat(8192), 'User '.repeat(1638), 'The user'.repeat(1024), 'A '.repeat(4096), ':'.repeat(8192), `User's${' '.repeat(8186)}`, 'I '.repeat(4096), `I${' '.repeat(8191)}`];
     const start = performance.now();
-    for (let i = 0; i < 50; i++) for (const value of long) for (const aboutText of ['you', 'Harrow', 'assistant']) for (const relation of ['noted', value]) memoryText({ aboutText, relation, value, savedBy: 'person' });
+    for (let i = 0; i < 5; i++) for (const value of long) for (const aboutText of ['you', 'Harrow', 'assistant']) for (const relation of ['noted', value]) memoryText({ aboutText, relation, value, savedBy: 'person' });
     expect(performance.now() - start).toBeLessThan(500);
   });
 });

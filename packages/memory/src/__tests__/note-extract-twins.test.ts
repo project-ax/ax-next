@@ -1,5 +1,5 @@
 import Database from 'better-sqlite3';
-import type { AgentContext, LlmCallInput } from '@ax/core';
+import { PluginError, type AgentContext, type LlmCallInput } from '@ax/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { NOTE_FAILED_EVENT, OBSERVER_FAILED_EVENT, OBSERVER_RUN_EVENT } from '../failure.js';
@@ -50,6 +50,10 @@ interface Fact {
   /** Defaults to 2026-09-01. */
   validStart?: string;
 }
+
+/** A failed read, by the code that its log line has. */
+const storeFault = (code: string): PluginError =>
+  new PluginError({ code, plugin: 'fake-store', message: 'store unavailable' });
 
 /** The measured walk pair: what the agent saved, and what extraction wrote. */
 const GO_LIVE_NOTE = { about: 'user', relation: 'product go-live date', value: 'October 14, 2026' };
@@ -364,7 +368,7 @@ describe('the twin read fails open', () => {
       // conversation; the feed names the conversation alone.
       const i = input as { about?: unknown; conversationId?: unknown } | undefined;
       if (name === 'memory:facts:recall' && i?.about !== undefined && i.conversationId === CONV) {
-        throw new Error('facts store unavailable');
+        throw storeFault('store-down');
       }
       return original(name, c, input);
     }) as typeof bus.call;
@@ -379,9 +383,8 @@ describe('the twin read fails open', () => {
       (e) => e.bindings.reason === 'twin-check-failed',
     );
     expect(failed).toBeDefined();
-    // TASK-649: the cause travels with the warning.
-    expect(failed?.bindings.err).toBeInstanceOf(Error);
-    expect((failed?.bindings.err as Error).message).toBe('facts store unavailable');
+    // TASK-649: the cause travels with the warning, by its code.
+    expect(failed?.bindings).toMatchObject({ code: 'store-down' });
   });
 });
 
@@ -478,7 +481,7 @@ describe('an agent note restating an extracted row is not stored (TASK-649)', ()
     bus.call = (async (name: string, c: AgentContext, input: unknown) => {
       const i = input as { about?: unknown; conversationId?: unknown } | undefined;
       if (name === 'memory:facts:recall' && i?.about !== undefined && i.conversationId === CONV) {
-        throw new Error('facts store unavailable');
+        throw storeFault('store-down');
       }
       return original(name, c, input);
     }) as typeof bus.call;
@@ -492,7 +495,7 @@ describe('an agent note restating an extracted row is not stored (TASK-649)', ()
     const failed = eventsNamed(env.h.logs, NOTE_FAILED_EVENT).find(
       (e) => e.bindings.reason === 'twin-check-failed',
     );
-    expect((failed?.bindings.err as Error | undefined)?.message).toBe('facts store unavailable');
+    expect(failed?.bindings).toMatchObject({ code: 'store-down' });
   });
 });
 
@@ -582,7 +585,7 @@ describe('a user restatement of a retracted value survives an agent-note twin', 
       // The chain read is the only one naming slots with no conversation.
       const i = input as { slots?: unknown; conversationId?: unknown } | undefined;
       if (name === 'memory:facts:recall' && Array.isArray(i?.slots) && i.conversationId === undefined) {
-        throw new Error('chain unavailable');
+        throw storeFault('chain-down');
       }
       return original(name, c, input);
     }) as typeof bus.call;
@@ -598,7 +601,7 @@ describe('a user restatement of a retracted value survives an agent-note twin', 
     const failed = eventsNamed(env.h.logs, OBSERVER_FAILED_EVENT).find(
       (e) => e.bindings.reason === 'twin-check-failed',
     );
-    expect((failed?.bindings.err as Error | undefined)?.message).toBe('chain unavailable');
+    expect(failed?.bindings).toMatchObject({ code: 'chain-down' });
   });
 
   // Guard: only the PERSON's message earns the exception.
@@ -873,7 +876,7 @@ describe('a slot-less value marked never right is not re-extracted from the agen
     bus.call = (async (name: string, c: AgentContext, input: unknown) => {
       const i = input as { about?: unknown; conversationId?: unknown } | undefined;
       if (name === 'memory:facts:recall' && i?.about !== undefined && i.conversationId === CONV) {
-        throw new Error('conversation rows unavailable');
+        throw storeFault('rows-down');
       }
       return original(name, c, input);
     }) as typeof bus.call;
@@ -891,7 +894,7 @@ describe('a slot-less value marked never right is not re-extracted from the agen
     const failed = eventsNamed(env.h.logs, OBSERVER_FAILED_EVENT).find(
       (e) => e.bindings.reason === 'twin-check-failed',
     );
-    expect((failed?.bindings.err as Error | undefined)?.message).toBe('conversation rows unavailable');
+    expect(failed?.bindings).toMatchObject({ code: 'rows-down' });
   });
 
   it('the read fails open: the statement is kept, and the warning carries the cause', async () => {
@@ -902,7 +905,7 @@ describe('a slot-less value marked never right is not re-extracted from the agen
     const bus = env.h.bus;
     const original = bus.call.bind(bus);
     bus.call = (async (name: string, c: AgentContext, input: unknown) => {
-      if (name === 'memory:facts:scan') throw new Error('owner rows unavailable');
+      if (name === 'memory:facts:scan') throw storeFault('owner-rows-down');
       return original(name, c, input);
     }) as typeof bus.call;
     try {
@@ -917,7 +920,7 @@ describe('a slot-less value marked never right is not re-extracted from the agen
     const failed = eventsNamed(env.h.logs, OBSERVER_FAILED_EVENT).find(
       (e) => e.bindings.reason === 'twin-check-failed',
     );
-    expect((failed?.bindings.err as Error | undefined)?.message).toBe('owner rows unavailable');
+    expect(failed?.bindings).toMatchObject({ code: 'owner-rows-down' });
   });
 
   // TASK-661 — the LEGACY path: one extraction over `chat:end`'s own
