@@ -310,6 +310,19 @@ describe('"Forget all of" and the chats after it', () => {
       expect(await env.open()).toEqual(['a blue van', 'a flat in Porto', 'route planning']);
     });
 
+    it.each([
+      ["Theo's sync script", 'Theo', true],
+      ['Theo Marsh onboarding', 'Theo Marsh', true],
+      ['Theo and Priya', 'Theo', true],
+      ['Theo', 'Theo Marsh', false],
+    ])('limit 37, a heading that says more than their name, or less: "%s" for %s', async (heading, name, isHeld) => {
+      const env = await setup({ [heading]: [[`user:${BOB}`, 'wrote', 'the sync script'], ['sync_script', 'runs', 'every night']], Orbell: ORBELL }, { ...A_MEMBER, authUser: (id) => ({ id, displayName: id === BOB ? name : PEOPLE[id] }) });
+      env.place('a flat in Porto', 'Porto');
+      await pressWith(env, heading, [[`user:${BOB}`, 'lives_in', 'a flat in Porto']]);
+      await says(env, BOB, ['user', 'drives', 'a blue van']);
+      expect(await env.open()).toEqual(isHeld ? ['route planning'] : ['a blue van', 'a flat in Porto', 'route planning']);
+    });
+
     it('nobody can read who it is: not in the store, in a log line or in an answer', async () => {
       const env = await setup(WITH_THEO, AN_OWNER);
       const ids = await env.forgetThing('Theo Marsh');
