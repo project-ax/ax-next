@@ -72,12 +72,15 @@ import {
 import { isJustResolved, isOpenDecision } from './workspace-types';
 
 /**
- * How often we re-read a row while its undo window is open. The window itself
- * is `UNDO_WINDOW_MS` (10s), so this is at most ten reads of one row — and it
- * only ever runs while that row is actually undoable, never for the rest of
- * the queue's life.
+ * How often we re-read a row that can still be undone, or whose outcome we are
+ * waiting for. Usually that is the ten-second window and a moment after it. It
+ * can be longer (a slow tool, a host that is restarting), and the re-read goes
+ * on for as long as the outcome is missing.
  */
 const UNDO_POLL_MS = 1000;
+
+/** And how often once `POLL_FAILURES_BEFORE_NOTE` of them in a row have failed. */
+const FAILING_POLL_MS = 10_000;
 
 /**
  * How many failures in a row on ONE row before the re-read leaves a trace.
@@ -140,9 +143,9 @@ function toDecisionReadError(e: unknown): DecisionReadError {
  * measured on the TASK-358 walk. Today only looked immune because nothing on
  * Today triggers that refresh.
  *
- * So a row survives a read that omits it iff it is RESOLVED and still inside
- * `JUST_RESOLVED_MS` — the same predicate Today uses to draw it, so the two
- * surfaces cannot disagree about the same receipt.
+ * So a row survives a read that omits it iff `isJustResolved` still draws it —
+ * the same predicate Today uses, so the two surfaces cannot disagree about the
+ * same receipt — or it is still waiting to hear how it went (`awaitsOutcome`).
  *
  * Which direction it fails in: CLOSED for anything still asking a question. An
  * OPEN row the server stopped listing is dropped as before — it was answered
@@ -176,11 +179,15 @@ function mergeReadWithReceipts(
   now: number,
   newer: ReadonlySet<string>,
 ): Decision[] {
-  const ours = new Map(prev.filter((d) => newer.has(d.id)).map((d) => [d.id, d]));
+  const had = new Map(prev.map((d) => [d.id, d]));
   const listed = new Set(fresh.map((d) => d.id));
-  const merged = fresh.map((d) => ours.get(d.id) ?? d);
+  const merged = fresh.map((d) => {
+    const ours = had.get(d.id);
+    if (ours === undefined) return d;
+    return newer.has(d.id) ? ours : keepSeen(ours, d, now);
+  });
   const kept = prev.filter(
-    (d) => !listed.has(d.id) && (ours.has(d.id) || isJustResolved(d, now) || awaitsOutcome(d)),
+    (d) => !listed.has(d.id) && (newer.has(d.id) || isJustResolved(d, now) || awaitsOutcome(d)),
   );
   return [...merged, ...kept];
 }
@@ -307,6 +314,32 @@ function isRecord(v: unknown): v is Record<string, unknown> {
 function keepCheckIn(prev: Decision, next: Decision): Decision {
   const had = prev.checkIn ?? null;
   return had !== null && (next.checkIn ?? null) === null ? { ...next, checkIn: had } : next;
+}
+
+/**
+ * `next`, carrying what this page has seen of `prev` that a fresh copy from the
+ * server doesn't say:
+ *
+ *  - WHEN ITS OUTCOME LANDED, if we were waiting for it, so that the receipt
+ *    stays up for a while after the news and not only after the yes.
+ *  - THAT UNDO IS OVER. A refused undo writes nothing, so a later read of the
+ *    row can still answer `undoable: true` while the host has not made the call
+ *    yet, and a browser clock that runs behind would offer the button again. A
+ *    resolved row never becomes undoable a second time, so off stays off.
+ *
+ * A row that is open, or was, carries neither: it is a question again.
+ */
+function keepSeen(prev: Decision, next: Decision, now: number): Decision {
+  if (isOpenDecision(prev) || isOpenDecision(next)) return next;
+  const outcomeSeenAt =
+    prev.outcomePending === true && next.outcomePending !== true
+      ? new Date(now).toISOString()
+      : prev.outcomeSeenAt;
+  return {
+    ...next,
+    undoable: prev.undoable && next.undoable,
+    ...(outcomeSeenAt === undefined ? {} : { outcomeSeenAt }),
+  };
 }
 
 export interface DecisionQueueHooks {
@@ -473,12 +506,13 @@ export function useDecisionQueue(hooks?: DecisionQueueHooks): DecisionQueue {
    * stays under its task on Today.
    */
   const applyServerRow = useCallback((row: Decision) => {
+    const now = Date.now();
     appliedAtRead.current.set(row.id, readId.current);
     setDecisions((prev) => {
       const at = prev.findIndex((d) => d.id === row.id);
       if (at === -1) return [...prev, row];
       const next = [...prev];
-      next[at] = keepCheckIn(prev[at]!, row);
+      next[at] = keepCheckIn(prev[at]!, keepSeen(prev[at]!, row, now));
       return next;
     });
   }, []);
@@ -496,12 +530,13 @@ export function useDecisionQueue(hooks?: DecisionQueueHooks): DecisionQueue {
    * may touch it again.
    */
   const applyPolledRow = useCallback((row: Decision) => {
+    const now = Date.now();
     setDecisions((prev) => {
       const at = prev.findIndex((d) => d.id === row.id);
       if (at === -1) return prev;
       if (undoSecondsLeft(prev[at]!) <= 0 && !awaitsOutcome(prev[at]!)) return prev;
       const next = [...prev];
-      next[at] = keepCheckIn(prev[at]!, row);
+      next[at] = keepCheckIn(prev[at]!, keepSeen(prev[at]!, row, now));
       return next;
     });
   }, []);
@@ -651,9 +686,9 @@ export function useDecisionQueue(hooks?: DecisionQueueHooks): DecisionQueue {
             that predates that fix, which is exactly the host the walk ran on.
 
             Which direction it fails in: CLOSED. It only ever turns `undoable`
-            from true to false, only on `undone: false`, and it cannot turn it
-            back on — `applyPolledRow` then refuses every later poll for this
-            row, because a row with no undo left is no longer watched.
+            from true to false, only on `undone: false`, and no later read can
+            turn it back on. A row still waiting for its outcome goes on being
+            read, and those reads can still say true; `keepSeen` holds it off.
 
             `isRecord` first so the narrowing cannot manufacture a row: the
             guard in `act` rejects a non-record body, and spreading `42` into
@@ -688,11 +723,11 @@ export function useDecisionQueue(hooks?: DecisionQueueHooks): DecisionQueue {
   busyIdsRef.current = busyIds;
 
   /**
-   * Consecutive re-read failures per row. A ref and not state: nothing on
-   * screen is allowed to change because a poll failed, so re-rendering over it
-   * would be the opposite of the point.
+   * Consecutive re-read failures per row, and when the last one was. A ref and
+   * not state: nothing on screen is allowed to change because a poll failed, so
+   * re-rendering over it would be the opposite of the point.
    */
-  const pollFailures = useRef(new Map<string, number>());
+  const pollFailures = useRef(new Map<string, { runs: number; at: number }>());
 
   /**
    * The set of rows still worth re-reading, as a STABLE
@@ -708,8 +743,12 @@ export function useDecisionQueue(hooks?: DecisionQueueHooks): DecisionQueue {
     .sort()
     .join(',');
 
+  // Signed out: every re-read would be refused too. The page says so, and a read
+  // of the queue that works again (`refresh`) starts this up where it left off.
+  const signedOut = error?.kind === 'expired';
+
   useEffect(() => {
-    if (watchedKey === '') return;
+    if (watchedKey === '' || signedOut) return;
     const id = setInterval(() => {
       const watched = decisionsRef.current.filter((d) => undoSecondsLeft(d) > 0 || awaitsOutcome(d));
       if (watched.length === 0) {
@@ -728,6 +767,15 @@ export function useDecisionQueue(hooks?: DecisionQueueHooks): DecisionQueue {
         // Undo) — a poll racing that response is exactly what `applyPolledRow`
         // guards against, but there is no reason to fire the extra request.
         if (busyIdsRef.current.has(d.id)) continue;
+        // A server that stays down is asked less often, but it is still asked:
+        // the outcome is owed for as long as the row says it is coming.
+        const failing = pollFailures.current.get(d.id);
+        if (
+          failing !== undefined &&
+          failing.runs >= POLL_FAILURES_BEFORE_NOTE &&
+          Date.now() - failing.at < FAILING_POLL_MS
+        )
+          continue;
         void workspaceApi
           .decision(d.id)
           .then((out) => {
@@ -749,27 +797,40 @@ export function useDecisionQueue(hooks?: DecisionQueueHooks): DecisionQueue {
           // whatever happens here — the server refuses a late one and the row
           // says so — so a blip costs punctuality, never correctness.
           //
+          // TWO ANSWERS ARE NOT A BLIP. 404: the row is gone, or no longer this
+          // person's to see, so it leaves the list as it would on a fresh read.
+          // 401: the session is over, which the page says in its own words.
+          //
           // But SILENT and INVISIBLE are different things. If this route were
           // actually broken, every symptom above is by design: no notice, no
-          // changed row, just Undo lingering the full ten seconds again. So a
+          // changed row, just a row that stays behind what happened. So a
           // run of failures on one row leaves a trace for whoever is looking.
           // Dev-only and once per run, because this is a developer's signal,
           // not a user's: a person watching a countdown is owed nothing, and a
           // console line per second would bury the one that matters.
-          .catch(() => {
-            const runs = (pollFailures.current.get(d.id) ?? 0) + 1;
-            pollFailures.current.set(d.id, runs);
+          .catch((err: unknown) => {
+            const status = err instanceof WorkspaceApiError ? err.status : null;
+            if (status === 404) {
+              setDecisions((prev) => prev.filter((x) => x.id !== d.id));
+              return;
+            }
+            if (status === 401) {
+              setError(toDecisionReadError(err));
+              return;
+            }
+            const runs = (pollFailures.current.get(d.id)?.runs ?? 0) + 1;
+            pollFailures.current.set(d.id, { runs, at: Date.now() });
             if (runs === POLL_FAILURES_BEFORE_NOTE && import.meta.env.DEV) {
               console.debug(
-                `[decisions] the undo re-read has failed ${runs}x for ${d.id}; ` +
-                  'the Undo control may be showing a window the server has already closed',
+                `[decisions] the re-read of ${d.id} has failed ${runs}x; ` +
+                  'its Undo control and its outcome may be behind the server',
               );
             }
           });
       }
     }, UNDO_POLL_MS);
     return () => clearInterval(id);
-  }, [watchedKey, applyPolledRow, noteRoutineChange]);
+  }, [watchedKey, signedOut, applyPolledRow, noteRoutineChange]);
 
   return {
     decisions,

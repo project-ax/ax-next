@@ -206,7 +206,7 @@ export const DECISION_EXPIRED_NOTE =
 
 /** The undo POST came back saying it changed nothing. */
 export const DECISION_UNDO_TOO_LATE =
-  'That had already happened, so it could not be taken back.';
+  'It was too late to take that back.';
 
 /** An approve/dismiss/undo POST that never reached the server. */
 export const DECISION_ACTION_FAILED =

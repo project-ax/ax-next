@@ -319,6 +319,13 @@ export interface Decision {
    */
   outcomePending?: boolean;
   /**
+   * NEVER ON THE WIRE: when this page first saw the outcome of a call it had
+   * been waiting for (`outcomePending` turned false). The queue writes it, and
+   * `isJustResolved` counts from it, so an outcome that lands long after the
+   * yes is still on screen long enough to read.
+   */
+  outcomeSeenAt?: string;
+  /**
    * Can this still be taken back? SERVER-DERIVED, and the only reason the raw
    * bookkeeping fields above are not on the wire.
    *
@@ -1186,7 +1193,10 @@ export const UNDO_WINDOW_MS = 10_000;
 export const JUST_RESOLVED_MS = 60_000;
 
 /**
- * True for a row that is resolved and still inside `JUST_RESOLVED_MS`.
+ * True for a resolved row that is still drawn as its own receipt: for as long
+ * as its call is on its way (`outcomePending`, which says "We'll update this
+ * when it's done"), and then for `JUST_RESOLVED_MS` from the yes or from the
+ * outcome, whichever this page saw last.
  *
  * ONE predicate for two jobs (TASK-509): Today uses it to pick which resolved
  * rows to draw as receipts, and the queue uses it to decide which resolved rows
@@ -1194,13 +1204,13 @@ export const JUST_RESOLVED_MS = 60_000;
  * two surfaces disagreeing about the same receipt — which is the bug.
  */
 export function isJustResolved(
-  d: { status: DecisionStatus; resolvedAt: string | null },
+  d: Pick<Decision, 'status' | 'resolvedAt' | 'outcomePending' | 'outcomeSeenAt'>,
   now: number,
 ): boolean {
+  if (isOpenDecision(d) || d.resolvedAt === null) return false;
   return (
-    !isOpenDecision(d) &&
-    d.resolvedAt !== null &&
-    now - Date.parse(d.resolvedAt) < JUST_RESOLVED_MS
+    d.outcomePending === true ||
+    now - Date.parse(d.outcomeSeenAt ?? d.resolvedAt) < JUST_RESOLVED_MS
   );
 }
 

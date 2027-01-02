@@ -16,6 +16,7 @@ import { decisionFixture } from './decision-fixture';
 import {
   DECISION_READ_FAILED,
   DECISION_SESSION_EXPIRED,
+  DECISION_UNDERWAY,
 } from '../decision-copy';
 import { signInWithGoogle } from '../../../lib/auth';
 
@@ -358,6 +359,21 @@ describe('resolved rows', () => {
       ],
     });
     expect(container.textContent).not.toContain('Quill sent the reply to Dana');
+  });
+
+  it('keeps one whose call nobody has heard back from, and then doesn’t read as empty', () => {
+    const { container } = renderToday({
+      decisions: [
+        decision({
+          status: 'executed',
+          resolvedAt: new Date(Date.now() - 10 * 60_000).toISOString(),
+          outcomePending: true,
+        }),
+      ],
+    });
+    expect(screen.getByText(DECISION_UNDERWAY)).toBeTruthy();
+    // `nothingListed` asks the same rule as the rows: no empty line beside one.
+    expect(container.textContent).not.toContain('it’ll wait for you here');
   });
 });
 

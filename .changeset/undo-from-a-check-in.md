@@ -9,4 +9,6 @@ Until now, saying yes to an email from a task's check-in sent it that instant, a
 
 It usually goes out right as the ten seconds are up, and a few seconds later at worst while our server is running. If the server is down at that moment, it goes out once the server is back.
 
-The card also stopped guessing. When the ten seconds are up it says the action is going ahead, and it says it's done only once we know.
+The card also stopped guessing. When the ten seconds are up it says the action is going ahead, and it says it's done only once we know. It stays on the page until then, and for a minute after, so a send that didn't work can't slip away unseen.
+
+When our server restarts, it finishes what it's sending (for a few seconds) and starts nothing new. Anything still waiting goes out once it's back.
