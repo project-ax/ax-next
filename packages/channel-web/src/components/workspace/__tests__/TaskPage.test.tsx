@@ -61,7 +61,8 @@ const removeMock = vi.mocked(routineApi.remove);
 
 const NOW = new Date(2026, 9, 22, 12, 0);
 const REPORTED = new Date(2026, 9, 22, 10, 2).toISOString();
-const NEXT = new Date(2026, 9, 22, 13, 0).toISOString();
+// Not a whole hour ahead: the real clock runs too, and under an hour the page says "in 59 min".
+const NEXT = new Date(2026, 9, 22, 13, 30).toISOString();
 /** A clock the way the page words it, in the reader's own locale. */
 const clockOf = (iso: string) =>
   new Date(iso).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }).replace(/[\u202f\u00a0]/g, ' ');

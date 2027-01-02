@@ -23,7 +23,7 @@ const NOBODY_ANSWERS = [401, 403, 404];
 const UNFORGET_AT_ONCE = 1000;
 
 type Made =
-  /** `thing`: its name, when it was everything about that. */
+  /** `thing`: its name, when it was everything about that and something went. */
   | { kind: 'forgot'; thing?: string }
   /** The new words, and the memories they are now, to correct them again. */
   | { kind: 'saved'; text: string; memories: MemoryRow[] };
@@ -339,7 +339,8 @@ export function useMemoryPages(agentId: string, page: string | null, chat: Memor
           // What the page still has of it, though somebody else had forgotten that before, has gone as well.
           const listed = pages === null ? [] : [...placesIn(pages)].filter(([, place]) => place.thing?.id === thing);
           return {
-            made: { kind: 'forgot', thing: name },
+            // Somebody else had forgotten it already. Then this press promises nothing for later.
+            made: ids.length === 0 ? { kind: 'forgot' } : { kind: 'forgot', thing: name },
             keys: [key],
             ids: new Set([...ids, ...listed.map(([id]) => id)]),
             takeBack: ids.length === 0 ? undefined : forgot(ids.map((id) => ({ id }))),

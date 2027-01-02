@@ -2550,6 +2550,45 @@ describe('a note and what the person asked for', () => {
     expect(await readMemoryChanges(h.bus, ctx, CONV)).toEqual([]);
   });
 
+  // Somebody without access to the agent can have it note something. What was taken out of memory is not for them.
+  describe("an outsider isn't told", () => {
+    const NOT_HERE = refusal(PREFIX + "this can't be saved from this conversation, whatever the wording.");
+    const CASES = [true, false].flatMap((shared) =>
+      (['forgotten', 'never right'] as const).flatMap((how) =>
+        ['lives in', 'likes'].flatMap((relation) =>
+          [false, true].map((erased) => ({ agent: shared ? 'a shared agent' : 'a Just-me agent', shared, how, relation, erased })),
+        ),
+      ),
+    );
+    it.each(CASES)('on $agent: $how, "$relation", erased: $erased', async ({ shared, how, relation, erased }) => {
+      const h = await withHarness({}, { agent: { shared } });
+      registerNoteStorage(h.bus);
+      const own = h.ctx({ conversationId: CONV });
+      const acme = { about: 'acme', relation, value: 'Seattle' };
+      // Learned in a channel. Where only such rows are seen, nothing is known of another.
+      const learned = { ...acme, when: new Date().toISOString(), ownerUserId: ALICE, audience: 'shared' as const };
+      await engineRecord(h.bus, own, [learned]);
+      const { id } = (await scanFacts(h.bus, own, {}))[0]!;
+      await aMoment();
+      if (how === 'forgotten') await h.forget({ ids: [id] });
+      else await h.bus.call('memory:facts:supersede', own, { ids: [id], neverTrue: true, ownerUserId: ALICE });
+      await aMoment();
+      if (erased) await eraseForGood(h.bus, own, await takenBack(h.bus, own));
+      const say = (who: object, extra: object) =>
+        note(h, { ...acme, ...extra }, h.ctx({ conversationId: 'conv-channel', audience: 'shared', ...who }));
+
+      for (const extra of [{}, { asked: true }]) {
+        for (const source of ['external', 'unrecognized']) expect(await say({ source }, extra)).toEqual(NOT_HERE);
+        if (!shared) continue;
+        expect(await say({ userId: BOB, source: 'user' }, extra)).toMatchObject({
+          ok: false,
+          message: expect.stringMatching(new RegExp(`${how}. Only an owner of this agent can have it remembered again`)),
+        });
+      }
+      expect(await openValues(h)).toEqual([]);
+    });
+  });
+
   it("saves nothing when it can't tell what was forgotten", async () => {
     const { h } = await withStorage();
     const real = h.bus.call.bind(h.bus);

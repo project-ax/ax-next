@@ -277,8 +277,8 @@ export function hasRetractedTwin(statement: TwinCandidate, rows: readonly PriorR
  * hidden. Whatever takes text apart does it before that, in `noteOf`.
  */
 
-/** Turns one piece of text into what a note holds. `kind` keeps a word's hash from matching a value's. */
-export type Hide = (kind: 'about' | 'relation' | 'slot' | 'value' | 'word', text: string) => string;
+/** Turns one piece of text into what a note holds. `kind` keeps a word's hash from matching a value's, and a name's from matching a person's key. */
+export type Hide = (kind: 'about' | 'relation' | 'slot' | 'value' | 'word' | 'name' | 'person', text: string) => string;
 
 /** For rows that are still there: they are compared as they are. */
 const plain: Hide = (_kind, text) => text;

@@ -2420,7 +2420,8 @@ describe('the Memory pages', () => {
       expect(env.notes()).toBe(3);
       expect(await found(env, /marrowgate|priya|fellside/)).toEqual([]);
 
-      expect(await note(env)).toMatchObject(ASKS);
+      // It names a thing that was forgotten as a whole, so the question is the wider one.
+      expect(await note(env)).toMatchObject({ ...ASKS, message: expect.stringContaining('Ask them whether you may remember things about it again') });
       const before = env.h.anthropicCalls.length;
       await env.learn(['birch | launch | in June', 'Birch']);
       expect(says(await env.sorted())).toEqual({ Quill: ['About in May.'], Birch: ['About in June.'] });

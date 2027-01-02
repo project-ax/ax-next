@@ -24,6 +24,7 @@ import {
   memoryMore,
   memoryMoreAbout,
   memoryReading,
+  memoryThingForgotten,
   memoryUndoFixLabel,
   memoryUndoLabel,
 } from './memory-copy';
@@ -55,6 +56,7 @@ export const memoryLine = (memory: MemoryRow, over?: { topic?: string | undefine
 });
 
 interface Lines {
+  agentName: string;
   read: MemoryPagesRead;
   canChange: boolean;
   open: (key: string, line: Line) => void;
@@ -84,7 +86,10 @@ export function MemoryLines({ agentName, read, pages, landing, children }: {
   const { hold } = read;
   const isOpen = opened !== null;
   useEffect(() => (isOpen ? hold() : undefined), [isOpen, hold]);
-  const lines = useMemo<Lines>(() => ({ read, canChange, open: (key, line) => setOpened({ key, line }), outcome }), [read, canChange]);
+  const lines = useMemo<Lines>(
+    () => ({ agentName, read, canChange, open: (key, line) => setOpened({ key, line }), outcome }),
+    [agentName, read, canChange],
+  );
 
   const ask = (run: (key: string, line: Line) => Promise<void>) => async () => {
     if (opened === null) return;
@@ -242,8 +247,16 @@ function undoParts(label: string, { undoing, undoFailed }: Pick<MemoryRowChange,
 }
 
 function ForgottenRow({ what, change, undo }: { what: string; change: MemoryRowChange; undo: Undo }) {
-  const { outcome } = useLines();
-  return <ListRow title={MEMORY_LINE_FORGOTTEN} titleRef={outcome} {...(change.canUndo && undoParts(memoryUndoLabel(what), change, undo))} />;
+  const { agentName, outcome } = useLines();
+  // After an Undo that failed, new notes about the thing can be made already.
+  const thing = change.kind === 'forgot' && !change.undoFailed ? change.thing : undefined;
+  return (
+    <ListRow
+      {...(thing === undefined ? { title: MEMORY_LINE_FORGOTTEN } : { title: memoryThingForgotten(agentName, thing), wrapTitle: true })}
+      titleRef={outcome}
+      {...(change.canUndo && undoParts(memoryUndoLabel(what), change, undo))}
+    />
+  );
 }
 
 /** Whether there is anything of it to show: a line, or the row that says it was forgotten. */

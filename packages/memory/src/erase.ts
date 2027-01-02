@@ -5,8 +5,8 @@ import type { ExportFact } from './export-render.js';
 import { FACTS_SCAN_HOOK, scanFacts } from './facts-scan.js';
 import {
   deleteNotes,
-  hideFor,
   keepNote,
+  keyForNotes,
   NOTE_HOOKS,
   notedRows,
   removeNote,
@@ -18,7 +18,7 @@ import { PLUGIN_NAME } from './plugin-name.js';
 import { isForgotten, isRetracted } from './profile.js';
 import { deleteReceipts, dropFromReceipts } from './recall-receipts.js';
 import { newSnapshotSweep, STORAGE_DELETE_HOOK, STORAGE_LIST_PREFIX_HOOK, type SnapshotSweep } from './snapshots.js';
-import { goneAlong, goneForGood, type Hide } from './twins.js';
+import { goneAlong, goneForGood } from './twins.js';
 
 /**
  * The daily sweep that erases forgotten memories for good.
@@ -124,16 +124,6 @@ async function eraseSince(bus: HookBus, ctx: AgentContext, now: Date): Promise<n
     throw unreadable('the time of the first sweep could not be read');
   }
   return at;
-}
-
-/** The agent's key for new notes. A new one only where there are no notes it could leave behind. */
-async function keyForNotes(bus: HookBus, ctx: AgentContext): Promise<Hide> {
-  const there = await hideFor(bus, ctx, { create: false });
-  if (there !== undefined) return there;
-  if ((await notedRows(bus, ctx)).length > 0) {
-    throw unreadable('there are notes of forgotten memories and no key for them');
-  }
-  return (await hideFor(bus, ctx, { create: true }))!;
 }
 
 async function eraseIds(bus: HookBus, ctx: AgentContext, ids: string[]): Promise<Set<string>> {

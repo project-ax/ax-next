@@ -1,11 +1,13 @@
 import { faultLogFields, PluginError, type AgentContext, type HookBus } from '@ax/core';
 
 import { assertMayChangeMemory, mayChangeMemory, resolveMemoryAccess, type MemoryAccess } from './access.js';
-import { isPersonSubject, recallAudienceScope } from './audience.js';
+import { recallAudienceScope } from './audience.js';
 import { notInUse, rejectPrivilegeFields, requireNonEmptyString } from './checks.js';
 import { KEEP_FORGOTTEN_DAYS } from './erase.js';
 import type { ExportFact } from './export-render.js';
 import { readAllRows } from './facts-scan.js';
+import { isPerson, isSomeone, namesOf, peopleOf, type NamedThing } from './held-names.js';
+import { hold, LIFT_FAILED_EVENT } from './holds.js';
 import { STORAGE_GET_HOOK, STORAGE_SET_HOOK } from './incremental.js';
 import { subjectTexts } from './member-names.js';
 import {
@@ -33,7 +35,6 @@ import { pagesAudience, topicsFor } from './pages-topics.js';
 import type { PagesWorker } from './pages-worker.js';
 import { PLUGIN_NAME } from './plugin-name.js';
 import { isForgotten, isRetracted } from './profile.js';
-import { isAgentSubject } from './self-report.js';
 import { goneAlong, goneWith, isCopyOf, ONE_FORGET_MS } from './twins.js';
 import type {
   MemoryForgetThingInput,
@@ -243,13 +244,42 @@ export function registerMemoryPages(bus: HookBus, worker: PagesWorker, changes: 
     if (thing === undefined || shown(thing, rows) === undefined) {
       throw notInUse(MEMORY_FORGET_THING_HOOK, 'thing must be one that is on the page');
     }
-    const its = openIn([...allIn(thing), ...onlyAbout(thing, doc, rows)], rows);
+    // As everybody sees them: for an owner who forgets themselves their key must not be "you". Under another topic
+    // nobody is meant: "Chase" can be a bank.
+    const labels = thing.topic === 'people' ? await liveLabels(bus, ctx, access, rows) : new Map<string, string>();
+    const its = openIn([...allIn(thing), ...onlyAbout(thing, doc, rows, labels)], rows);
     const waiting = new Set([...openIn(waitingWith(thing, doc, rows), rows)].filter((one) => !its.has(one)));
-    // First, and not in the entry of the thing: if it belongs to another one, its own line in Recently forgotten says that it went.
-    const others = waiting.size === 0 ? [] : await forgetRows(ctx, access, [...waiting], replacedBy(waiting, rows));
-    const ids = await forgetRows(ctx, access, [...its], replacedBy(its, rows));
-    if (ids.length > 0) await changes.forgotThing(ctx, id, ids);
-    return { ids: [...others, ...ids] };
+    const all = (ids: Iterable<string>): ExportFact[] => [...ids].map((one) => rows.all.get(one)!);
+    const named: NamedThing = {
+      name: thing.name,
+      gone: all(its),
+      stays: all([...rows.live].filter((one) => !its.has(one))),
+      // Not one with nothing in use: what was forgotten as a whole stays in the document for a while.
+      headings: doc.things.flatMap((one) => (one === thing || one.name === '' || !ownIn(one).some((own) => rows.live.has(own)) ? [] : [one.name])),
+    };
+    // Before anything is forgotten: what can't be kept away must not look as if it was.
+    // What they replaced can go along, and be what somebody brings back.
+    const takeBack = await hold(bus, ctx, [...its, ...replacedBy(its, rows)], namesOf(named), peopleOf(thing.name, named.gone, labels));
+    try {
+      // First, and not in the entry of the thing: if it belongs to another one, its own line in Recently forgotten says that it went.
+      const others = waiting.size === 0 ? [] : await forgetRows(ctx, access, [...waiting], replacedBy(waiting, rows));
+      const ids = await forgetRows(ctx, access, [...its], replacedBy(its, rows));
+      // Somebody else had just forgotten all of it: no Undo would take this back.
+      if (ids.length === 0) await takeBack?.();
+      else await changes.forgotThing(ctx, id, ids);
+      return { ids: [...others, ...ids] };
+    } catch (error) {
+      if (takeBack === undefined) throw error;
+      // Some of it can be gone all the same. Then the name stays held, and bringing one of those back lets go of it.
+      try {
+        const now = await readAllRows(bus, ctx, access);
+        if (now.every((row) => !its.has(row.id) || row.until === undefined)) await takeBack();
+      } catch (unread) {
+        // Nobody can say. It stays held, and the log says so.
+        ctx.logger.warn(LIFT_FAILED_EVENT, { agentId: ctx.agentId, ...faultLogFields(unread) });
+      }
+      throw error;
+    }
   });
 }
 
@@ -300,19 +330,17 @@ const slotKey = ({ about, slot }: ExportFact): string => JSON.stringify([about, 
  * That is also what is still to be sorted: the next pass would put the thing
  * back on the page with it. Only what the name says counts. A thing knows
  * something about its contacts too, and what else is known about them isn't
- * its own: nobody would notice that it went. For the same reason a person or
- * the agent is never such a subject.
+ * its own: nobody would notice that it went. For the same reason whoever speaks
+ * or the agent is never such a subject. A colleague is: see {@link isPerson}.
  */
-function onlyAbout(thing: PageThing, doc: PagesDoc, rows: PageRows): string[] {
+function onlyAbout(thing: PageThing, doc: PagesDoc, rows: PageRows, labels: ReadonlyMap<string, string>): string[] {
   const subjects = (ids: readonly string[]): Set<string> => new Set(ids.flatMap((id) => rows.all.get(id)?.about ?? []));
   // Without a name a thing only keeps what was forgotten, and what is for search only until it has another thing.
   const others = doc.things.filter((one) => one !== thing && one.name !== '');
   const elsewhere = subjects(placesIn({ ...doc, things: others }));
-  const its = new Set(
-    [...subjects(allIn(thing))].filter(
-      (about) => isCalledBy(thing.name, about) && !elsewhere.has(about) && !isPersonSubject(about) && !isAgentSubject(about),
-    ),
-  );
+  const isItsOwn = (about: string): boolean =>
+    (isSomeone(about) ? isPerson(thing.name, about, labels) : isCalledBy(thing.name, about)) && !elsewhere.has(about);
+  const its = new Set([...subjects(allIn(thing))].filter(isItsOwn));
   return [...rows.live].filter((id) => its.has(rows.all.get(id)!.about));
 }
 

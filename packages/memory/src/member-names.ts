@@ -309,7 +309,7 @@ export function memberName(raw: unknown, agentName?: string): string | undefined
 }
 
 /** Braille's space and the Hangul fillers. None is a space to `\s`, and all are drawn as one. */
-const BLANKS = /[\u2800\u3164\uFFA0]/g;
+export const BLANKS = /[\u2800\u3164\uFFA0]/g;
 
 /**
  * A display name as memory shows it: cleaned onto one line, then clamped (see

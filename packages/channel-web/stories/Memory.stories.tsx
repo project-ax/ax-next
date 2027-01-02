@@ -22,6 +22,8 @@ export const EmptyTopic = topic('market', 'Market');
 export const IsThisRight = topic('customers', 'Customers and partners', press([FELLSIDE_LINE], 'Is this right?'));
 /** The line says so where it was, with its Undo. */
 export const Forgotten = topic('customers', 'Customers and partners', press([FELLSIDE_LINE, 'Forget this'], 'Forgotten.'));
+/** All of a thing: the row says what that means from now on. */
+export const ForgottenWhole = topic('customers', 'Customers and partners', press([FELLSIDE_LINE, 'Forget all of “Fellside”'], /^Forgotten\. Juniper/));
 
 export const Found = memory(juniper, {
   play: async () => {

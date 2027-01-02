@@ -933,7 +933,7 @@ describe('a whole thing', () => {
     api.forgetMemoryThing.mockResolvedValue({ ids: [] });
     const view = await opened();
     await act(() => view.result.current.read.forgetThing('t1', FELLSIDE));
-    expect(at(view, 't1')).toEqual({ kind: 'forgot', thing: 'Fellside', canUndo: false, undoing: false, undoFailed: false });
+    expect(at(view, 't1')).toEqual({ kind: 'forgot', canUndo: false, undoing: false, undoFailed: false });
     await undo(view);
     expect(api.unforgetMemory).not.toHaveBeenCalled();
     expect(at(view, 't1')).toMatchObject({ kind: 'forgot' });

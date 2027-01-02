@@ -21,6 +21,7 @@ import {
   type SpeakerScope,
 } from './audience.js';
 import { toolCaptureCheck } from './capture.js';
+import { isStorable } from './change-tools.js';
 import {
   addedRow,
   quietly,
@@ -32,12 +33,15 @@ import { conversationField, conversationOf } from './conversation.js';
 import type { ExportFact } from './export-render.js';
 import {
   askFirstMessages,
+  FAILURE_MESSAGES,
   MemoryToolRefusal,
   NEVER_RIGHT_MESSAGE,
+  NOT_THIS_HERE_MESSAGE,
   NOTE_FAILED_EVENT,
   toolFailure,
   type MemoryNoteErrorCode,
 } from './failure.js';
+import { liftAsked, othersMayHear, readHolds } from './holds.js';
 import { readsOthersMemory, subjectText } from './member-names.js';
 import { PLUGIN_NAME } from './plugin-name.js';
 import {
@@ -134,6 +138,8 @@ const NOT_SAVED =
 
 const FIELDS_MESSAGE = 'about, relation and value must be non-empty strings.';
 const ABOUT_TOO_LONG_MESSAGE = `about must be at most ${SPEAKER_RULE_READS_AT_MOST} characters.`;
+/** What both engines take. */
+const MAX_RELATION_CHARS = 1024;
 const KEYS_MESSAGE = 'unexpected field(s) — only about, relation, value, when, asked are accepted.';
 const ASKED_MESSAGE = 'asked must be true or false, or be omitted.';
 const WHEN_MESSAGE =
@@ -176,6 +182,20 @@ const NOT_SAVED_HERE_MESSAGE = "Notes aren't being saved in this conversation ri
 
 /** The note says something the person took out of memory, and they can have it back. */
 const ASK_FIRST = askFirstMessages('call this again in the same words, with asked: true.');
+/**
+ * "Forget all of" stands against a note the agent makes on its own. Then it doesn't bring it up either.
+ * The call to make comes first: some models leave `asked` out though the person did ask.
+ */
+const NOT_BY_YOURSELF_MESSAGE =
+  'If the person asked you in this message to remember this, your next step is to call this again in the same words, with asked: true. ' +
+  "Don't answer them before that. If they only mentioned it, leave it: they had everything about it forgotten. " +
+  'Then just answer what they wrote about, and say nothing about notes or memory.';
+/** They were asked about the thing and wrote back, but not about this note. Only the agent knows whether that was a yes. */
+const ASKED_ABOUT_ANOTHER_MESSAGE =
+  'The person had everything about this forgotten. You asked them about it, but not about this note, or not in these words. ' +
+  "If they said yes and you haven't made that call again yet, make it first, in the words you asked about (a note with asked: true). " +
+  'Otherwise ask them whether you may remember things about it again. ' +
+  'Only if they say yes in their next message, call this again in the same words, with asked: true.';
 /** The same once they were asked and wrote back, for a note that doesn't say what they want. */
 const ANSWERED_MESSAGE =
   'The person had this taken out of memory, and you asked about it. If they said yes, call this again with asked: true.';
@@ -376,6 +396,10 @@ export async function registerMemoryNote(
         if ((input.about as string).length > SPEAKER_RULE_READS_AT_MOST) {
           throw new NoteInputError(ABOUT_TOO_LONG_MESSAGE);
         }
+        // No engine takes these either. Asked here, because the look for forgotten names takes longer the longer the text is.
+        if (!isStorable(input.value as string) || (input.relation as string).length > MAX_RELATION_CHARS) {
+          throw new NoteInputError(FAILURE_MESSAGES['invalid-input']);
+        }
         const when = input.when === undefined ? undefined : normalizeWhen(input.when);
         if (input.asked !== undefined && typeof input.asked !== 'boolean') {
           throw new NoteInputError(ASKED_MESSAGE);
@@ -448,15 +472,20 @@ export async function registerMemoryNote(
         // What they were asked about counts as in use, once the agent says
         // they want it. What is in use doesn't come back: they have it already.
         const answered = askFirst.answered(ctx);
-        const isAnswered = answered.some((one) => saysTheSame(one, note));
+        const question = answered.find((one) => saysTheSame(one, note));
+        const isAnswered = question !== undefined;
         const isTheirWish = asked && (isAnswered || open.some((one) => saysTheSame(one, note)));
         // What is left of the forgotten ones that are erased. The same rule.
-        // Their wish doesn't go by them, so a lost key costs them a question
-        // and not the note.
+        // Their wish doesn't go by them, so in a private chat a lost key costs
+        // them a question and not the note.
         let erased: Forgotten | undefined;
+        // For a thing forgotten as a whole no yes counts where others may hear.
+        const othersHear = othersMayHear(ctx);
+        let held = othersHear ? await readHolds(bus, ctx, access) : undefined;
         if (!isTheirWish) {
           try {
             erased = await notes(ctx, access);
+            if (!othersHear) held = await readHolds(bus, ctx, access);
           } catch (err) {
             if (!asked) throw err;
             askFirst.refused(ctx, note);
@@ -466,10 +495,26 @@ export async function registerMemoryNote(
         }
         // `wasAsked`: they were, and the agent only left out `asked`.
         const refusal = (why: 'forgotten' | 'neverRight', wasAsked: boolean): NoteInputError => {
+          if (isOutsiderTurn(ctx)) return new NoteInputError(NOT_THIS_HERE_MESSAGE, 'forbidden');
           if (!mayChange) return new NoteInputError(FOR_GOOD[why], 'forbidden');
           if (!wasAsked) askFirst.refused(ctx, note);
           return new NoteInputError(wasAsked ? ANSWERED_MESSAGE : ASK_FIRST[why], 'forbidden');
         };
+        // What it names that was forgotten as a whole. When memory says the very same already, that is no news.
+        // Nor was it read when they said yes to this very note. A yes to another doesn't count: it can have been a no.
+        const named = open.some((row) => saysTheSame(row, note)) ? [] : (held?.over(note) ?? []);
+        if (named.length > 0) {
+          // Nor is a member told who can't change this memory: the Memory page doesn't show them what was forgotten.
+          if (othersHear || !mayChange) throw new NoteInputError(NOT_THIS_HERE_MESSAGE, 'forbidden');
+          if (isAnswered) throw new NoteInputError(ANSWERED_MESSAGE, 'forbidden');
+          if (!asked) throw new NoteInputError(NOT_BY_YOURSELF_MESSAGE, 'forbidden');
+          askFirst.refused(ctx, note);
+          const askedAbout = new Set(answered.flatMap((one) => held?.over(one) ?? []));
+          const isAskedAbout = named.every((one) => askedAbout.has(one));
+          throw new NoteInputError(isAskedAbout ? ASKED_ABOUT_ANOTHER_MESSAGE : ASK_FIRST.everything, 'forbidden');
+        }
+        // They said yes to the thing, whatever becomes of this note: memory can say it already.
+        if (asked && isAnswered && !othersHear) await liftAsked(bus, ctx, access, question);
         const isAgain = (why: 'forgotten' | 'neverRight', shown: InUse['shown'], yes: InUse['answered']): boolean =>
           saysGoneAgain(why, note, rows, erased, { shown, answered: yes });
         if (isAgain('forgotten', open, asked ? answered : [])) {

@@ -279,18 +279,19 @@ export type ForgottenNotesFn = () => Promise<Forgotten | undefined>;
 export type AllRowsFn = () => Promise<PriorRow[]>;
 
 /**
- * The statements that may be saved, going by what was forgotten in the batch's
- * own conversation (`changes.ts`'s `heedForgets`). The rest of the chat may still
- * say it, and the model picks another label each time: "lives in Seattle" comes
- * back as "hometown: Seattle".
+ * The statements that may be saved (`changes.ts`'s `heedForgets`). Not what names
+ * a thing that was forgotten as a whole, in any conversation. And not what was
+ * forgotten in the batch's own one: the rest of the chat may still say it, and the
+ * model picks another label each time: "lives in Seattle" comes back as "hometown:
+ * Seattle".
  *
  * The last check before the batch is saved. Unlike the twin checks it FAILS
  * CLOSED: it throws when it can't tell, and then nothing is saved. A Forget that
  * comes undone in the chat that asked for it is the worse mistake, and the next
  * pass tries again.
  *
- * `undefined`: something was forgotten since the pass read the chat, so none of
- * it may be saved.
+ * `undefined`: something was forgotten in this chat since the pass read it, so
+ * none of it may be saved.
  */
 export type SavableFn = (statements: readonly ObserverStatement[]) => Promise<ObserverStatement[] | undefined>;
 
