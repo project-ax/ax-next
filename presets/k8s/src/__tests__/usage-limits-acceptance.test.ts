@@ -567,7 +567,7 @@ describe('@ax/preset-k8s usage limits canary (stub runner + postgres)', () => {
         status: 'ok', conversationId: entry.conversationId, error: null, renderedPrompt: entry.renderedPrompt, warning: null,
       } })).toBe(true);
     });
-    const fire = createFireRoutine({ bus, store, pending, purgeAgent: async () => {} });
+    const fire = createFireRoutine({ bus, store, pending, endRun: async run => { await store.finishDispatch(run); }, purgeAgent: async () => {} });
     try {
       let turns = 0;
       for (const source of ['manual', 'tick', 'webhook'] as const) {

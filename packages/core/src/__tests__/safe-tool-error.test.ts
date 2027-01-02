@@ -35,6 +35,9 @@ describe('safe routine tool failures', () => {
     error.message = 'private bearer secret';
     expect(safeToolMessage(error.toolCode, error.field)).toBe('Routine input is invalid. Check the indicated field. Field: name');
   });
+  it('says what is busy in words that are true for a task, which has one run, and for a repeat job, which has three', () => {
+    expect(safeToolMessage('busy', 'routineId')).toBe('This task or repeat job is at its run limit, or still has app updates to look at. Try again after a run finishes. Field: routineId');
+  });
   it('names the one place a task report works', () => {
     const error = new SafeToolError('not-in-check-in', 'input');
     expect(error.toolCode).toBe('not-in-check-in');

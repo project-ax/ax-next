@@ -95,7 +95,7 @@ describe('member-owned tasks on a team agent', () => {
     expect(accepted).not.toBeNull();
     // The actual fire.ts path must re-resolve the saved owner, even for an already accepted webhook.
     const { createFireRoutine } = await import('../fire.js');
-    const fire = createFireRoutine({ bus: h.bus, store, pending: new Map(), purgeAgent: async () => {} });
+    const fire = createFireRoutine({ bus: h.bus, store, pending: new Map(), endRun: async run => { await store.finishDispatch(run); }, purgeAgent: async () => {} });
     try { expect(await fire(accepted!.accepted)).toMatchObject({ status: 'error' }); }
     finally { await fire.shutdown(); }
     expect(invoked).toEqual(['member']);

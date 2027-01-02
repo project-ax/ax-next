@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { sql } from 'kysely';
-import { HookBus, makeAgentContext, PluginError, type AgentContext } from '@ax/core';
+import { createLogger, HookBus, makeAgentContext, PluginError, type AgentContext } from '@ax/core';
 import { RoutineDefinitionSchema, RoutinePatchSchema } from '@ax/routines-contract';
 import { connectorsSkippedPayload } from '@ax/chat-orchestrator';
 import { checkInBrief } from '../brief.js';
@@ -8,6 +8,7 @@ import { createFireRoutine, runFailedText, stashConnectorsSkipped, warningFor, t
 import { captureExpectedStderr } from './support/expected-diagnostics.js';
 import { fixture, createInput, now } from './store-fixture.js';
 import { purgeRoutineAgent } from '../cleanup.js';
+import { createRunEnds } from '../run-ends.js';
 import { RUN_CLOSED, RUN_INTERRUPTED } from '../store.js';
 import { renderCheckInMessage } from '../checkin-message.js';
 import type { FireReport, StoredReply, StoredRoutine } from '../types.js';
@@ -73,7 +74,8 @@ async function setup(options: {
   const store = { ...f.store, ...(options.bind ? { bindDispatchConversation: options.bind } : {}), ...(options.finish ? { finishDispatch: options.finish } : {}), ...(options.reports ? { recentReports: options.reports } : {}),
     ...(options.replies ? { recentReplies: options.replies } : {}), ...(options.lastCompletedRun ? { lastCompletedRun: options.lastCompletedRun } : {}),
     ...(options.lastReportedRun ? { lastReportedRun: options.lastReportedRun } : {}) };
-  const fire = createFireRoutine({ bus, pending, store, purgeAgent: agentId => purgeRoutineAgent({ bus, store: f.store, pending, agentId }), turnEndGraceMs: options.grace ?? 60000 });
+  const { end: endRun } = createRunEnds({ store, stopping: () => false, logger: createLogger({ reqId: 'run-ends' }) });
+  const fire = createFireRoutine({ bus, pending, store, endRun, purgeAgent: agentId => purgeRoutineAgent({ bus, store: f.store, pending, agentId }), turnEndGraceMs: options.grace ?? 60000 });
   cleanups.push(async () => { pending.clear(); await fire.shutdown(); });
   return { bus, row, accepted, pending, invoked, conversation, shared, fire };
 }
@@ -146,8 +148,8 @@ describe('accepted DB fire dispatch', () => {
       resolveError: new PluginError({ code: 'forbidden', plugin: 'teams', message: 'denied' }),
       finish: async () => { throw new Error('database unavailable'); },
     });
-    // The recording failure still reaches the caller (tick retries, fire-now answers 503).
-    const lines = await stdoutOf(() => expect(h.fire(h.accepted)).rejects.toThrow('database unavailable'));
+    // The caller hears how the run went. Its row is written later (run-ends.ts).
+    const lines = await stdoutOf(() => expect(h.fire(h.accepted)).resolves.toMatchObject({ status: 'error', error: 'This run failed because of a problem on our side (code: forbidden).' }));
     const logged = lines.filter((l) => l.includes('routines_fire_failed')).map((l) => JSON.parse(l) as Record<string, unknown>);
     expect(logged).toHaveLength(1);
     expect(logged[0]).toMatchObject({ level: 'error', code: 'forbidden' });
@@ -187,18 +189,16 @@ describe('accepted DB fire dispatch', () => {
     expect(thrown).toBe(1); // the write really threw, so logFault's catch was reached
     expect((await f.store.recentFires(h.row))[0]).toMatchObject({ status: 'error', error: 'This run failed because of a problem on our side (code: forbidden).' });
   });
-  it("a run that can't be recorded after its invoke writes codes, not the message, to stderr (TASK-1058)", async () => {
+  it("a run that can't be recorded after its invoke writes codes, not the message (TASK-1058)", async () => {
     const h = await setup({
       finish: async () => { throw Object.assign(new Error('PRIVATE pg text at 10.0.0.7'), { code: '57P01' }); },
       invoke: async () => ({ kind: 'terminated', reason: 'stopped' }),
     });
     const diagnostic = captureExpectedStderr((m) => m.startsWith('[ax/routines] '));
-    try {
-      await h.fire(h.accepted);
-      await expect.poll(() => diagnostic.messages.some((m) => m.includes('recording failed fire'))).toBe(true);
-    } finally { diagnostic.restore(); }
-    expect(diagnostic.messages).toContain(`[ax/routines] recording failed fire for a/${h.row.routineId} failed: {"code":"57P01","name":"Error"}\n`);
-    expect(diagnostic.messages.join('')).not.toMatch(/PRIVATE|10\.0\.0\.7/);
+    const lines = await stdoutOf(async () => { await h.fire(h.accepted); await h.fire.shutdown(); }).finally(diagnostic.restore);
+    expect(lines.map((l) => JSON.parse(l) as Record<string, unknown>).filter((l) => l.msg === 'routines_run_end_not_saved'))
+      .toEqual([expect.objectContaining({ level: 'warn', dispatchId: h.accepted.dispatchId, code: '57P01', name: 'Error' })]);
+    expect([...diagnostic.messages, ...lines].join('')).not.toMatch(/PRIVATE|10\.0\.0\.7/);
   });
   it('a webhook fire logs codes only', async () => {
     const h = await setup({ resolveError: new PluginError({ code: 'forbidden', plugin: 'teams', message: 'PRIVATE' }) });

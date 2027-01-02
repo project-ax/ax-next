@@ -24,13 +24,13 @@ async function fireWith(accepted:AcceptedDispatch,delivery:RepeatDelivery) {
   bus.registerService('conversations:create','test',async()=>({conversationId:'c'}));
   const invoke=vi.fn(async(_ctx:unknown,_input:unknown)=>{throw new Error('PRIVATE body from provider');});
   bus.registerService('agent:invoke','test',invoke);
-  const finishDispatch=vi.fn(async(_input:unknown)=>true);
-  const fire=createFireRoutine({bus,pending:new Map(),store:{finishDispatch,bindDispatchConversation:async()=>{},recentReports:async()=>[],lastReportedRun:async()=>null,recentReplies:async()=>[],taskEventsForDispatch:async()=>[],lastCompletedRun:async()=>null},purgeAgent:async()=>{}});
+  const endRun=vi.fn(async(_input:unknown)=>{});
+  const fire=createFireRoutine({bus,pending:new Map(),endRun,store:{bindDispatchConversation:async()=>{},recentReports:async()=>[],lastReportedRun:async()=>null,recentReplies:async()=>[],taskEventsForDispatch:async()=>[],lastCompletedRun:async()=>null},purgeAgent:async()=>{}});
   const output=[process.stderr,process.stdout].map(stream=>vi.spyOn(stream,'write').mockImplementation(()=>true));
   try {
     const {renderedPrompt}=await fire(accepted,delivery);
     await fire.shutdown();
-    return {renderedPrompt,invoke,logged:JSON.stringify(output.map(spy=>spy.mock.calls)),recorded:JSON.stringify(finishDispatch.mock.calls)};
+    return {renderedPrompt,invoke,logged:JSON.stringify(output.map(spy=>spy.mock.calls)),recorded:JSON.stringify(endRun.mock.calls)};
   } finally {await fire.shutdown();for(const spy of output)spy.mockRestore();}
 }
 /** The first user message the run was invoked with. */

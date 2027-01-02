@@ -35,7 +35,7 @@ describe('execution ownership', () => {
     const accepted = (await store.acceptDispatch({ ...key(row), actorUserId: 'owner', source: 'tick', requestId: 'fire', now: new Date() }))!.accepted;
     h.setTeamFailure('missing');
     const { createFireRoutine } = await import('../fire.js');
-    const fire = createFireRoutine({ bus: h.bus, store, pending: new Map(), purgeAgent: async () => { throw new Error('must not purge'); } });
+    const fire = createFireRoutine({ bus: h.bus, store, pending: new Map(), endRun: async run => { await store.finishDispatch(run); }, purgeAgent: async () => { throw new Error('must not purge'); } });
     expect((await fire(accepted)).status).toBe('error');
     expect(h.invokeCalls).toEqual([]);
     expect(await store.findOne(row)).not.toBeNull();

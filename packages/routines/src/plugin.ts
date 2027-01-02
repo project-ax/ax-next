@@ -15,6 +15,7 @@ import { runTickLoop } from './tick.js';
 import {
   createFireRoutine, stashConnectorsSkipped, warningFor, type PendingFires,
 } from './fire.js';
+import { createRunEnds } from './run-ends.js';
 import { applySilenceLogic } from './silence.js';
 import type { RoutinesConfig } from './types.js';
 import { registerRoutineServices, ROUTINE_SERVICES } from './services.js';
@@ -138,9 +139,12 @@ export function createRoutinesPlugin(
       await localStore.interruptAbandonedDispatches();
       lifetime = createRoutineLifetime();
       const effects = lifetime;
+      const ends = createRunEnds({ store: localStore, stopping: effects.stopping, logger: initCtx.logger });
+      // The open runs this host answers for: one it is still working on, or one whose end it still has to save.
+      const inHand = () => [...effects.runs(), ...ends.unsaved()];
       const pending: PendingFires = new Map();
       const fireRoutine = createFireRoutine({
-        bus, pending, lifetime: effects,
+        bus, pending, lifetime: effects, endRun: ends.end,
         store: localStore,
         purgeAgent: agentId => purgeRoutineAgent({ store: localStore, bus, pending, agentId }),
       });
@@ -225,107 +229,106 @@ export function createRoutinesPlugin(
         reqId?: string;
         contentBlocks?: unknown[];
         turnId?: string;
-      }>('chat:turn-end', PLUGIN_NAME, (ctx, payload) => effects.track(async () => {
+      }>('chat:turn-end', PLUGIN_NAME, async (ctx, payload) => {
         const reqId = payload.reqId ?? ctx.reqId;
         if (typeof reqId !== 'string' || reqId.length === 0) return undefined;
         const pf = pending.get(reqId);
         if (pf === undefined) return undefined;
         pending.delete(reqId);
-        // Slice 6 — recorded on the fire row and as the routine's
-        // last_warning; null clears the previous run's.
-        const warning = warningFor(pf);
-        // TASK-908 — the belt: a task check-in whose brief was never confirmed
-        // landed (the event timed out, threw, or a spawn path never fired it)
-        // is recorded as failed, whatever its turn said. Its report, if it
-        // sent one, stays on the row.
-        if (isTaskRun(pf.row) && pf.brief !== 'landed') {
-          try {
-            ctx.logger.warn('routines_check_in_brief_unconfirmed', {
-              agentId: pf.row.agentId, routineId: pf.row.routineId, dispatchId: pf.dispatchId,
-            });
-          } catch { /* the run is still recorded below */ }
-          try {
-            await localStore.finishDispatch({ dispatchId: pf.dispatchId, outcome: {
+        return effects.track(async () => {
+          // Slice 6 — recorded on the fire row and as the routine's
+          // last_warning; null clears the previous run's.
+          const warning = warningFor(pf);
+          // TASK-908 — the belt: a task check-in whose brief was never confirmed
+          // landed (the event timed out, threw, or a spawn path never fired it)
+          // is recorded as failed, whatever its turn said. Its report, if it
+          // sent one, stays on the row.
+          if (isTaskRun(pf.row) && pf.brief !== 'landed') {
+            try {
+              ctx.logger.warn('routines_check_in_brief_unconfirmed', {
+                agentId: pf.row.agentId, routineId: pf.row.routineId, dispatchId: pf.dispatchId,
+              });
+            } catch { /* the run is still recorded below */ }
+            await ends.end({ dispatchId: pf.dispatchId, outcome: {
               conversationId: pf.conversationId,
               status: 'error', error: BRIEF_UNCONFIRMED, miss: 'brief-unconfirmed',
               renderedPrompt: pf.renderedPrompt,
               warning,
             } });
+            return undefined;
+          }
+          try {
+            const blocks = payload.contentBlocks ?? [];
+            const decision = applySilenceLogic(blocks, {
+              silenceToken: pf.row.silenceToken,
+              silenceMaxChars: pf.row.silenceMaxChars,
+            });
+            if (decision.silenced) {
+              // Only drop when we have an explicit turnId. An empty/missing
+              // turnId would trigger the "drop most recent" path, which can
+              // remove an unrelated turn if chat:turn-end fired without
+              // surfacing the turnId (e.g., runner-side bug or non-routine
+              // event piggy-backing on the same reqId).
+              const turnId = payload.turnId;
+              if (typeof turnId === 'string' && turnId.length > 0) {
+                try {
+                  await bus.callJoined('conversations:drop-turn', ctx, {
+                    conversationId: pf.conversationId,
+                    userId: pf.row.ownerUserId,
+                    turnId,
+                  });
+                } catch (err) {
+                  ctx.logger.warn('routines_drop_turn_failed', {
+                    conversationId: pf.conversationId,
+                    ...faultLogFields(err),
+                  });
+                }
+              } else {
+                // Post-routines-followups Phase 2: chat:turn-end carries
+                // turnId from runners. A missing turnId now indicates
+                // either an older runner version or a runner-side bug —
+                // log loud, skip safe.
+                ctx.logger.warn('routines_drop_turn_skipped_no_turn_id', {
+                  conversationId: pf.conversationId,
+                });
+              }
+              if (pf.row.conversation === 'per-fire') {
+                try {
+                  await bus.callJoined('conversations:hide', ctx, {
+                    conversationId: pf.conversationId,
+                    userId: pf.row.ownerUserId,
+                  });
+                } catch (err) {
+                  ctx.logger.warn('routines_hide_failed', {
+                    conversationId: pf.conversationId,
+                    ...faultLogFields(err),
+                  });
+                }
+              }
+              await ends.end({ dispatchId: pf.dispatchId, outcome: {
+                conversationId: pf.conversationId,
+                status: 'silenced', error: null,
+                renderedPrompt: pf.renderedPrompt,
+                warning,
+              } });
+            } else {
+              await ends.end({ dispatchId: pf.dispatchId, outcome: {
+                conversationId: pf.conversationId,
+                status: 'ok', error: null,
+                renderedPrompt: pf.renderedPrompt,
+                warning,
+              } });
+            }
           } catch (err) {
             ctx.logger.warn('routines_turn_end_handler_failed', { reqId, ...faultLogFields(err) });
           }
           return undefined;
-        }
-        try {
-          const blocks = payload.contentBlocks ?? [];
-          const decision = applySilenceLogic(blocks, {
-            silenceToken: pf.row.silenceToken,
-            silenceMaxChars: pf.row.silenceMaxChars,
-          });
-          if (decision.silenced) {
-            // Only drop when we have an explicit turnId. An empty/missing
-            // turnId would trigger the "drop most recent" path, which can
-            // remove an unrelated turn if chat:turn-end fired without
-            // surfacing the turnId (e.g., runner-side bug or non-routine
-            // event piggy-backing on the same reqId).
-            const turnId = payload.turnId;
-            if (typeof turnId === 'string' && turnId.length > 0) {
-              try {
-                await bus.callJoined('conversations:drop-turn', ctx, {
-                  conversationId: pf.conversationId,
-                  userId: pf.row.ownerUserId,
-                  turnId,
-                });
-              } catch (err) {
-                ctx.logger.warn('routines_drop_turn_failed', {
-                  conversationId: pf.conversationId,
-                  ...faultLogFields(err),
-                });
-              }
-            } else {
-              // Post-routines-followups Phase 2: chat:turn-end carries
-              // turnId from runners. A missing turnId now indicates
-              // either an older runner version or a runner-side bug —
-              // log loud, skip safe.
-              ctx.logger.warn('routines_drop_turn_skipped_no_turn_id', {
-                conversationId: pf.conversationId,
-              });
-            }
-            if (pf.row.conversation === 'per-fire') {
-              try {
-                await bus.callJoined('conversations:hide', ctx, {
-                  conversationId: pf.conversationId,
-                  userId: pf.row.ownerUserId,
-                });
-              } catch (err) {
-                ctx.logger.warn('routines_hide_failed', {
-                  conversationId: pf.conversationId,
-                  ...faultLogFields(err),
-                });
-              }
-            }
-            await localStore.finishDispatch({ dispatchId: pf.dispatchId, outcome: {
-              conversationId: pf.conversationId,
-              status: 'silenced', error: null,
-              renderedPrompt: pf.renderedPrompt,
-              warning,
-            } });
-          } else {
-            await localStore.finishDispatch({ dispatchId: pf.dispatchId, outcome: {
-              conversationId: pf.conversationId,
-              status: 'ok', error: null,
-              renderedPrompt: pf.renderedPrompt,
-              warning,
-            } });
-          }
-        } catch (err) {
-          ctx.logger.warn('routines_turn_end_handler_failed', { reqId, ...faultLogFields(err) });
-        }
-        return undefined;
-      }));
+        }, pf.dispatchId);
+      });
 
-      const pump = createRepeatDeliveryPump({bus,deliveries:localDeliveries,store:localStore,fire:fireRoutine,now:()=>clock.now()});
+      const pump = createRepeatDeliveryPump({bus,deliveries:localDeliveries,store:localStore,fire:fireRoutine,endRun:ends.end,track:effects.track,inHand,now:()=>clock.now()});
       let renewing = false;
+      let saving = false;
       let draining = false;
       let nextHeartbeat = 0;
 
@@ -388,8 +391,9 @@ export function createRoutinesPlugin(
       deliveryTimer = setInterval(() => {
         if (!renewing && Date.now()>=nextHeartbeat) {
           renewing=true;
-          void effects.admit(()=>localDeliveries.renew()).catch((error:unknown)=>initCtx.logger.warn('repeat_heartbeat_failed',faultLogFields(error))).finally(()=>{renewing=false;nextHeartbeat=Date.now()+REPEAT_DELIVERY_LIMITS.heartbeatMs;});
+          void effects.admit(()=>localDeliveries.renew(inHand())).catch((error:unknown)=>initCtx.logger.warn('repeat_heartbeat_failed',faultLogFields(error))).finally(()=>{renewing=false;nextHeartbeat=Date.now()+REPEAT_DELIVERY_LIMITS.heartbeatMs;});
         }
+        if (!saving) { saving=true; void effects.admit(ends.retry).catch((error:unknown)=>initCtx.logger.warn('routines_run_end_retry_failed',faultLogFields(error))).finally(()=>{saving=false;}); }
         if (!draining) { draining=true; void effects.admit(pump).catch((error:unknown)=>initCtx.logger.warn('repeat_queue_drain_failed',faultLogFields(error))).finally(()=>{draining=false;}); }
       },REPEAT_DELIVERY_LIMITS.drainMs);
       deliveryTimer.unref?.();
