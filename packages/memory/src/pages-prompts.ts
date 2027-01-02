@@ -1,4 +1,4 @@
-import { firstHiddenCharacter, hiddenCharacters } from '@ax/core/surface-text';
+import { firstHiddenCharacter } from '@ax/core/surface-text';
 
 import type { ExportFact } from './export-render.js';
 import { subjectText } from './member-names.js';
@@ -165,20 +165,9 @@ function systemPrompt(text: string, who: Reader, dated: readonly ExportFact[]): 
   return text.replace(/\{(whose|topics|today|voice|twoDates)\}/g, (_, word: string) => words[word]!);
 }
 
-/** Nobody sees them, but a model reads some of them as letters. */
-function withoutHidden(text: string): string {
-  let seen = '';
-  let from = 0;
-  for (const { index, codePoint } of hiddenCharacters(text)) {
-    seen += text.slice(from, index);
-    from = index + String.fromCodePoint(codePoint).length;
-  }
-  return seen + text.slice(from);
-}
-
 /** On one line, and without a tag, or signs that look like one. */
 function inLine(text: string): string {
-  return withoutHidden(escapeStatementText(text))
+  return escapeStatementText(text)
     .replace(/[<＜﹤˂]/g, '‹')
     .replace(/[>＞﹥˃]/g, '›');
 }

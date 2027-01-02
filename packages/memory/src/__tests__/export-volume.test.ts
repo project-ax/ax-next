@@ -303,10 +303,12 @@ describe('holdsAny', () => {
     const some = (most: number): string => Array.from({ length: random(most + 1) }, () => pieces[random(pieces.length)]).join('');
     let found = 0;
     for (let round = 0; round < 3000; round += 1) {
-      const text = some(30);
+      // No file ever held a control character: the export writes a space for it.
+      const written = (most: number): string => some(most).replaceAll('\u0000', '');
+      const text = written(30);
       const values = Array.from({ length: 1 + random(3) }, () => some(5));
       // Half of them made to be there, or nearly all answers would be no.
-      const line = round % 2 === 0 ? `\n- x · ${escapeStatementText(values[0]!, Number.POSITIVE_INFINITY)}${some(3)}` : '';
+      const line = round % 2 === 0 ? `\n- x · ${escapeStatementText(values[0]!, Number.POSITIVE_INFINITY)}${written(3)}` : '';
       const expected = values.some((value) => heldOneByOne(text + line, value));
       expect(searchExport(text + line, asExported(values)).work).toBeLessThan(SEARCH_WORK_LIMIT);
       if (expected) found += 1;
@@ -318,6 +320,62 @@ describe('holdsAny', () => {
     }
     expect(found).toBeGreaterThan(300);
     expect(found).toBeLessThan(2700);
+  });
+
+  describe('in a file from before hidden characters were left out of it', () => {
+    /** `escapeStatementText` as it was, without the cut. */
+    const asBefore = (raw: string): string =>
+      raw
+        .replace(/[\n\r\u2028\u2029\u0085]+/g, ' ')
+        .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\t]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .replace(/\\/g, '\\\\')
+        .replace(/\|/g, '\\|');
+    const TAGS = '\u{e0073}\u{e0061}\u{e0079}';
+
+    it.each([
+      ['one inside a word', 'Quill\u200bfern'],
+      ['one at the start, before a space', '\u200b Quillfern'],
+      ['one at the end, after a space', 'Quillfern \u200b'],
+      ['one between two spaces', 'Quillfern \u202e Lane'],
+      ['letters that only a model sees', `Quillfern${TAGS}`],
+      ['nothing but those', TAGS],
+      ['one that was written as a space', 'Quillfern\ufeffLane'],
+      ['ones that writing needs', 'می\u200cخواهد'],
+      ['one beside a pipe and a backslash', 'a\u200b|\\\u200bb'],
+    ])('finds a value with %s', (_what, value) => {
+      for (const line of ['- 1 Jun 2026 · likes · VALUE', '- 1 Jun 2026 · likes · VALUE (until 2 Jun 2026)', '- likes: VALUE (noted June 2026)']) {
+        const text = `# x\n\n- a · b · Tacoma\n${line.replace('VALUE', () => asBefore(value))}\n- a · b · Renton\n`;
+        expect(holds(text, 'Yakima', value)).toBe(true);
+        expect(holds(text, 'Yakima')).toBe(false);
+      }
+    });
+
+    it('finds every value, wherever they are in it', () => {
+      let seed = 7;
+      const random = (n: number): number => (seed = (seed * 48271) % 2147483647) % n;
+      const pieces = ['a', 'b', ' ', '· ', ': ', ' (', '|', '\\', '\n', '\u0000', '\u200b', '\u200c', '\u202e', '\ufeff', '\u3164', TAGS, 'ب', 'ខ', '\u{1f469}', '!'];
+      for (let round = 0; round < 3000; round += 1) {
+        const value = Array.from({ length: 1 + random(8) }, () => pieces[random(pieces.length)]).join('');
+        const written = asBefore(value);
+        if (written === '') continue;
+        expect({ value, held: holds(`- 1 Jun 2026 · likes · ${written} (until 2 Jun 2026)`, value) }).toEqual({ value, held: true });
+        expect({ value, held: holds(`- likes: ${written}`, value) }).toEqual({ value, held: true });
+      }
+    });
+
+    it('and one of today', () => {
+      const value = 'می\u200cخواهد \u200bQuillfern';
+      expect(holds(`- a · b · ${escapeStatementText(value, Number.POSITIVE_INFINITY)}`, value)).toBe(true);
+    });
+
+    it('in one go, however many there are in it', () => {
+      const text = `- a · b · ${' \u200b'.repeat(1_000_000)}`;
+      const start = performance.now();
+      expect(searchExport(text, asExported(['Quillfern']))).toMatchObject({ held: false });
+      expect(performance.now() - start).toBeLessThan(2000);
+    });
   });
 
   it('finds a value that only shares its length with the others in the file', () => {
