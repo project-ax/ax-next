@@ -31,6 +31,22 @@ describe('what a thing is called', () => {
     ['Cello', { gone: ['user:me | plays | cello in the evenings'] }, ['cello']],
     // Only its own: what the others say doesn't make it an ordinary word.
     ['Bloom', { gone: ['user:me | works_with | Bloom, a florist'], stays: ['user:me | grows | roses in full bloom'] }, ['bloom (capital)']],
+    // Nobody gives them a capital in a sentence, whatever they are filed under.
+    ['Mum', { gone: ['user_mum | prefers_cuisine | South Indian food'] }, ['mum']],
+    ['Mum', { gone: ['mum | prefers_cuisine | South Indian food'] }, ['mum']],
+    ['Grandparents', {}, ['grandparent']],
+    // The label says that it is somebody of the person's own.
+    ['Landlord', { gone: ['user_landlord | raises | the rent in March'] }, ['landlord']],
+    ['Dentist', { gone: ["user's dentist | has_address | Selby Road"], stays: ['user:me | has | Dentist at 9 on Friday'] }, ['dentist']],
+    ['Zahnärztin', { gone: ['user_zahnärztin | sitzt_in | Selby'] }, ['zahnarztin']],
+    ['Landlord', { gone: ['landlord | raises | the rent in March'] }, ['landlord (capital)']],
+    ['Landlord', { gone: ['user_landlord_office | opens | at 9'] }, ['landlord (capital)']],
+    // But it can be a user called Theo too. Then some text has the capital. And this is the person, not somebody of theirs.
+    ['Theo', { gone: ['user_theo | role | support lead'], stays: ['user:me | works_with | Noor and Theo'] }, ['theo (capital)']],
+    ['Bloom', { gone: ['user_bloom | role | florist', 'user:me | orders_from | the florist Bloom'] }, ['bloom (capital)']],
+    ['Theo', { gone: ['user:theo | role | support lead'] }, ['theo (capital)']],
+    // A company that begins with one is still written like a name.
+    ['Brother Printers', {}, ['brother printer', 'brother (capital)']],
     // It never has a capital.
     ['iPhone', { gone: ['iphone | model | 15 Pro'] }, ['iphone']],
     ['k8s', { gone: ['k8s | runs | in Leeds'] }, ['k8s']],
@@ -135,6 +151,8 @@ describe('whether a memory says it', () => {
     ['Bloom', 'user:me | works_with | Bloom, a florist', 'bloom | opens | on Sunday', true],
     ['Bloom', 'user:me | works_with | Bloom, a florist', 'user:me | grows | roses, in full bloom', false],
     ['Cello', 'user:me | plays | cello in the evenings', 'user:me | plays | cello on Thursdays', true],
+    ['Mum', 'user_mum | prefers_cuisine | South Indian food', "user:me | plans | his mum's 70th birthday", true],
+    ['Landlord', 'user_landlord | raises | the rent in March', 'user:me | pays | the landlord on Fridays', true],
     ['IT', 'user:me | asked | IT for a laptop', 'user:me | waits_for | the laptop from IT', true],
     ['IT', 'user:me | asked | IT for a laptop', 'user:me | wants | it by Friday', false],
     ['IT', 'user:me | asked | IT for a laptop', 'it_contract | ends | It ends in May', false],

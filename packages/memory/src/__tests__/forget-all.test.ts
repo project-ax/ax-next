@@ -121,6 +121,10 @@ describe('"Forget all of" and the chats after it', () => {
     ['another heading has the short form', { 'Harrowgate Foods': HARROWGATE, 'Harrowgate renewal': [['renewal', 'due', 'in June']] }, ['user', 'has_call_with', 'Harrowgate on Thursday'], true],
     ['the rest of memory writes it small', { 'Green Valley Farms': [['green_valley_farms', 'sells', 'eggs']], Orbell: [['user', 'drinks', 'green tea']] }, ['user', 'painted', 'the Green Room'], true],
     ['its own memories write it small', { Cello: [['user', 'plays', 'cello in the evenings']], Orbell: ORBELL }, ['user', 'practises', 'cello on Thursdays'], false],
+    ['one of the family, filed as the person\'s own', { Mum: [['user_mum', 'prefers_cuisine', 'South Indian food']], Orbell: ORBELL }, ['user', 'plans', 'a birthday party for mum'], false],
+    ['one of the family, filed by the word alone', { Mum: [['mum', 'prefers_cuisine', 'South Indian food']], Orbell: ORBELL }, ['user', 'plans', 'a birthday party for mum'], false],
+    ['somebody else of the person\'s own', { Landlord: [['user_landlord', 'raises', 'the rent in March']], Orbell: ORBELL }, ['user', 'pays', 'the landlord on Fridays'], false],
+    ['a customer whose name is a word too', { Bloom: [['user', 'works_with', 'Bloom, a florist']], Orbell: ORBELL }, ['user', 'grows', 'roses in full bloom'], true],
   ])('what it goes by depends on the page: %s', async (_why, things, fact, isLearned) => {
     const env = await setup(things);
     await env.forgetThing(Object.keys(things)[0]!);

@@ -1,6 +1,7 @@
 import { isPersonSubject } from './audience.js';
 import { isCalledBy, SMALL_WORDS } from './pages-names.js';
 import { isAgentSubject } from './self-report.js';
+import { SPEAKER_SUBJECT } from './subject.js';
 import type { Hide, TwinCandidate } from './twins.js';
 
 /**
@@ -44,6 +45,15 @@ const SHARED: ReadonlySet<string> = new Set(
     'january february march april may june july august september october november december ' +
     'mon tue tues wed weds thu thur thurs fri sat sun jan feb mar apr jun jul aug sep sept oct nov dec ' +
     'east el la las le los new north san santa south west'
+  ).split(' '),
+);
+/** Called so by many, and written small by most: "mum turns 70". Less their final "s". */
+const FAMILY: ReadonlySet<string> = new Set(
+  (
+    'mum mom mummy mommy mama mother dad daddy papa father parent husband wife spouse partner fiance fiancee boyfriend girlfriend ' +
+    'sister brother sibling twin son daughter child children kid baby cousin niece nephew aunt auntie uncle ' +
+    'gran granny nan nana grandma grandmother grandpa grandad granddad grandfather grandparent grandson granddaughter grandchild grandchildren ' +
+    'stepmum stepmom stepmother stepdad stepfather stepsister stepbrother stepson stepdaughter'
   ).split(' '),
 );
 
@@ -113,6 +123,14 @@ const writtenSmall = (memories: readonly TwinCandidate[]): Set<string> =>
       .flatMap(([first, ...more]) => (first !== undefined && more.length === 0 && !first.isBig ? [first.word] : [])),
   );
 
+/**
+ * Filed as somebody of the person's own: `user_landlord`, "user's dentist". That is a word like any other, in any
+ * language. `user_theo` can be a user called Theo, so not when a text has it with a capital after its first word.
+ */
+const isTheirOwn = (word: string, labels: readonly string[], memories: readonly TwinCandidate[]): boolean =>
+  labels.some((about) => plainWords(about).join(' ') === `${SPEAKER_SUBJECT} ${word}`) &&
+  !memories.some(({ value }) => wordsIn(value).slice(1).some((one) => one.word === word && one.hasCapital));
+
 /** All that the thing is called: its name, the labels of its memories that say it, and its first word or so. */
 export function namesOf({ name, gone, stays, headings }: NamedThing): HeldName[] {
   const whole = wordsIn(name);
@@ -132,8 +150,10 @@ export function namesOf({ name, gone, stays, headings }: NamedThing): HeldName[]
     .filter((words) => words.length > 1 || isAName(words[0]!));
   // "Cello" is a word like any other when its own memories write it small. "Bloom" isn't.
   const ordinary = writtenSmall(gone);
-  // "iPhone" and "k8s" never have a capital. Any other word at the start of a heading gets one (`withCapital`).
-  if (whole.length === 1 && !whole[0]!.isBig) ordinary.add(whole[0]!.word);
+  // So are "mum" and "landlord". "iPhone" and "k8s" never have a capital. Any other word at the start of a heading gets
+  // one (`withCapital`).
+  const only = whole[0]!;
+  if (whole.length === 1 && (!only.isBig || FAMILY.has(only.word) || isTheirOwn(only.word, labels, [...gone, ...stays]))) ordinary.add(only.word);
   const names = [whole, ...more].flatMap((words) => {
     const last = words[words.length - 1]!;
     const needsCapital = words.length === 1 && !ordinary.has(last.word);
