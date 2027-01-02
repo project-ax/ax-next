@@ -382,8 +382,8 @@ describe('search', () => {
     await press('Fellside note: dropped 40 seats');
     await press('Forget all of “Fellside”');
     expect(api.forgetMemoryThing.mock.calls).toEqual([['a1', 't-fell']]);
-    expect(listed('Found').map((one) => one.textContent)).toEqual(['Forgotten.Undo']);
-    expect(screen.getByText('Forgotten.')).toHaveFocus();
+    expect(listed('Found').map((one) => one.textContent)).toEqual(['Forgotten. Juniper won’t remember anything new that mentions “Fellside” unless you ask.Undo']);
+    expect(screen.getByText('Forgotten. Juniper won’t remember anything new that mentions “Fellside” unless you ask.')).toHaveFocus();
     // Not the one that was pressed: all of it comes back.
     await press('Undo forgetting: Everything about “Fellside”');
     expect(api.unforgetMemory.mock.calls).toEqual([['a1', ['m1', 'm2', 'm3', 'm4', 'm5']]]);
@@ -401,7 +401,7 @@ describe('search', () => {
     answers(pagesOf([topic('goals', 'Goals and plans', lines(8)), { ...customers, things: [{ ...fellside, sentences: [{ memories: [renewal] }] }] }]));
     await press('Fellside note: renews in March');
     await press('Forget all of “Fellside”');
-    expect(listed('Found').map((one) => one.textContent)).toEqual(['Forgotten.Undo']);
+    expect(listed('Found').map((one) => one.textContent)).toEqual(['Forgotten. Juniper won’t remember anything new that mentions “Fellside” unless you ask.Undo']);
     await press(/^Undo/);
     expect(button('Fellside dropped 45 seats.')).toBeInTheDocument();
   });

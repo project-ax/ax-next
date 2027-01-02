@@ -415,6 +415,10 @@ export const MEMORY_SEARCH_DEGRADED = 'Some search features are unavailable. Res
 
 /** What a forgotten line says in its place. */
 export const MEMORY_LINE_FORGOTTEN = 'Forgotten.';
+/** The same for everything about one thing. It's the name that is looked for, so that is what this promises. */
+export function memoryThingForgotten(agentName: string, name: string): string {
+  return `${MEMORY_LINE_FORGOTTEN} ${agentName} won’t remember anything new that mentions “${name}” unless you ask.`;
+}
 export const MEMORY_NOT_BROUGHT_BACK = 'We couldn’t bring it back. Try again.';
 
 export const MEMORY_RECENTLY_FORGOTTEN = 'Recently forgotten';

@@ -168,7 +168,7 @@ describe('that a line can be pressed', () => {
     await show({ at: 'market' });
     await press('Quarry note: one thing');
     await press('Forget all of “Quarry”');
-    expect(listed('Quarry').map((one) => one.textContent)).toEqual(['Forgotten.Undo']);
+    expect(listed('Quarry').map((one) => one.textContent)).toEqual(['Forgotten. Juniper won’t remember anything new that mentions “Quarry” unless you ask.Undo']);
     expect(times(PRESS_IT)).toBe(0);
   });
 
@@ -282,10 +282,10 @@ describe('forget all of a thing', () => {
     await forgetFellside();
     expect(api.forgetMemoryThing.mock.calls).toEqual([['a1', 't-fell']]);
     expect(headings()).toEqual(['Fellside', 'Harbor Dental']);
-    expect(listed('Fellside').map((one) => one.textContent)).toEqual(['Forgotten.Undo']);
+    expect(listed('Fellside').map((one) => one.textContent)).toEqual(['Forgotten. Juniper won’t remember anything new that mentions “Fellside” unless you ask.Undo']);
     expect(screen.queryByRole('button', { name: '1 more' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'What Juniper told you' })).toBeNull();
-    expect(screen.getByText('Forgotten.')).toHaveFocus();
+    expect(screen.getByText('Forgotten. Juniper won’t remember anything new that mentions “Fellside” unless you ask.')).toHaveFocus();
   });
 
   it('Undo sends what the answer named, not what the page had, and lands on the heading', async () => {
@@ -303,7 +303,7 @@ describe('forget all of a thing', () => {
     await press('Harbor Dental signed in May.');
     await press('Forget all of “Harbor Dental”');
     expect(headings()).toEqual(['Fellside', 'Harbor Dental']);
-    expect(listed('Harbor Dental').map((one) => one.textContent)).toEqual(['Forgotten.Undo']);
+    expect(listed('Harbor Dental').map((one) => one.textContent)).toEqual(['Forgotten. Juniper won’t remember anything new that mentions “Harbor Dental” unless you ask.Undo']);
   });
 
   it('there was nothing left to forget: no Undo', async () => {
@@ -479,7 +479,7 @@ describe('the sort goes on while somebody is at it', () => {
     await press(SEATS);
     await press('Forget all of “Fellside”');
     expect(headings()).toEqual(['Fellside']);
-    expect(said()).toEqual(['Forgotten.Undo']);
+    expect(said()).toEqual(['Forgotten. Juniper won’t remember anything new that mentions “Fellside” unless you ask.Undo']);
   });
 });
 

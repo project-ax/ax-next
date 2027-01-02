@@ -178,6 +178,7 @@ export const juniper: Answers = {
   ...answersFor(JUNIPER, pagesOf(topics, { emptyTopics: [{ id: 'market', name: 'Market' }, { id: 'products', name: 'Products' }], forgotten })),
   [`POST /api/workspace/agents/${JUNIPER}/memory/recall`]: found satisfies FactMemoryPage,
   [`POST /api/workspace/agents/${JUNIPER}/memory/forget`]: { forgotten: true },
+  [`POST /api/workspace/agents/${JUNIPER}/memory/forget-thing`]: { ids: ['memory-gone-5'] },
 };
 
 // ── An agent that others use too ─────────────────────────────────────────────
