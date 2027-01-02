@@ -14,7 +14,7 @@ function fixture(saved=row,envelope?:Record<string,unknown>){
  const expired=vi.fn(async()=>[] as Array<{dispatch_id:string;agent_id:string;run_as_user_id:string;conversation_id:string|null;executor_released:boolean}>);
  const inHand:string[]=[];
  const settle=vi.fn(async()=>{}),finishDispatch=vi.fn(async()=>true),endRun=vi.fn(async()=>{}),fire=vi.fn(async()=>({status:'ok' as const,error:null,renderedPrompt:null}));
- const pump=createRepeatDeliveryPump({bus,deliveries:{claim,expired,settle,deferRecovery:async()=>{}} as unknown as RepeatDeliveryStore,store:{finishDispatch} as unknown as RoutinesStore,fire,endRun,inHand:()=>inHand,now:()=>new Date('2026-10-26')});
+ const pump=createRepeatDeliveryPump({bus,deliveries:{claim,expired,settle,deferRecovery:async()=>{}} as unknown as RepeatDeliveryStore,store:{finishDispatch} as unknown as RoutinesStore,fire,endRun,track:effect=>effect(),inHand:()=>inHand,now:()=>new Date('2026-10-26')});
  return{bus,claim,expired,settle,finishDispatch,endRun,inHand,fire,pump};
 }
 describe('repeat queue worker authority and uncertain claims',()=>{

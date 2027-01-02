@@ -3,6 +3,7 @@ import pg from 'pg';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { RoutineDefinitionSchema, type RoutineView } from '@ax/routines-contract';
 import type { AgentContext, HookBus, ToolCall } from '@ax/core';
+import { createRepeatDeliveryStore } from '../repeat-deliveries.js';
 import { createRoutinesStore, RUN_INTERRUPTED } from '../store.js';
 import { failQueries, loseCommitAnswer } from './support/fail-query.js';
 import { createCheckInHarness, routineRunner, TASK_DEFINITION } from './support/check-in.js';
@@ -12,9 +13,12 @@ import { createRoutineHarness, type RoutineHarness } from './support/routine-har
 
 let h: RoutineHarness;
 let restoreQueries: (() => void) | undefined;
+let releaseHeld: (() => void) | undefined;
 afterEach(async () => {
   restoreQueries?.();
   restoreQueries = undefined;
+  releaseHeld?.();
+  releaseHeld = undefined;
   vi.restoreAllMocks();
   await h?.close();
 });
@@ -109,16 +113,68 @@ describe('an accepted run that was never started', () => {
   });
 });
 
-describe('a run that is still going', () => {
-  it('is renewed by its host', async () => {
+/** Holds the host's calls of `hook` until the test is over. Resolves when the first one has come. */
+function hold(hook: string): Promise<void> {
+  const callJoined = h.bus.callJoined.bind(h.bus);
+  const released = new Promise<void>(resolve => { releaseHeld = resolve; });
+  return new Promise(held => {
+    vi.spyOn(h.bus, 'callJoined').mockImplementation(async (name, ctx, input) => {
+      if (name === hook) { held(); await released; }
+      return callJoined(name, ctx, input);
+    });
+  });
+}
+
+describe('a run that is still going is renewed by its host', () => {
+  /** Its lease, nearly over, is a long one again after the host's next heartbeat. Recovery's own extension is ten seconds. */
+  async function expectRenewed(): Promise<void> {
+    await sql`UPDATE routines_v1_dispatches SET lease_expires_at = clock_timestamp() + interval '20 seconds'`.execute(h.db);
+    const renewed = () => h.db.selectFrom('routines_v1_dispatches').select(sql<boolean>`lease_expires_at > clock_timestamp() + interval '60 seconds'`.as('renewed')).execute();
+    await expect.poll(renewed).toEqual([{ renewed: true }]);
+  }
+
+  it('while its agent works', async () => {
     const tasks = await createCheckInHarness();
     h = tasks;
     const task = await create(TASK_DEFINITION);
-    await tasks.checkIn(task, 'long', async () => {
-      await sql`UPDATE routines_v1_dispatches SET lease_expires_at = clock_timestamp() + interval '20 seconds'`.execute(h.db);
-      const renewed = () => h.db.selectFrom('routines_v1_dispatches').select(sql<boolean>`lease_expires_at > clock_timestamp() + interval '60 seconds'`.as('renewed')).executeTakeFirst();
-      await expect.poll(renewed).toEqual({ renewed: true });
-    });
+    await tasks.checkIn(task, 'long', expectRenewed);
+  });
+
+  it('while its app update is read, before it starts', async () => {
+    h = await createRoutineHarness();
+    const job = await create({ ...JOB, trigger: { kind: 'webhook', path: '/updates' } });
+    const reading = hold('blob:get');
+    const row = (await createRoutinesStore(h.db).findOne(job))!;
+    await createRepeatDeliveryStore(h.db, 'receiver').admit({ row, payload: { title: 'New' }, deliveryId: 'one', now: new Date(), signature: null },
+      bytes => h.bus.call('blob:put-internal', h.owner, { bytes }));
+    await reading;
+    await expectRenewed();
+  });
+
+  it('while its conversation is opened', async () => {
+    h = await createRoutineHarness();
+    const job = await create(JOB);
+    const opening = hold('conversations:create');
+    const started = start(job, 'slow');
+    await opening;
+    await expectRenewed();
+    releaseHeld!();
+    await started;
+  });
+
+  it('while its silent turn is hidden, after its agent has answered', async () => {
+    let answered = false;
+    h = await createRoutineHarness({ invoke: async (ctx, bus) => {
+      const hiding = hold('conversations:drop-turn');
+      void endTurn(ctx, bus, 'QUIET');
+      await hiding;
+      answered = true;
+      return { kind: 'complete' };
+    } });
+    const job = await create(JOB);
+    await start(job, 'quiet');
+    await expect.poll(() => answered).toBe(true);
+    await expectRenewed();
   });
 });
 

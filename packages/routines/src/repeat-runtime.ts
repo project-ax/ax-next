@@ -7,9 +7,10 @@ import type { RepeatDelivery } from './types.js';
 import { RUN_INTERRUPTED } from './store.js';
 import { REPEAT_DELIVERY_LIMITS as LIMIT } from './repeat-limits.js';
 import { parseDeliveryEnvelope } from './repeat-updates.js';
+import type { RoutineLifetime } from './lifetime.js';
 import type { RunEnds } from './run-ends.js';
 
-export function createRepeatDeliveryPump(deps: { bus: HookBus; deliveries: RepeatDeliveryStore; store: RoutinesStore; fire: FireRoutineFn & ((accepted: Parameters<FireRoutineFn>[0], delivery?: RepeatDelivery) => ReturnType<FireRoutineFn>); endRun: RunEnds['end']; inHand: () => readonly string[]; now: () => Date }) {
+export function createRepeatDeliveryPump(deps: { bus: HookBus; deliveries: RepeatDeliveryStore; store: RoutinesStore; fire: FireRoutineFn & ((accepted: Parameters<FireRoutineFn>[0], delivery?: RepeatDelivery) => ReturnType<FireRoutineFn>); endRun: RunEnds['end']; track: RoutineLifetime['track']; inHand: () => readonly string[]; now: () => Date }) {
   let running: Promise<void> | undefined;
   return () => {
     if (running) return running;
@@ -45,18 +46,21 @@ export function createRepeatDeliveryPump(deps: { bus: HookBus; deliveries: Repea
       for (let i=0;i<LIMIT.waitingPerRoutine;i++) {
         const claim = await deps.deliveries.claim(deps.now()); if (!claim) break;
         const ctx = makeAgentContext({sessionId:'repeat-delivery',agentId:claim.accepted.row.agentId,userId:claim.accepted.row.ownerUserId});
-        try {
-          const blob = await deps.bus.callJoined<{sha256:string},{bytes:Uint8Array}|{found:false}>('blob:get',ctx,{sha256:claim.blobRef});
-          if (!('bytes' in blob) || !(blob.bytes instanceof Uint8Array) || blob.bytes.length>LIMIT.bytesPerOwner) throw new Error('Unavailable app update.');
-          const { row: savedRow, payload } = parseDeliveryEnvelope(blob.bytes);
-          const saved = parseStoredRoutine(savedRow);
-          const current = claim.accepted.row;
-          if (saved.agentId!==current.agentId || saved.routineId!==current.routineId || saved.ownerUserId!==current.ownerUserId || repeatConfigurationHash(saved)!==repeatConfigurationHash(current)) throw new Error('App update configuration changed.');
-          await deps.fire(claim.accepted,{deliveryId:claim.deliveryId,payload});
-        } catch {
-          // Provider errors can contain payload bytes; never persist or log their messages here.
-          await deps.endRun({dispatchId:claim.accepted.dispatchId,outcome:{status:'error',error:'This app update could not run. Try a new delivery.',conversationId:null,renderedPrompt:null,warning:null}});
-        }
+        // In hand from the claim on: reading the update can take a while, and the run is open already.
+        await deps.track(async () => {
+          try {
+            const blob = await deps.bus.callJoined<{sha256:string},{bytes:Uint8Array}|{found:false}>('blob:get',ctx,{sha256:claim.blobRef});
+            if (!('bytes' in blob) || !(blob.bytes instanceof Uint8Array) || blob.bytes.length>LIMIT.bytesPerOwner) throw new Error('Unavailable app update.');
+            const { row: savedRow, payload } = parseDeliveryEnvelope(blob.bytes);
+            const saved = parseStoredRoutine(savedRow);
+            const current = claim.accepted.row;
+            if (saved.agentId!==current.agentId || saved.routineId!==current.routineId || saved.ownerUserId!==current.ownerUserId || repeatConfigurationHash(saved)!==repeatConfigurationHash(current)) throw new Error('App update configuration changed.');
+            await deps.fire(claim.accepted,{deliveryId:claim.deliveryId,payload});
+          } catch {
+            // Provider errors can contain payload bytes; never persist or log their messages here.
+            await deps.endRun({dispatchId:claim.accepted.dispatchId,outcome:{status:'error',error:'This app update could not run. Try a new delivery.',conversationId:null,renderedPrompt:null,warning:null}});
+          }
+        }, claim.accepted.dispatchId);
         await deps.deliveries.settle(deps.now());
       }
     })().finally(()=>{ running=undefined; });

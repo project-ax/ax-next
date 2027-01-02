@@ -326,7 +326,7 @@ export function createRoutinesPlugin(
         }, pf.dispatchId);
       });
 
-      const pump = createRepeatDeliveryPump({bus,deliveries:localDeliveries,store:localStore,fire:fireRoutine,endRun:ends.end,inHand,now:()=>clock.now()});
+      const pump = createRepeatDeliveryPump({bus,deliveries:localDeliveries,store:localStore,fire:fireRoutine,endRun:ends.end,track:effects.track,inHand,now:()=>clock.now()});
       let renewing = false;
       let saving = false;
       let draining = false;
