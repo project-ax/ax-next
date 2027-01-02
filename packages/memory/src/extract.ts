@@ -1,6 +1,7 @@
-import type { LlmCallInput, LlmCallOutput } from '@ax/core';
+import { PluginError, type LlmCallInput, type LlmCallOutput } from '@ax/core';
 
 import { EXTRACTION_SYSTEM_PROMPT, buildExtractionPrompt } from './extraction-prompt.js';
+import { PLUGIN_NAME } from './plugin-name.js';
 import type { MemoryStatementKind } from './types.js';
 
 /** The `llm:call:<provider>` round trip, narrowed to what extraction needs. */
@@ -117,7 +118,11 @@ async function callExtractor(
   // TASK-434 shipped that bug and one misconfigured provider became a
   // deployment-wide write outage.
   if (out == null || typeof out.text !== 'string') {
-    throw new Error('llm:call returned no text for the extraction request');
+    throw new PluginError({
+      code: 'extraction-no-text',
+      plugin: PLUGIN_NAME,
+      message: 'llm:call returned no text for the extraction request',
+    });
   }
   return out;
 }

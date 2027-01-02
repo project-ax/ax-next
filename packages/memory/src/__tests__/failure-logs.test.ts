@@ -2,7 +2,7 @@ import { inspect } from 'node:util';
 import { PluginError, type AgentContext, type LlmCallOutput } from '@ax/core';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { NO_CREDENTIAL_EVENT, NOTE_FAILED_EVENT, OBSERVER_FAILED_EVENT, OBSERVER_RUN_EVENT } from '../failure.js';
+import { isMissingCredential, NO_CREDENTIAL_EVENT, NOTE_FAILED_EVENT, OBSERVER_FAILED_EVENT, OBSERVER_RUN_EVENT } from '../failure.js';
 import { MEMORY_NOTE_TOOL_HOOK } from '../note-tool.js';
 import { engineRecord, eventsNamed, makeMemoryHarness, type LoggedEvent, type MemoryHarness } from './harness.js';
 
@@ -18,7 +18,8 @@ const broken = (code: string): PluginError =>
 const CODES = { code: 'store-down', name: 'PluginError', hookName: 'made:up', plugin: '@ax/made-up' };
 
 const CONV = 'conv-1';
-const LEARNED = { about: 'acme', relation: 'office_city', value: 'Tacoma' };
+/** With a slot, so that the same memory is also looked up among the corrected ones. */
+const LEARNED = { about: 'dana', relation: 'lives_in', value: 'Tacoma' };
 
 let harness: MemoryHarness | undefined;
 afterEach(async () => {
@@ -26,10 +27,16 @@ afterEach(async () => {
   harness = undefined;
 });
 
-/** A chat with one exchange, which an extraction reads at its end. What `fails` matches throws. */
+type Asked = { about?: unknown; conversationId?: unknown; slots?: unknown; key?: unknown };
+
+/**
+ * A chat with one exchange, which an extraction reads at its end. What `fails`
+ * matches throws, or answers `garbled`.
+ */
 async function chat(
-  fails: (hook: string, input: { about?: unknown; conversationId?: unknown }) => boolean,
+  fails: (hook: string, input: Asked) => boolean,
   llm?: () => LlmCallOutput,
+  garbled?: { answer: unknown },
 ): Promise<{ h: MemoryHarness; ctx: AgentContext; end: () => Promise<void>; lines: (event: string) => LoggedEvent[] }> {
   const fact = { network: 'world', subject: LEARNED.about, predicate: LEARNED.relation, object: LEARNED.value, validStart: '2026-01-01T00:00:00Z', invalidatesPrevious: false };
   const extracted = (): LlmCallOutput => ({
@@ -48,11 +55,14 @@ async function chat(
   });
   h.bus.registerService('conversations:get', 'fake-conversations', async () => ({
     conversation: { title: null, origin: 'web' },
-    turns: [turn(0, 'user', 'The Acme office is in Tacoma.'), turn(1, 'assistant', 'Noted.')],
+    turns: [turn(0, 'user', 'Dana lives in Tacoma.'), turn(1, 'assistant', 'Noted.')],
   }));
   const call = h.bus.call.bind(h.bus);
   h.bus.call = (async (hook: string, ctx: AgentContext, input: unknown) => {
-    if (fails(hook, (input ?? {}) as never)) throw broken('store-down');
+    if (fails(hook, (input ?? {}) as Asked)) {
+      if (garbled !== undefined) return garbled.answer;
+      throw broken('store-down');
+    }
     return call(hook, ctx, input);
   }) as typeof h.bus.call;
   const ctx = h.ctx({ conversationId: CONV });
@@ -70,8 +80,29 @@ async function chat(
   };
 }
 
-const isTwinRead = (hook: string, input: { about?: unknown; conversationId?: unknown }): boolean =>
+const isTwinRead = (hook: string, input: Asked): boolean =>
   hook === 'memory:facts:recall' && input.about !== undefined && input.conversationId === CONV;
+
+/** What memory itself finds wrong with an answer: which call, the answer, the reason and the code it logs. */
+const GARBLED: [string, (hook: string, input: Asked) => boolean, unknown, string, string][] = [
+  [
+    'a place in the chat',
+    (hook, { key }) => hook === 'storage:get' && /cursor/.test(String(key)),
+    { value: new TextEncoder().encode(QUOTED) },
+    'observer-threw',
+    'cursor-unreadable',
+  ],
+  ['an extraction', (hook) => hook.startsWith('llm:call:'), { said: QUOTED }, 'observer-threw', 'extraction-no-text'],
+  ['a save', (hook) => hook === 'memory:facts:record', { kept: QUOTED }, 'observer-threw', 'record-unconfirmed'],
+  ['the same memories', isTwinRead, { found: QUOTED }, 'twin-check-failed', 'twin-rows-unreadable'],
+  [
+    'what was corrected before',
+    (hook, { slots }) => hook === 'memory:facts:recall' && slots !== undefined,
+    { found: QUOTED },
+    'twin-check-failed',
+    'twin-chain-unreadable',
+  ],
+];
 
 describe('a log line about a failure has its codes and not its message', () => {
   it('an extraction that threw', async () => {
@@ -127,5 +158,23 @@ describe('a log line about a failure has its codes and not its message', () => {
     expect(lines(NOTE_FAILED_EVENT).map(({ level, bindings }) => [level, bindings])).toEqual([
       ['warn', { ...CODES, agentId: 'agent-1', path: 'note', reason: 'twin-check-failed' }],
     ]);
+  });
+
+  // All of them were a plain `Error` once: with only its name, every line read the same.
+  it.each(GARBLED)('an answer memory cannot read for %s has a code of its own', async (_what, asked, answer, reason, code) => {
+    const { h, end, lines } = await chat(asked, undefined, { answer });
+    await engineRecord(h.bus, h.ctx(), [
+      { ...LEARNED, when: '2026-01-01T00:00:00Z', ownerUserId: 'user-alice', conversationId: CONV, provenance: 'agent' },
+    ]);
+    await end();
+    expect(lines(OBSERVER_FAILED_EVENT).map(({ level, bindings }) => [level, bindings.reason, bindings.code])).toEqual([
+      ['warn', reason, code],
+    ]);
+  });
+
+  it('and no two of those codes are the same, or read as a missing key', () => {
+    const codes = GARBLED.map(([, , , , code]) => code);
+    expect(new Set(codes).size).toBe(codes.length);
+    expect(codes.filter((code) => isMissingCredential(broken(code)))).toEqual([]);
   });
 });

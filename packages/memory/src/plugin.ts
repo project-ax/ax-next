@@ -2076,7 +2076,11 @@ async function runConversationPass(
     // a loop), then fails at the provider's credential lookup, before any
     // network call. `observe()` logs a repeat of a known pause at `debug`.
     if (userId === undefined) {
-      throw new Error('an incremental pass needs the caller userId to read the transcript');
+      throw new PluginError({
+        code: 'caller-missing',
+        plugin: PLUGIN_NAME,
+        message: 'an incremental pass needs the caller userId to read the transcript',
+      });
     }
 
     // The durable cursor, unless a write this process could not persist got
@@ -2234,7 +2238,12 @@ async function readPriorRows(
       limit: PRIOR_ROWS_PER_ABOUT,
     });
     if (raw == null || !Array.isArray(raw.statements)) {
-      throw new Error(`${FACTS_RECALL_HOOK} returned no statements array for the twin check`);
+      throw new PluginError({
+        code: 'twin-rows-unreadable',
+        plugin: PLUGIN_NAME,
+        hookName: FACTS_RECALL_HOOK,
+        message: `${FACTS_RECALL_HOOK} returned no statements array for the twin check`,
+      });
     }
     for (const row of raw.statements as unknown[]) {
       if (row === null || typeof row !== 'object') continue;
@@ -2273,7 +2282,12 @@ async function readRetractedValue(
     limit: PRIOR_ROWS_PER_ABOUT,
   });
   if (raw == null || !Array.isArray(raw.statements)) {
-    throw new Error(`${FACTS_RECALL_HOOK} returned no statements array for the twin check's chain read`);
+    throw new PluginError({
+      code: 'twin-chain-unreadable',
+      plugin: PLUGIN_NAME,
+      hookName: FACTS_RECALL_HOOK,
+      message: `${FACTS_RECALL_HOOK} returned no statements array for the twin check's chain read`,
+    });
   }
   return isRetractedValue(raw.statements, query.about, query.slot, query.value);
 }
@@ -2411,7 +2425,7 @@ function logObserverResult(
         // failure.
         selfReports: result.selfReports,
         // Facts the speaker scope filed nowhere: a person subject (`user`,
-        // `user:<id>`, a speaker's name) in a turn that keeps the speaker
+        // `user:<id>`, `you`, a speaker's name) in a turn that keeps the speaker
         // rule, another person's key in a team agent's member turn
         // (TASK-1091, TASK-1146, TASK-1204). 0 in a private turn.
         // Informational: the rule working, not a failure.

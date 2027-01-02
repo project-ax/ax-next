@@ -1227,7 +1227,7 @@ describe('a run another plugin refuses is not captured (TASK-908)', () => {
     const h = await withLlm(() => reply(extraction([fact()])));
     h.bus.subscribe<MemoryPreCapturePayload>('memory:pre-capture', 'test-garbled', async (_ctx, payload) => ({
       ...payload,
-      speakerNames: ['Vinay Pulim', 7] as unknown as string[],
+      speakerNames: ['Dana Quillfern', 7] as unknown as string[],
     }));
 
     await chatEnd(h);
@@ -1237,7 +1237,7 @@ describe('a run another plugin refuses is not captured (TASK-908)', () => {
     const failures = eventsNamed(h.logs, OBSERVER_FAILED_EVENT);
     expect(failures.map((e) => [e.level, e.bindings.reason])).toEqual([['warn', 'observer-threw']]);
     expect(failures[0]?.bindings).toMatchObject({ code: 'invalid-return' });
-    expect(JSON.stringify(failures[0])).not.toContain('Pulim');
+    expect(JSON.stringify(failures[0])).not.toContain('Quillfern');
     // Not a refusal: nobody refused, memory couldn't read the answer.
     expect(eventsNamed(h.logs, CAPTURE_REFUSED_EVENT)).toEqual([]);
   });
