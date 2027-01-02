@@ -438,7 +438,7 @@ const NO_RECEIPTS_DEGRADATION =
   'no recall receipts are kept, so an answer shows no "used memories" and memory:recall-receipts reads empty, and the agent cannot forget or correct a memory when asked; memory_recall itself is unaffected';
 
 const NO_NOTES_DEGRADATION =
-  'forgotten memories stay hidden in the database instead of being erased after 30 days';
+  'forgotten memories stay hidden in the database instead of being erased after 30 days, and what "Forget all of" took away can be learned again';
 
 const NO_PAGES_DEGRADATION = "the Memory page can't sort: it says so, and search still finds everything";
 

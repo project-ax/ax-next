@@ -40,8 +40,35 @@ stays for good, hidden, and so does its sentence on the Memory page.
 An Undo during a sweep wins. We leave that agent for the next one. The memory
 stays, and its sentence on the Memory page is written again.
 
-Deleting an agent removes its notes, their key, its snapshots, its Memory pages
-and its `/memory` folder right away.
+Deleting an agent removes its notes, the names it holds back, their key, its
+snapshots, its Memory pages and its `/memory` folder right away.
+
+## After "Forget all of"
+
+When someone presses "Forget all of" on the Memory page, the agent also stops
+noting anything new that mentions that thing. We look for its name and its short
+form ("Harrowgate" for "Harrowgate Foods") in the whole memory. What doesn't say
+the name is still learned, for instance a note about a contact there. What a
+person types on the page is always saved.
+
+It ends with Undo, with "Remember again", or when the agent asks and the person
+says yes. The 30 days don't end it. A yes counts for all of the thing, not just
+for the one memory it was about.
+
+Three things people may ask about:
+
+- **"Why does it say it can't save this here?"** Only someone who may change the
+  memory hears that something was forgotten, and only in a private chat. In a
+  channel, in a scheduled task, to people from outside, and to a member who
+  isn't an owner, the agent says it can't be saved from this conversation. An
+  owner can say yes in a private chat, or press Undo or "Remember again" on the
+  page.
+- **"It said it didn't work, and now the agent learns nothing about it."** If the
+  press fails halfway and some of the memories are gone, the name stays held
+  back. "Remember again" on any of them ends that.
+- **"I pressed it by mistake, weeks ago."** After 30 days the memories are erased
+  and the page has nothing left to press. Telling the agent to remember something
+  about it, and then saying yes, ends it.
 
 ## If cleaning up after a deleted agent fails
 
@@ -52,7 +79,7 @@ Remove by hand whatever that agent still has:
 
 | Stage | What to remove |
 | --- | --- |
-| `deleted-notes` | the stored keys starting `memory:forgotten:<agent id>:`, and `memory:forgotten-key:<agent id>` |
+| `deleted-notes` | the stored keys starting `memory:forgotten:<agent id>:` or `memory:held:<agent id>:`, and `memory:forgotten-key:<agent id>` |
 | `deleted-receipts` | the stored keys starting `memory:recall-receipts:` whose value has that `agentId` |
 | `deleted-changes` | the stored keys starting `memory:changes:` whose value has that `agentId` |
 | `deleted-pages` | the stored key `memory:pages:<agent id>` |
@@ -78,27 +105,39 @@ node -e 'console.log(require("crypto").createHash("sha256").update(JSON.stringif
   id), and keyed hashes of who it was about and of its words. The words
   themselves are not kept. The note stops us learning the same thing again from
   a later chat.
+- **Names that are held back**, after "Forget all of". Keyed hashes of them, and
+  the ids of the memories that went. Not the names themselves.
 
 A hash is not magic. Someone who has both the database and
-`AX_CREDENTIALS_KEY` could still guess common words and check their guesses.
+`AX_CREDENTIALS_KEY` could still guess common words and names, and check their
+guesses.
 
 ## If `AX_CREDENTIALS_KEY` is lost or changed
 
-Each agent with notes has its own key for them, sealed with
-`AX_CREDENTIALS_KEY`. If we can't open that key, then for that agent:
+Each agent with notes or with names it holds back has its own key for them,
+sealed with `AX_CREDENTIALS_KEY`. If we can't open that key, then for that agent:
 
-- the pass that learns after a chat can learn forgotten things again;
+- the pass that learns after a chat can learn forgotten things again. But if the
+  agent holds names back, it learns nothing at all after a chat, and goes on
+  where it stopped once the key is there again;
 - the agent saves no notes of its own;
+- "Forget all of" fails, and forgets nothing;
 - nothing more is erased.
 
-What a person asks for still works: saving, fixing, forgetting and Undo.
+What a person asks for still works: saving, fixing, "Forget this" and Undo.
 
 So whoever changes `AX_CREDENTIALS_KEY` also encrypts the values stored under
 `memory:forgotten-key:` again with the new key.
 
 If the old key is gone, those values can't be opened by anyone. Delete them,
-and delete the values under `memory:forgotten:` as well. The notes are lost
-with them, so those agents can learn old forgotten things again.
+and delete the values under `memory:forgotten:` and `memory:held:` as well. The
+notes and the held names are lost with them, so those agents can learn old
+forgotten things again.
+
+Until the values under `memory:held:<agent id>:` are gone, that agent learns
+nothing after a chat. Within 30 days the person can do it: Undo or "Remember
+again" works without the key, and lets go of the name. After that, only deleting
+them helps.
 
 ## Going back to the release before this one
 
@@ -110,7 +149,11 @@ The older version works with the same data, but it knows nothing of the erase:
 - an older value can come back. If the row that ended it was erased, and the one
   after that is then forgotten, the older version opens it again. It stays open
   when this release returns;
-- the text sessions were started with is kept again until the agent is deleted.
+- the text sessions were started with is kept again until the agent is deleted;
+- it doesn't know the names that "Forget all of" holds back, so an agent can
+  learn about those things again. They count again when this release returns;
+- an agent deleted meanwhile leaves its held names behind. Delete the stored keys
+  starting `memory:held:<agent id>:` by hand.
 
 What was erased stays erased.
 
@@ -139,7 +182,8 @@ cases, also after this release returns:
 | `memory_erase_failed` | error | Something stopped: `stage` and the error's name. The next sweep tries again (for a deleted agent, see above). |
 | `memory_erase_unavailable` | warn | This host can't erase: `missing` names what it lacks. Forgotten memories stay hidden in the database. Logged at every sweep. |
 | `memory_erase_agent_deleted_ignored` | warn | We were told an agent was deleted, but not which one. Nothing was removed. |
-| `memory_forgotten_note_unreadable` | warn | A stored note could not be read and was skipped. |
+| `memory_forgotten_note_unreadable` | warn | A stored note or held name could not be read and was skipped. |
+| `memory_held_lift_failed` | warn | A held name should have gone, after a yes or a press that failed, and couldn't. It stays held. After a press that failed: press again, then Undo. |
 | `memory_pages_unreadable` | warn | Nobody could read an agent's stored Memory pages, so the sweep deleted them: `agentId` and `code`. They are made again. After a release that stores them differently, expect one for each agent that had something to erase. |
 | `session_postgres_start_texts_emptied` | info | The text that old sessions were started with is gone: `sessions` says how many. |
 | `session_postgres_empty_start_texts_failed` | error | That stopped, with the error's code. The next day tries again. |

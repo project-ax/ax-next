@@ -407,10 +407,10 @@ it also needs, at minimum (each is in-process today and says so at its site):
   - @ax/memory's record of what the agent asked about before a forgotten
     memory comes back (ask-first.ts): an answer that reaches a replica that
     never asked is no answer, and the agent asks again.
-  - @ax/memory's daily erase of forgotten memories (erase.ts) and the key it
-    makes for an agent's notes (forgotten-notes.ts `makeKey`): two replicas
-    could sweep at once and each make a key, and the notes made with the one
-    that was not kept would match nothing. Two sweeps at once can also take
+  - @ax/memory's daily erase of forgotten memories (erase.ts), and the key that
+    it or "Forget all of" makes for an agent (forgotten-notes.ts `makeKey`):
+    two replicas could each make a key, and the notes and held names made with
+    the one that was not kept would match nothing. Two sweeps at once can also take
     back each other's note and leave a row gone without one.
   - @ax/memory's page sorting (pages-worker.ts): one pass per agent and per
     person, and the calls a person has left today, are kept in the process,

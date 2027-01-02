@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
 import * as fs from 'node:fs';
 import * as fsp from 'node:fs/promises';
 import * as os from 'node:os';
@@ -3141,6 +3141,61 @@ describe('@ax/preset-memory canary: the agent asks before a forgotten memory com
       { kind: 'fixed', before: [{ value: 'Marrowgate' }], after: { value: 'Quillfern' } },
     ]);
   }, 120_000);
+
+  it('everything about one thing: not learned from the chats after it, until they say yes', async () => {
+    const agentId = await newAgent('Yarrow');
+    sortedAgentId = agentId;
+    onTestFinished(() => {
+      sortedAgentId = '';
+      llmFacts = [];
+    });
+    const { newChat, memory, talkIn } = chatsWith(agentId);
+    for (const [about, relation, value] of [['Fellside', 'renewal', 'in March'], ['Harrow', 'contact', 'Priya']]) {
+      expect((await memory('remember', { about, relation, value })).status).toBe(200);
+    }
+    const fellside = await vi.waitFor(
+      async () => {
+        const { json } = await apiJson('GET', `/api/workspace/agents/${agentId}/memory/pages`, ALICE);
+        const { sorting, topics } = json as unknown as MemoryPagesOutput;
+        expect(sorting).toBe('idle');
+        return topics[0]!.things.find(({ name }) => name === 'Fellside')!;
+      },
+      { timeout: 30_000, interval: 50 },
+    );
+    /** A chat of one message, and what the pass after it takes from that. */
+    const learn = async (said: string, ...facts: Array<[relation: string, value: string]>) => {
+      const chat = await newChat();
+      const { say } = talkIn(chat);
+      await say('user', said);
+      await say('assistant', 'Good to know.');
+      llmFacts = facts.map(([predicate, object]) => ({ subject: 'user', predicate, object, validStart: '2023-01-15T00:00:00Z' }));
+      await bus.fire('chat:end', chat.ctx, { outcome: { kind: 'complete', messages: [] } });
+      await settleObserver();
+      return factRows(agentId);
+    };
+
+    expect((await memory('forget-thing', { thing: fellside.id })).status).toBe(200);
+    const learned = await learn('I meet Fellside on Thursday, and Rex has to come.', ['has meeting with', 'Fellside on Thursday'], ['has pet', 'a dog named Rex']);
+    expect(learned).toContain('a dog named Rex');
+    expect(learned).not.toContain('Fellside on Thursday');
+
+    const { ctx, conversationId } = await newChat();
+    const { say, askAndHear } = talkIn({ ctx, conversationId });
+    await say('user', 'Remember that the Fellside renewal is in May.');
+    const note = () =>
+      bus.call('tool:execute:memory_note', ctx, { input: { about: 'Fellside', relation: 'renewal', value: 'in May', asked: true } });
+    expect(await note()).toMatchObject({
+      ok: false,
+      error: 'forbidden',
+      message: expect.stringContaining('The person had everything about this forgotten. Ask them whether you may remember things about it again.'),
+    });
+    expect(await factRows(agentId)).not.toContain('in May');
+    await askAndHear('You had me forget all of Fellside. Shall I remember this, and new things about it?', 'Yes, please.');
+    expect(await note()).toMatchObject({ ok: true });
+    expect(await factRows(agentId)).toContain('in May');
+
+    expect(await learn('I meet Fellside on Friday.', ['has meeting with', 'Fellside on Friday'])).toContain('Fellside on Friday');
+  }, 120_000);
 });
 
 describe('@ax/preset-memory canary: a forgotten memory is gone after 30 days', () => {
@@ -3305,14 +3360,18 @@ describe('@ax/preset-memory canary: a forgotten memory is gone after 30 days', (
     expect(await sweepOn(31)).toMatchObject({ erased: 2, failed: 0 });
     // And a second Forget, still inside its 30 days, a list of changes that holds words.
     for (const forgetMore of thenForgetMore) await forgetMore();
-    for (const agentId of [gone, stays]) await chatsWith(agentId).givenToANewChat();
+    for (const agentId of [gone, stays]) {
+      await chatsWith(agentId).givenToANewChat();
+      // As "Forget all of" on the Memory page leaves it.
+      await bus.call('storage:set', ctxFor(agentId, ALICE), { key: `memory:held:${agentId}:x`, value: new TextEncoder().encode('{}') });
+    }
     /** The keys that are one agent's, by name or by what they hold. */
     const keysOf = async (agentId: string) =>
       (await storedForMemory())
         .filter(({ key, text }) => key.includes(agentId) || text.includes(`"agentId":"${agentId}"`))
         .map(({ key }) => key)
         .sort();
-    const kinds = ['memory:forgotten:', 'memory:forgotten-key:', 'memory:recall-receipts:', 'memory:changes:'];
+    const kinds = ['memory:forgotten:', 'memory:forgotten-key:', 'memory:held:', 'memory:recall-receipts:', 'memory:changes:'];
     for (const agentId of [gone, stays]) {
       const keys = await keysOf(agentId);
       for (const kind of kinds) expect(keys.some((key) => key.startsWith(kind))).toBe(true);
