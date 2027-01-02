@@ -15,17 +15,19 @@ const setup = (opts?: { ignoresCase?: boolean }) => {
   const ctxFor = (agentId: string) => makeAgentContext({ sessionId: 's', agentId, userId: 'u-1', logger: capturingLogger(logs) });
   const ctx = ctxFor('agent-1');
   const names = (name: string) => namesOf({ name, gone: [], stays: [], headings: [] });
-  const forget = (name: string, ids: string[], c = ctx) => hold(bus, c, ids, names(name));
-  const isHeld = async (value: string, c = ctx) => ((await readHolds(bus, c))?.over({ about: 'user:u-1', relation: 'said', value }) ?? []).length > 0;
+  const forget = (name: string, ids: string[], c = ctx, people: string[] = []) => hold(bus, c, ids, names(name), people);
+  const isHeld = async (value: string, c = ctx) => ((await readHolds(bus, c, SHARED))?.over({ about: 'user:u-1', relation: 'said', value }) ?? []).length > 0;
   const keys = () => [...store.values.keys()].filter((key) => key.startsWith('memory:held:'));
   return { bus, logs, store, ctx, ctxFor, forget, isHeld, keys };
 };
+/** Agents whose memory several people share. */
+const SHARED = { visibility: 'team' } as const;
 const saying = (value: string) => ({ about: 'user:u-1', relation: 'said', value });
 
 describe('what "Forget all of" leaves', () => {
   it('holds what names the thing, for this agent, and keeps no readable name', async () => {
     const env = setup();
-    expect(await readHolds(env.bus, env.ctx)).toBeUndefined();
+    expect(await readHolds(env.bus, env.ctx, SHARED)).toBeUndefined();
     await env.forget('Harrowgate Foods', ['m1', 'm2']);
     expect(await env.isHeld('Harrowgate on Thursday')).toBe(true);
     expect(await env.isHeld('lunch on Thursday')).toBe(false);
@@ -36,8 +38,29 @@ describe('what "Forget all of" leaves', () => {
     const [key] = env.keys();
     expect(key).toMatch(/^memory:held:agent-1:[0-9a-f-]{36}$/);
     const kept = JSON.parse(Buffer.from(env.store.values.get(key!)!).toString('utf8'));
-    expect(kept).toEqual({ v: 1, ids: ['m1', 'm2'], capital: [expect.any(String)], any: [expect.any(String)], most: 2 });
+    expect(kept).toEqual({ v: 1, ids: ['m1', 'm2'], capital: [expect.any(String)], any: [expect.any(String)], people: [], most: 2 });
     expect(JSON.stringify(kept)).not.toMatch(/harrowgate|food/i);
+  });
+
+  it('a person: what is filed under their key, and nothing that only looks like it', async () => {
+    const env = setup();
+    await env.forget('The', ['m1'], env.ctx, ['user:u-9']);
+    // And a heading that is written like somebody's key.
+    await env.forget('user:u-8', ['m2']);
+    const is = async (about: string, value = 'tea', access: { visibility: 'personal' | 'team' } = SHARED) =>
+      (await readHolds(env.bus, env.ctx, access))!.over({ about, relation: 'likes', value }).length > 0;
+    expect(await is('user:u-9')).toBe(true);
+    for (const about of ['user:u-1', 'user:u-90', 'user_u_9', 'u-9', 'user', 'User:u-9', 'user:']) expect(await is(about)).toBe(false);
+    for (const value of ['user:u-9', 'user u 9', 'u-9']) expect(await is('user:u-1', value)).toBe(false);
+    expect(await is('user:u-8')).toBe(false);
+    // Nobody shares the agent.
+    expect(await is('user:u-9', 'tea', { visibility: 'personal' })).toBe(false);
+    expect(await is('user:u-1', 'user:u-8', { visibility: 'personal' })).toBe(true);
+    expect([...env.store.values].map(([key, value]) => key + Buffer.from(value).toString('latin1')).join()).not.toMatch(/u-9/);
+    await liftAsked(env.bus, env.ctx, { visibility: 'personal' }, { about: 'user:u-9', relation: 'likes', value: 'tea' });
+    expect(await is('user:u-9')).toBe(true);
+    await liftAsked(env.bus, env.ctx, SHARED, { about: 'user:u-9', relation: 'likes', value: 'tea' });
+    expect(await is('user:u-9')).toBe(false);
   });
 
   it('a name of 64 words, the longest there is', async () => {
@@ -53,8 +76,8 @@ describe('what "Forget all of" leaves', () => {
     const env = setup();
     await env.forget('The', ['m1']);
     expect(env.store.values.size).toBe(0);
-    expect(await hold(new HookBus(), env.ctx, ['m1'], namesOf({ name: 'Orbell', gone: [], stays: [], headings: [] }))).toBeUndefined();
-    expect(await readHolds(new HookBus(), env.ctx)).toBeUndefined();
+    expect(await hold(new HookBus(), env.ctx, ['m1'], namesOf({ name: 'Orbell', gone: [], stays: [], headings: [] }), [])).toBeUndefined();
+    expect(await readHolds(new HookBus(), env.ctx, SHARED)).toBeUndefined();
   });
 
   it('a short name and a long one that are both held: each counts as it would alone', async () => {
@@ -85,9 +108,9 @@ describe('what "Forget all of" leaves', () => {
     await env.forget('Orbell', ['m2']);
     await env.forget('Vexley Marine', ['m3']);
     const held = async () => Promise.all(['Harrowgate', 'Orbell', 'Vexley'].map((value) => env.isHeld(value)));
-    await liftAsked(env.bus, env.ctx, saying('Harrowgate and Orbell merge'), saying('Harrowgate renews'));
+    await liftAsked(env.bus, env.ctx, SHARED, saying('Harrowgate and Orbell merge'), saying('Harrowgate renews'));
     expect(await held()).toEqual([true, false, true]);
-    await liftAsked(env.bus, env.ctx, saying('Harrowgate and Orbell merge'));
+    await liftAsked(env.bus, env.ctx, SHARED, saying('Harrowgate and Orbell merge'));
     expect(await held()).toEqual([false, false, true]);
   });
 
@@ -96,21 +119,21 @@ describe('what "Forget all of" leaves', () => {
     await env.forget('Orbell', ['m1']);
     env.store.values.delete('memory:forgotten-key:agent-1');
     await expect(env.forget('Harrowgate Foods', ['m2'])).rejects.toThrow('no key for them');
-    await expect(readHolds(env.bus, env.ctx)).rejects.toThrow('no key for them');
+    await expect(readHolds(env.bus, env.ctx, SHARED)).rejects.toThrow('no key for them');
     expect(env.keys()).toHaveLength(1);
     expect(env.store.values.has('memory:forgotten-key:agent-1')).toBe(false);
     // An Undo needs no key.
     await liftForRows(env.bus, env.ctx, new Set(['m1']));
-    expect(await readHolds(env.bus, env.ctx)).toBeUndefined();
+    expect(await readHolds(env.bus, env.ctx, SHARED)).toBeUndefined();
   });
 
   it('nobody can tell when it cannot be read: it throws', async () => {
     const env = setup();
     await env.forget('Orbell', ['m1']);
     env.store.broken.decrypt = true;
-    await expect(readHolds(env.bus, env.ctx)).rejects.toThrow();
+    await expect(readHolds(env.bus, env.ctx, SHARED)).rejects.toThrow();
     env.store.broken.list = true;
-    await expect(readHolds(env.bus, env.ctx)).rejects.toThrow('storage unavailable');
+    await expect(readHolds(env.bus, env.ctx, SHARED)).rejects.toThrow('storage unavailable');
   });
 
   it('a second press that saw no key, and then what the first one left, goes on with the key that is there now', async () => {
@@ -135,7 +158,7 @@ describe('what "Forget all of" leaves', () => {
     for (const hook of ['storage:get', 'storage:list-prefix', 'storage:delete']) {
       bare.registerService(hook, 'test', (c, input) => env.bus.call(hook, c, input));
     }
-    await expect(readHolds(bare, env.ctx)).rejects.toThrow('envelope-decrypt');
+    await expect(readHolds(bare, env.ctx, SHARED)).rejects.toThrow('envelope-decrypt');
     await liftForRows(bare, env.ctx, new Set(['m1']));
     expect(env.keys()).toEqual([]);
   });
@@ -169,7 +192,7 @@ describe('what "Forget all of" leaves', () => {
       return real(name, c, input);
     });
     await takeBack!();
-    await liftAsked(env.bus, env.ctx, saying('Orbell'));
+    await liftAsked(env.bus, env.ctx, SHARED, saying('Orbell'));
     expect(await env.isHeld('Orbell')).toBe(true);
     expect(eventsNamed(env.logs, 'memory_held_lift_failed')).toHaveLength(2);
     expect(inspect(env.logs, { depth: null, showHidden: true })).not.toMatch(/orbell/i);
@@ -215,7 +238,7 @@ describe('what "Forget all of" leaves', () => {
       const name = Array.from({ length: 30 }, (_, k) => letters[(k * (1 + (i % 11)) + i) % letters.length]).join(' ');
       await env.forget(name, [`m${i}`]);
     }
-    const held = (await readHolds(env.bus, env.ctx))!;
+    const held = (await readHolds(env.bus, env.ctx, SHARED))!;
     const value = Array.from({ length: 2730 }, (_, i) => (i % 900).toString(36).padStart(2, '0')).join(' ');
     const began = process.cpuUsage();
     expect(held.over(saying(value))).toEqual([]);

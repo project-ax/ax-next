@@ -6,7 +6,7 @@ import { notInUse, rejectPrivilegeFields, requireNonEmptyString } from './checks
 import { KEEP_FORGOTTEN_DAYS } from './erase.js';
 import type { ExportFact } from './export-render.js';
 import { readAllRows } from './facts-scan.js';
-import { isSomeone, namesOf } from './held-names.js';
+import { calledAs, namesOf, peopleOf, type NamedThing } from './held-names.js';
 import { hold, LIFT_FAILED_EVENT } from './holds.js';
 import { STORAGE_GET_HOOK, STORAGE_SET_HOOK } from './incremental.js';
 import { subjectTexts } from './member-names.js';
@@ -244,17 +244,19 @@ export function registerMemoryPages(bus: HookBus, worker: PagesWorker, changes: 
     if (thing === undefined || shown(thing, rows) === undefined) {
       throw notInUse(MEMORY_FORGET_THING_HOOK, 'thing must be one that is on the page');
     }
-    const its = openIn([...allIn(thing), ...onlyAbout(thing, doc, rows)], rows);
+    // As everybody sees them: for an owner who forgets themselves their key must not be "you".
+    const labels = await liveLabels(bus, ctx, access, rows);
+    const its = openIn([...allIn(thing), ...onlyAbout(thing, doc, rows, labels)], rows);
     const waiting = new Set([...openIn(waitingWith(thing, doc, rows), rows)].filter((one) => !its.has(one)));
     const all = (ids: Iterable<string>): ExportFact[] => [...ids].map((one) => rows.all.get(one)!);
-    const names = namesOf({
+    const named: NamedThing = {
       name: thing.name,
       gone: all(its),
       stays: all([...rows.live].filter((one) => !its.has(one))),
       headings: doc.things.flatMap((one) => (one === thing || one.name === '' ? [] : [one.name])),
-    });
+    };
     // Before anything is forgotten: what can't be kept away must not look as if it was.
-    const takeBack = await hold(bus, ctx, [...its], names);
+    const takeBack = await hold(bus, ctx, [...its], namesOf(named), peopleOf(named, labels));
     try {
       // First, and not in the entry of the thing: if it belongs to another one, its own line in Recently forgotten says that it went.
       const others = waiting.size === 0 ? [] : await forgetRows(ctx, access, [...waiting], replacedBy(waiting, rows));
@@ -325,19 +327,19 @@ const slotKey = ({ about, slot }: ExportFact): string => JSON.stringify([about, 
  * That is also what is still to be sorted: the next pass would put the thing
  * back on the page with it. Only what the name says counts. A thing knows
  * something about its contacts too, and what else is known about them isn't
- * its own: nobody would notice that it went. For the same reason a person or
- * the agent is never such a subject.
+ * its own: nobody would notice that it went. For the same reason whoever speaks
+ * or the agent is never such a subject. A colleague is, by their name.
  */
-function onlyAbout(thing: PageThing, doc: PagesDoc, rows: PageRows): string[] {
+function onlyAbout(thing: PageThing, doc: PagesDoc, rows: PageRows, labels: ReadonlyMap<string, string>): string[] {
   const subjects = (ids: readonly string[]): Set<string> => new Set(ids.flatMap((id) => rows.all.get(id)?.about ?? []));
   // Without a name a thing only keeps what was forgotten, and what is for search only until it has another thing.
   const others = doc.things.filter((one) => one !== thing && one.name !== '');
   const elsewhere = subjects(placesIn({ ...doc, things: others }));
-  const its = new Set(
-    [...subjects(allIn(thing))].filter(
-      (about) => isCalledBy(thing.name, about) && !elsewhere.has(about) && !isSomeone(about),
-    ),
-  );
+  const isItsOwn = (about: string): boolean => {
+    const called = calledAs(about, labels);
+    return called !== undefined && isCalledBy(thing.name, called) && !elsewhere.has(about);
+  };
+  const its = new Set([...subjects(allIn(thing))].filter(isItsOwn));
   return [...rows.live].filter((id) => its.has(rows.all.get(id)!.about));
 }
 

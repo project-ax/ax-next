@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 
 import { audienceOf, faultLogFields, isAttendedTurn, type AgentContext, type HookBus } from '@ax/core';
 
+import type { MemoryAccess } from './access.js';
 import {
   canKeepNotes,
   heldPrefix,
@@ -14,14 +15,15 @@ import {
 } from './forgotten-notes.js';
 import { hideNames, MOST_WORDS, piecesOf, saysAName, type HeldName, type HiddenNames } from './held-names.js';
 import { STORAGE_SET_HOOK } from './incremental.js';
+import { memberKeyId } from './member-names.js';
 import { STORAGE_DELETE_HOOK, STORAGE_LIST_PREFIX_HOOK } from './snapshots.js';
 import type { TwinCandidate } from './twins.js';
 
 /**
  * What "Forget all of" leaves, so that nothing new that names the thing is noted until the person asks for it.
  *
- * One document per press: the ids it forgot, and the thing's names as keyed hashes. Never a name itself, because this
- * stays when the memories are erased. An Undo takes it back, and so does a yes to the agent's question.
+ * One document per press: the ids it forgot, and keyed hashes of the thing's names and of the people it is. Never a name
+ * or an account's id itself, because this stays when the memories are erased. An Undo takes it back, and so does a yes to the agent's question.
  *
  * Nothing here logs a name, a hash or a memory's text.
  */
@@ -32,6 +34,8 @@ const STORED_VERSION = 1;
 
 interface StoredHold extends HiddenNames {
   ids: string[];
+  /** Whose own memories are held: what stands in `about` there, hidden. */
+  people: string[];
 }
 
 function toHold(bytes: Uint8Array): StoredHold | undefined {
@@ -42,11 +46,11 @@ function toHold(bytes: Uint8Array): StoredHold | undefined {
     return undefined;
   }
   const kept = (raw ?? {}) as Record<string, unknown>;
-  const [ids, capital, any] = [strings(kept.ids), strings(kept.capital), strings(kept.any)];
+  const [ids, capital, any, people] = [kept.ids, kept.capital, kept.any, kept.people].map(strings);
   const most = Number.isSafeInteger(kept.most) ? (kept.most as number) : 0;
-  if (kept.v !== STORED_VERSION || ids === undefined || capital === undefined || any === undefined) return undefined;
+  if (kept.v !== STORED_VERSION || !ids || !capital || !any || !people) return undefined;
   if (most < 1 || most > MOST_WORDS) return undefined;
-  return { ids, capital, any, most };
+  return { ids, capital, any, people, most };
 }
 
 /** What is kept for this agent, by key. One that can't be read is left out, so that it doesn't take the others along. */
@@ -78,8 +82,8 @@ async function liftIfPossible(bus: HookBus, ctx: AgentContext, find: () => Promi
 }
 
 /**
- * From now on nothing new that says one of these names is noted. Call it before the memories `ids` are forgotten: when
- * it throws, nothing may be forgotten either. Answers how to take it back, which never rejects, or `undefined` when
+ * From now on nothing new that says one of these names is noted, nor what is filed under the keys in `people`. Call it
+ * before the memories `ids` are forgotten: when it throws, nothing may be forgotten either. Answers how to take it back, which never rejects, or `undefined` when
  * nothing is held.
  */
 export async function hold(
@@ -87,10 +91,12 @@ export async function hold(
   ctx: AgentContext,
   ids: readonly string[],
   names: readonly HeldName[],
+  people: readonly string[],
 ): Promise<(() => Promise<void>) | undefined> {
-  if (names.length === 0 || !canKeepNotes(bus)) return undefined;
+  if (names.length + people.length === 0 || !canKeepNotes(bus)) return undefined;
   const key = `${heldPrefix(ctx.agentId)}${randomUUID()}`;
-  const kept = { v: STORED_VERSION, ids, ...hideNames(names, await keyForNotes(bus, ctx)) };
+  const hide = await keyForNotes(bus, ctx);
+  const kept = { v: STORED_VERSION, ids, ...hideNames(names, hide), people: people.map((about) => hide('person', about)) };
   const takeBack = (): Promise<void> => liftIfPossible(bus, ctx, async () => [key]);
   try {
     await bus.call(STORAGE_SET_HOOK, ctx, { key, value: new TextEncoder().encode(JSON.stringify(kept)) });
@@ -113,8 +119,15 @@ export interface Holds {
   over(memory: TwinCandidate): string[];
 }
 
-/** `undefined` when nothing is held. Throws when nobody can tell. */
-export async function readHolds(bus: HookBus, ctx: AgentContext): Promise<Holds | undefined> {
+/**
+ * `undefined` when nothing is held. Throws when nobody can tell. People count only while the agent is shared: where one
+ * person uses it alone, it would learn nothing that they say of themselves.
+ */
+export async function readHolds(
+  bus: HookBus,
+  ctx: AgentContext,
+  { visibility }: Pick<MemoryAccess, 'visibility'>,
+): Promise<Holds | undefined> {
   const holds = await storedHolds(bus, ctx);
   if (holds.size === 0) return undefined;
   const hide = await hideFor(bus, ctx, { create: false });
@@ -123,7 +136,10 @@ export async function readHolds(bus: HookBus, ctx: AgentContext): Promise<Holds 
   return {
     over: (memory) => {
       const pieces = piecesOf(memory, most, hide);
-      return [...holds].filter(([, names]) => saysAName(pieces, names)).map(([key]) => key);
+      const isTheirs = visibility === 'team' && memberKeyId(memory.about) !== undefined;
+      const person = isTheirs ? hide('person', memory.about) : undefined;
+      const isOver = (one: StoredHold): boolean => saysAName(pieces, one) || (person !== undefined && one.people.includes(person));
+      return [...holds].filter(([, one]) => isOver(one)).map(([key]) => key);
     },
   };
 }
@@ -142,9 +158,15 @@ export function othersMayHear(ctx: Pick<AgentContext, 'audience' | 'source'>): b
  * doesn't count: with another capital it can name one thing more ("in full Bloom"). Nor does what `old` names, the
  * memory that it corrects: that needed no yes, and they may have said no.
  */
-export async function liftAsked(bus: HookBus, ctx: AgentContext, question: TwinCandidate, old?: TwinCandidate): Promise<void> {
+export async function liftAsked(
+  bus: HookBus,
+  ctx: AgentContext,
+  access: Pick<MemoryAccess, 'visibility'>,
+  question: TwinCandidate,
+  old?: TwinCandidate,
+): Promise<void> {
   await liftIfPossible(bus, ctx, async () => {
-    const held = await readHolds(bus, ctx);
+    const held = await readHolds(bus, ctx, access);
     const free = new Set(old === undefined ? [] : held?.over(old));
     return (held?.over(question) ?? []).filter((key) => !free.has(key));
   });

@@ -1,5 +1,5 @@
 import { isPersonSubject, nameWords, readsAsSpeaker } from './audience.js';
-import { BLANKS } from './member-names.js';
+import { BLANKS, TEAMMATE_TEXT } from './member-names.js';
 import { isCalledBy, SMALL_WORDS } from './pages-names.js';
 import { asSeenOnOneLine } from './render.js';
 import { isAgentSubject } from './self-report.js';
@@ -140,13 +140,39 @@ const isTheirOwn = (word: string, labels: readonly string[], memories: readonly 
   labels.some((about) => plainWords(about).join(' ') === `${SPEAKER_SUBJECT} ${word}`) &&
   !memories.some(({ value }) => wordsIn(value).slice(1).some((one) => one.word === word && one.hasCapital));
 
+/**
+ * What a subject is called. A colleague's key (`user:<id>`) goes by their name (`labels`, from `liveLabels`), whoever
+ * looks. Nothing for the agent, for whoever speaks, and for somebody whose name nobody knows now.
+ */
+export function calledAs(about: string, labels: ReadonlyMap<string, string>): string | undefined {
+  if (!isSomeone(about)) return about;
+  const name = labels.get(about);
+  return name === TEAMMATE_TEXT ? undefined : name;
+}
+
+/** The words of the other headings. Not of one that has all of this name in it: beside "Harrowgate renewal", "Harrowgate" still counts. */
+const otherNames = (whole: readonly Word[], headings: readonly string[]): string[][] =>
+  headings.map(plainWords).filter((other) => !standsIn(withoutS(whole), other));
+
+/**
+ * The keys of the people that the thing is called by. What they say about themselves is filed there and has no name in
+ * it, though the page shows one.
+ */
+export function peopleOf({ name, gone, headings }: NamedThing, labels: ReadonlyMap<string, string>): string[] {
+  const others = otherNames(wordsIn(name), headings);
+  return [...new Set(gone.map(({ about }) => about).filter(isSomeone))].filter((about) => {
+    const called = calledAs(about, labels);
+    return called !== undefined && isCalledBy(asRead(name), called) && !others.some((other) => standsIn(plainWords(called), other));
+  });
+}
+
 /** All that the thing is called: its name, the labels of its memories that say it, and its first word or so. */
 export function namesOf({ name: written, gone, stays, headings }: NamedThing): HeldName[] {
   const name = asRead(written);
   const whole = wordsIn(name);
   if (whole.length > MOST_WORDS || whole.every(({ word }) => SMALL_WORDS.has(word))) return [];
   const labels = gone.flatMap(({ about }) => (isSomeone(about) ? [] : bothWays(about)));
-  const others = headings.map(plainWords).filter((other) => !standsIn(withoutS(whole), other));
+  const others = otherNames(whole, headings);
   const small = writtenSmall([...gone, ...stays]);
   const isAName = ({ word, full }: Word): boolean =>
     /^(?:\p{L}\p{M}*){2,}$/u.test(word) && !SHARED.has(full) && ![SMALL_WORDS, TITLES, small].some((words) => words.has(word));

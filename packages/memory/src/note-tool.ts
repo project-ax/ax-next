@@ -477,11 +477,11 @@ export async function registerMemoryNote(
         let erased: Forgotten | undefined;
         // For a thing forgotten as a whole no yes counts where others may hear.
         const othersHear = othersMayHear(ctx);
-        let held = othersHear ? await readHolds(bus, ctx) : undefined;
+        let held = othersHear ? await readHolds(bus, ctx, access) : undefined;
         if (!isTheirWish) {
           try {
             erased = await notes(ctx, access);
-            if (!othersHear) held = await readHolds(bus, ctx);
+            if (!othersHear) held = await readHolds(bus, ctx, access);
           } catch (err) {
             if (!asked) throw err;
             askFirst.refused(ctx, note);
@@ -510,7 +510,7 @@ export async function registerMemoryNote(
           throw new NoteInputError(isAskedAbout ? ASKED_ABOUT_ANOTHER_MESSAGE : ASK_FIRST.everything, 'forbidden');
         }
         // They said yes to the thing, whatever becomes of this note: memory can say it already.
-        if (asked && isAnswered && !othersHear) await liftAsked(bus, ctx, question);
+        if (asked && isAnswered && !othersHear) await liftAsked(bus, ctx, access, question);
         const isAgain = (why: 'forgotten' | 'neverRight', shown: InUse['shown'], yes: InUse['answered']): boolean =>
           saysGoneAgain(why, note, rows, erased, { shown, answered: yes });
         if (isAgain('forgotten', open, asked ? answered : [])) {

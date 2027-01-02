@@ -1849,7 +1849,7 @@ async function observe(
     const { readable, savable } = heedForgets(
       async () => (conversationId ? forgottenHere(bus, ctx, conversationId) : []),
       () => readAllRows(bus, ctx, access),
-      () => readHolds(bus, ctx),
+      () => readHolds(bus, ctx, access),
     );
 
     const result = await produce({

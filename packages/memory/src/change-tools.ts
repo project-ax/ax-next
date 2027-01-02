@@ -457,7 +457,7 @@ export async function registerMemoryFix(
     ) {
       // By the person, after they were asked about it: their yes counts all the same.
       const question = askFirst.answered(ctx).find((one) => saysTheSame(one, closer));
-      if (question !== undefined && !othersMayHear(ctx)) await liftAsked(bus, ctx, question, row);
+      if (question !== undefined && !othersMayHear(ctx)) await liftAsked(bus, ctx, access, question, row);
       return { ok: true, done: ALREADY_CORRECTED };
     }
     // Closed already is a refusal, unless it was this chat's own never-right
@@ -504,7 +504,7 @@ export async function registerMemoryFix(
     };
     // Where others may hear no yes counts for that, so it goes before what they said.
     const othersHear = othersMayHear(ctx);
-    if (othersHear && !shown.some((one) => saysTheSame(one, note)) && bringsIn(await readHolds(bus, ctx))) {
+    if (othersHear && !shown.some((one) => saysTheSame(one, note)) && bringsIn(await readHolds(bus, ctx, access))) {
       throw new MemoryToolRefusal(FIX, NOT_THIS_HERE_MESSAGE, 'forbidden');
     }
     if (![...inUse.shown, ...inUse.answered].some((one) => saysTheSame(one, note))) {
@@ -512,7 +512,7 @@ export async function registerMemoryFix(
       let held: Holds | undefined;
       try {
         erased = await notes(ctx, access);
-        if (!othersHear) held = await readHolds(bus, ctx);
+        if (!othersHear) held = await readHolds(bus, ctx, access);
       } catch (err) {
         askFirst.refused(ctx, note);
         const refused = toolFailure(ctx, err, 'fix', CHANGE_FAILED_EVENT, NOT_CHANGED);
@@ -543,7 +543,7 @@ export async function registerMemoryFix(
       await recordMemoryChange(bus, ctx, change);
     }
     const question = inUse.answered.find((one) => saysTheSame(one, note));
-    if (question !== undefined && !othersHear) await liftAsked(bus, ctx, question, row);
+    if (question !== undefined && !othersHear) await liftAsked(bus, ctx, access, question, row);
 
     const { about, relation } = old;
     let newId: string | undefined;

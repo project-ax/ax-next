@@ -37,6 +37,16 @@ const HARROWGATE: Fact[] = [
 ];
 const ORBELL: Fact[] = [['orbell', 'sells', 'route planning']];
 
+const PRIYA = 'user-priya';
+const PEOPLE: Record<string, string> = { [ALICE]: 'Alice Orme', [BOB]: 'Theo Marsh', [PRIYA]: 'Priya Nair' };
+const authUser = (id: string): unknown => ({ id, email: null, displayName: PEOPLE[id], isAdmin: false });
+/** Shared by Alice with Theo and Priya. */
+const A_MEMBER: MemoryHarnessOptions = { agent: { ownerUserId: ALICE, shared: true, audience: 'list', members: new Set([BOB, PRIYA]) }, authUser };
+/** And Theo owns it too. */
+const AN_OWNER: MemoryHarnessOptions = { agent: { ...A_MEMBER.agent, coOwners: [BOB] }, authUser };
+const THEO: Fact[] = [[`user:${BOB}`, 'prefers', 'short emails'], [`user:${BOB}`, 'role', 'runs the warehouse']];
+const WITH_THEO = { 'Theo Marsh': THEO, Orbell: ORBELL };
+
 interface Env {
   h: MemoryHarness;
   store: NoteStore;
@@ -217,6 +227,139 @@ describe('"Forget all of" and the chats after it', () => {
     expect([...env.store.values].map(([k, v]) => k + Buffer.from(v).toString('latin1')).join('\n')).not.toMatch(/harrowgate/i);
     await env.chat(...SAID_AGAIN);
     expect(await env.open()).toEqual(['route planning']);
+  });
+
+  describe('a colleague on a shared agent', () => {
+    /** A chat of this person's. */
+    const says = async (env: Env, id: string, ...facts: Fact[]): Promise<void> => {
+      env.speaker.id = id;
+      await env.chat(...facts);
+    };
+    /** Saved, and on no page yet when somebody presses. */
+    const pressWith = async (env: Env, name: string, unsorted: Fact[], owner = ALICE): Promise<string[]> => {
+      const { topics } = await env.h.bus.call<Record<string, never>, MemoryPagesOutput>('memory:pages', env.ctx(), {});
+      const { id: thing } = topics.flatMap(({ things }) => things).find((one) => one.name === name)!;
+      await engineRecord(env.h.bus, env.ctx(), unsorted.map(([about, relation, value]) => ({ about, relation, value, when: new Date().toISOString(), ownerUserId: ALICE })));
+      return (await env.h.bus.call<unknown, MemoryForgetThingOutput>('memory:forget-thing', env.ctx('conv-page', owner), { thing })).ids;
+    };
+    const kept = (env: Env): { ids: string[]; people: string[] } => JSON.parse(Buffer.from(env.store.values.get(env.held()[0]!)!).toString('utf8'));
+
+    it('nothing that they say of themselves is learned, and what others say of themselves is', async () => {
+      const env = await setup(WITH_THEO, A_MEMBER);
+      await env.forgetThing('Theo Marsh');
+      env.place('a flat in Porto', 'Theo Marsh');
+      await says(env, BOB, ['user', 'lives_in', 'a flat in Porto'], ['orbell', 'renews', 'in May']);
+      await says(env, ALICE, ['user', 'likes', 'green tea']);
+      await says(env, PRIYA, ['user', 'likes', 'black tea']);
+      expect(await env.open()).toEqual(['black tea', 'green tea', 'in May', 'route planning']);
+      expect(await env.headings()).not.toContain('Theo Marsh');
+    });
+
+    it('whoever presses, it is the same, also when it is themselves', async () => {
+      const env = await setup(WITH_THEO, AN_OWNER);
+      const first = await env.forgetThing('Theo Marsh', env.ctx('conv-page', ALICE));
+      const { ids, ...names } = kept(env);
+      expect(names.people).toHaveLength(1);
+      await env.undo(first);
+      expect((await env.forgetThing('Theo Marsh', env.ctx('conv-page', BOB))).sort()).toEqual(first.sort());
+      const again = kept(env);
+      expect(again).toEqual({ ...names, ids: expect.any(Array) });
+      expect(again.ids.sort()).toEqual(ids.sort());
+      await says(env, BOB, ['user', 'lives_in', 'a flat in Porto']);
+      expect(await env.open()).toEqual(['route planning']);
+    });
+
+    it.each([ALICE, BOB])('what nobody has sorted yet goes along, and so the heading stays away: %s presses', async (owner) => {
+      const env = await setup(WITH_THEO, AN_OWNER);
+      env.place('a flat in Porto', 'Theo Marsh');
+      const ids = await pressWith(env, 'Theo Marsh', [[`user:${BOB}`, 'lives_in', 'a flat in Porto']], owner);
+      expect(ids).toHaveLength(3);
+      expect(await env.headings()).toEqual(['Orbell']);
+      // Undo brings all of it back, and lets go of them.
+      await env.undo(ids);
+      expect(env.held()).toEqual([]);
+      await says(env, BOB, ['user', 'drives', 'a blue van']);
+      expect(await env.open()).toEqual(['a blue van', 'a flat in Porto', 'route planning', 'runs the warehouse', 'short emails']);
+    });
+
+    it('nothing of anybody else goes along', async () => {
+      const env = await setup(WITH_THEO, A_MEMBER);
+      const others: Fact[] = [[`user:${PRIYA}`, 'likes', 'black tea'], [`user:${ALICE}`, 'likes', 'green tea'], ['user', 'likes', 'oolong'], ['the_user', 'likes', 'rooibos'], ['assistant', 'suggested', 'a break'], ['marsh_gas', 'smells', 'of eggs']];
+      for (const [, , value] of others) env.place(value, 'Tea');
+      await pressWith(env, 'Theo Marsh', others);
+      expect(await env.open()).toEqual([...others.map(([, , value]) => value), 'route planning'].sort());
+    });
+
+    it('nor what they said that is not sorted yet, when another heading knows something of them', async () => {
+      const env = await setup({ ...WITH_THEO, Warehouse: [[`user:${BOB}`, 'orders', 'pallets on Mondays']] }, A_MEMBER);
+      env.place('a flat in Porto', 'Warehouse');
+      const ids = await pressWith(env, 'Theo Marsh', [[`user:${BOB}`, 'lives_in', 'a flat in Porto']]);
+      expect(ids).toHaveLength(2);
+      expect(await env.open()).toEqual(['a flat in Porto', 'pallets on Mondays', 'route planning']);
+      // Nothing new, all the same.
+      await says(env, BOB, ['user', 'drives', 'a blue van']);
+      expect(await env.open()).not.toContain('a blue van');
+    });
+
+    it('a heading that only knows something of them holds its own name, and nothing else of theirs goes', async () => {
+      const env = await setup({ Warehouse: [...THEO, ['warehouse', 'opens', 'at nine']], Orbell: ORBELL }, A_MEMBER);
+      env.place('a flat in Porto', 'Theo Marsh');
+      await pressWith(env, 'Warehouse', [[`user:${BOB}`, 'lives_in', 'a flat in Porto']]);
+      expect(kept(env).people).toEqual([]);
+      await says(env, BOB, ['user', 'drives', 'a blue van']);
+      expect(await env.open()).toEqual(['a blue van', 'a flat in Porto', 'route planning']);
+    });
+
+    it('nobody can read who it is: not in the store, in a log line or in an answer', async () => {
+      const env = await setup(WITH_THEO, AN_OWNER);
+      const ids = await env.forgetThing('Theo Marsh');
+      const c = env.ctx('conv-a', BOB);
+      const answer = await env.h.bus.call(MEMORY_NOTE_TOOL_HOOK, c, { input: { about: 'user', relation: 'drives', value: 'a blue van' } });
+      const inStore = [...env.store.values].filter(([key]) => !key.startsWith('memory:pages:')).map(([key, value]) => key + Buffer.from(value).toString('latin1'));
+      for (const text of [JSON.stringify(ids), JSON.stringify(answer), ...inStore, logged(env.h)]) expect(text).not.toMatch(/user-bob|theo|marsh/i);
+    });
+
+    it.each([['throws', () => { throw new Error('about Theo Marsh'); }], ['knows nobody', () => null]])('names that can not be looked up (%s): the press works, and only the name is held', async (_what, lookUp) => {
+      let names = authUser;
+      const env = await setup(WITH_THEO, { ...A_MEMBER, authUser: (id) => names(id) });
+      names = lookUp;
+      await env.forgetThing('Theo Marsh');
+      expect(kept(env).people).toEqual([]);
+      names = authUser;
+      await says(env, BOB, ['user', 'drives', 'a blue van'], ['theo_marsh', 'plays', 'chess']);
+      expect(await env.open()).toEqual(['a blue van', 'route planning']);
+      expect(logged(env.h)).not.toMatch(/marsh/i);
+    });
+
+    it('an agent that only one person uses never holds what they say of themselves', async () => {
+      const env = await setup({ 'Alice Orme': [[`user:${ALICE}`, 'prefers', 'short emails'], ['alice_orme', 'role', 'runs the office']], Orbell: ORBELL }, { authUser });
+      await env.forgetThing('Alice Orme');
+      expect(kept(env).people).toEqual([]);
+      await says(env, ALICE, ['user', 'likes', 'green tea'], ['alice_orme', 'plays', 'chess']);
+      expect(await env.open()).toEqual(['green tea', 'route planning']);
+    });
+
+    it('nor does one that was shared when it was pressed, until it is shared again', async () => {
+      const env = await setup({ 'Alice Orme': [[`user:${ALICE}`, 'prefers', 'short emails']], Orbell: ORBELL }, A_MEMBER);
+      await env.forgetThing('Alice Orme');
+      expect(kept(env).people).toHaveLength(1);
+      await says(env, ALICE, ['user', 'likes', 'green tea']);
+      expect(await env.open()).toEqual(['route planning']);
+      env.h.setShared(false);
+      await says(env, ALICE, ['user', 'likes', 'green tea'], ['alice_orme', 'plays', 'chess']);
+      expect(await env.h.bus.call(MEMORY_NOTE_TOOL_HOOK, env.ctx('conv-a'), { input: { about: 'user', relation: 'drives', value: 'a blue van' } })).toEqual({ ok: true });
+      expect(await env.open()).toEqual(['a blue van', 'green tea', 'route planning']);
+      env.h.setShared(true);
+      await says(env, ALICE, ['user', 'likes', 'black tea']);
+      expect(await env.open()).toEqual(['a blue van', 'green tea', 'route planning']);
+    });
+
+    it('nor do old keys of colleagues count there: one is nobody, and keeps what is not sorted', async () => {
+      const env = await setup({ 'Theo Marsh': [...THEO, ['theo_marsh', 'plays', 'chess']], Orbell: ORBELL }, { authUser });
+      await pressWith(env, 'Theo Marsh', [[`user:${BOB}`, 'lives_in', 'a flat in Porto']]);
+      expect(kept(env).people).toEqual([]);
+      expect(await env.open()).toEqual(['a flat in Porto', 'route planning']);
+    });
   });
 
   it('a second press has an Undo of its own, and what the person types is saved all the same', async () => {
@@ -488,7 +631,7 @@ describe('"Forget all of" and the chats after it', () => {
       turns: said.map((text, n) => ({ turnId: `${n}`, turnIndex: n, role: n % 2 === 0 ? 'user' : 'assistant', contentBlocks: [{ type: 'text', text }], createdAt: new Date(0).toISOString() })),
     }));
     const c = h.ctx({ agentId: AGENT, conversationId: 'conv-long', userId: ALICE });
-    await hold(h.bus, c, ['m1'], namesOf({ name: 'Harrowgate Foods', gone: [], stays: [], headings: [] }));
+    await hold(h.bus, c, ['m1'], namesOf({ name: 'Harrowgate Foods', gone: [], stays: [], headings: [] }), []);
     const pass = async (): Promise<string[]> => {
       await h.bus.fire('chat:end', c, { outcome: { kind: 'complete', messages: [] } });
       await h.settleObserver();
@@ -727,6 +870,44 @@ describe('the agent and what is held', () => {
     expect(value).toHaveLength(8192);
     expect(await note(env, { ...NOTE, relation: 'r'.repeat(1024), value }, env.ctx('conv-a'))).toMatchObject({ error: 'forbidden' });
     expect(await note(env, { ...NOTE, relation: 'r'.repeat(1024), value: value.slice(0, -10) + 'Vexleygate' }, env.ctx('conv-a'))).toEqual({ ok: true });
+  });
+
+  describe('a colleague who was forgotten as a whole, and says something of themselves', () => {
+    const VAN = { about: 'user', relation: 'drives', value: 'a blue van' };
+    const NEUTRAL = { ok: false, error: 'forbidden', message: expect.stringContaining("this can't be saved from this conversation, whatever the wording.") };
+
+    it('as an owner, alone with the agent: one question, and a yes lets go of them', async () => {
+      const env = await setup(WITH_THEO, AN_OWNER);
+      await env.forgetThing('Theo Marsh');
+      const c = env.ctx('conv-a', BOB);
+      expect(await note(env, { ...VAN, asked: true }, c)).toMatchObject(ASKS);
+      expect(env.held()).toHaveLength(1);
+      await nextMessage(env.h.bus, c);
+      expect(await note(env, { ...VAN, asked: true }, c)).toEqual({ ok: true });
+      expect(env.held()).toEqual([]);
+      env.speaker.id = BOB;
+      await env.chat(['user', 'likes', 'green tea']);
+      expect(await env.open()).toEqual(['a blue van', 'green tea', 'route planning']);
+    });
+
+    it.each<[string, MemoryHarnessOptions, Parameters<MemoryHarness['ctx']>[0]]>([
+      ['a member, alone with it', A_MEMBER, {}],
+      ['a member, in a channel', A_MEMBER, { source: 'user', audience: 'shared' }],
+      ['an owner, in a channel', AN_OWNER, { source: 'user', audience: 'shared' }],
+      ['an owner, in a scheduled task', AN_OWNER, { source: 'routine' }],
+    ])('anywhere else only that it can not be saved, and no yes counts: %s', async (_who, options, turn) => {
+      const env = await setup(WITH_THEO, options);
+      await env.forgetThing('Theo Marsh');
+      const c = env.h.ctx({ agentId: AGENT, conversationId: 'conv-a', userId: BOB, ...turn });
+      for (const asked of [{}, { asked: true }, { asked: true }]) {
+        const said = await note(env, { ...VAN, ...asked }, c);
+        expect(said).toMatchObject(NEUTRAL);
+        expect(said.message).not.toMatch(/forgotten|person had|theo/i);
+        await nextMessage(env.h.bus, c);
+      }
+      expect(env.held()).toHaveLength(1);
+      expect(await env.open()).toEqual(['route planning']);
+    });
   });
 
   describe('a yes lets go of the name, also when nothing is written after it', () => {
