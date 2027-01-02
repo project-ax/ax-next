@@ -878,14 +878,15 @@ describe('isCopyOf — a stored row that goes when another is forgotten', () => 
     const start = performance.now();
     expect(replacedCopiesOfForgotten(rows).size).toBe(0);
     expect(goneForGood(rows, '2026-06-01T00:00:00.000Z')).toHaveLength(800);
-    expect(performance.now() - start).toBeLessThan(2_500);
+    expect(performance.now() - start).toBeLessThan(5_000);
   });
 
-  // For each pair, what ended the closed one can be any row of the slot. Asked once per pair, the first took 8 seconds and the second minutes.
+  // For each pair, what ended the closed one can be any row of the slot. Asked once per pair, the first takes 12 seconds or more
+  // and the second 19. The limits leave a slow CI runner room: one took 0.7 and 2.9 seconds.
   it.each([
-    ['no row ends another', 0],
-    ['hundreds had ended them all, each until it was marked never right', 800],
-  ])('nor do hundreds of them in one slot: %s', (_label, wrong) => {
+    ['no row ends another', 0, 4_000],
+    ['hundreds had ended them all, each until it was marked never right', 800, 10_000],
+  ])('nor do hundreds of them in one slot: %s', (_label, wrong, limit) => {
     const at = (minute: number) => new Date(Date.parse('2026-02-01T00:00:00.000Z') + minute * 60_000).toISOString();
     const home = { ...fact('Seattle', 'lives_in'), recordedAt: at(0), when: at(0), provenance: 'agent' };
     const rows = Array.from({ length: 800 }, (_, i) => [
@@ -900,7 +901,7 @@ describe('isCopyOf — a stored row that goes when another is forgotten', () => 
     const start = performance.now();
     expect(replacedCopiesOfForgotten(all).size).toBe(0);
     expect(goneForGood(all, '2026-06-01T00:00:00.000Z')).toHaveLength(800);
-    expect(performance.now() - start).toBeLessThan(2_000);
+    expect(performance.now() - start).toBeLessThan(limit);
   });
 
   it('needs the same subject, and the same relation or slot', () => {
