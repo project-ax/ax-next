@@ -57,4 +57,4 @@ The plan is `docs/superpowers/plans/2027-01-01-forget-all-stays-forgotten.md`. A
 25. After two presses, a yes that says only the short name can let go of one of them and not of the other. The agent asks again once a note says the whole name.
 26. Undo in a tab that stayed open for 30 days brings nothing back, because the memories are erased, but it does let go of the name.
 27. "No, only that one": the question is about everything, so the agent can save the one note only by letting go of the rest. Typing it on the Memory page saves it and lets go of nothing.
-28. When the person corrects the memory on the page in other words than the agent asked about, X stays held, and the agent only hears "Already corrected".
+28. X can stay held after a real yes, and nothing makes the agent ask again. When the person corrected the memory on the page in other words than the agent asked about, the agent only hears "Already corrected". When it notes the very words that memory has already, and not those it asked about, it hears that the note is saved. Then the same note in the words of the question still lets go of X.

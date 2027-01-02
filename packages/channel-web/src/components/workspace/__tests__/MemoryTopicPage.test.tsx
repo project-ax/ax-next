@@ -318,6 +318,8 @@ describe('forget all of a thing', () => {
     await press(/^Undo/);
     expect(times('We couldn’t bring it back. Try again.')).toBe(1);
     expect(button(/^Undo/)).toHaveFocus();
+    // The name can be let go already, so the row promises nothing any more.
+    expect(listed('Fellside').map((one) => one.textContent)).toEqual(['Forgotten.UndoWe couldn’t bring it back. Try again.']);
   });
 
   it('the next change takes the heading away', async () => {

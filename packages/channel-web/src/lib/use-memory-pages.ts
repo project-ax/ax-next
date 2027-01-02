@@ -23,7 +23,7 @@ const NOBODY_ANSWERS = [401, 403, 404];
 const UNFORGET_AT_ONCE = 1000;
 
 type Made =
-  /** `thing`: its name, when it was everything about that. */
+  /** `thing`: its name, when it was everything about that and something went. */
   | { kind: 'forgot'; thing?: string }
   /** The new words, and the memories they are now, to correct them again. */
   | { kind: 'saved'; text: string; memories: MemoryRow[] };

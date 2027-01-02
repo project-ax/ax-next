@@ -432,7 +432,7 @@ export interface MemoryPagesOutput {
 /**
  * Everything about one thing on the page, by its id there. `not-in-use` when it
  * isn't there any more. From then on nothing new that names it is noted either.
- * `memory:unforget` with one of the ids ends that, and so does a yes to the agent.
+ * `memory:unforget` with the id of a memory of that thing ends that, and so does a yes to the agent.
  */
 export interface MemoryForgetThingInput {
   thing: string;

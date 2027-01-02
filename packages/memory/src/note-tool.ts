@@ -471,8 +471,8 @@ export async function registerMemoryNote(
         const isAnswered = answered.some((one) => saysTheSame(one, note));
         const isTheirWish = asked && (isAnswered || open.some((one) => saysTheSame(one, note)));
         // What is left of the forgotten ones that are erased. The same rule.
-        // Their wish doesn't go by them, so a lost key costs them a question
-        // and not the note.
+        // Their wish doesn't go by them, so in a private chat a lost key costs
+        // them a question and not the note.
         let erased: Forgotten | undefined;
         // For a thing forgotten as a whole no yes counts where others may hear.
         const othersHear = othersMayHear(ctx);

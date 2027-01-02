@@ -248,7 +248,8 @@ function undoParts(label: string, { undoing, undoFailed }: Pick<MemoryRowChange,
 
 function ForgottenRow({ what, change, undo }: { what: string; change: MemoryRowChange; undo: Undo }) {
   const { agentName, outcome } = useLines();
-  const thing = change.kind === 'forgot' ? change.thing : undefined;
+  // After an Undo that failed, new notes about the thing can be made already.
+  const thing = change.kind === 'forgot' && !change.undoFailed ? change.thing : undefined;
   return (
     <ListRow
       {...(thing === undefined ? { title: MEMORY_LINE_FORGOTTEN } : { title: memoryThingForgotten(agentName, thing), wrapTitle: true })}

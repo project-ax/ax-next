@@ -183,6 +183,21 @@ describe('"Forget all of" and the chats after it', () => {
     expect(await env.open()).toContain('in May');
   });
 
+  it('brought back in a release that knows nothing of the name: still held, until another press and its Undo', async () => {
+    const env = await setup();
+    const ids = await env.forgetThing('Harrowgate Foods');
+    const [key] = env.held();
+    const kept = env.store.values.get(key!)!;
+    await env.undo(ids);
+    env.store.values.set(key!, kept);
+    await env.chat(['harrowgate', 'renews', 'in May']);
+    expect(await env.open()).not.toContain('in May');
+    await env.undo(await env.forgetThing('Harrowgate Foods'));
+    expect(env.held()).toEqual([]);
+    await env.chat(['harrowgate', 'renews', 'in May']);
+    expect(await env.open()).toContain('in May');
+  });
+
   it('Undo that can not take the name back brings nothing back, and works the second time', async () => {
     const env = await setup();
     const ids = await env.forgetThing('Harrowgate Foods');
