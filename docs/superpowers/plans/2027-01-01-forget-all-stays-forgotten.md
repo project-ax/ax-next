@@ -188,8 +188,8 @@ Decides what a model's tool call may do, so it needs `security-checklist`.
 - Test: `packages/memory/src/__tests__/forget-all.test.ts`, second `describe`; `packages/memory/src/__tests__/erase.test.ts:2423` (one expectation)
 
 **Interfaces:**
-- Consumes: `readHolds`, `liftAsked`, `Holds`; `askFirst.refused` and `askFirst.answered`; `recallAudienceScope` (`audience.ts`).
-- Produces: `askFirstMessages(...)` gets the key `everything`; `NOT_THIS_HERE_MESSAGE` in `failure.ts`.
+- Consumes: `readHolds`, `liftAsked`, `Holds`; `askFirst.refused` and `askFirst.answered`; `audienceOf` and `isOutsiderTurn` (`@ax/core`).
+- Produces: `askFirstMessages(...)` gets the key `everything`; `NOT_THIS_HERE_MESSAGE` in `failure.ts`; `othersMayHear(ctx)` in `holds.ts`.
 
 **The texts:**
 - `everything`: "The person had everything about this forgotten. Ask them whether you may remember things about it again." and then the sentence the other two end with.
@@ -197,7 +197,7 @@ Decides what a model's tool call may do, so it needs `security-checklist`.
 - `NOT_THIS_HERE_MESSAGE`: "this can't be saved from this conversation, whatever the wording."
 
 **`memory_note`.** Read the held names where the notes of erased memories are read, in the same `try`, so that an unreadable key does what it does today. The note is stopped when it names something held, unless memory says the very same already, or the person just answered about a note that names the same thing. This check stands before the one for a forgotten value. Then, in this order:
-1. Others read along on an agent that only its owner uses: `NOT_THIS_HERE_MESSAGE`.
+1. Others may hear the answer, on any agent: a turn with a shared audience, or an outsider's (`othersMayHear`). `NOT_THIS_HERE_MESSAGE`, to the owner too. Nothing is remembered as refused or asked there, and no yes counts, so the held names are read there whatever was answered, and a key that can't be opened saves nothing. An owner lifts it in a private chat or on the Memory page.
 2. Nobody here may change memory (a scheduled task, a member who isn't an owner): the existing "Only an owner…" answer.
 3. They were asked and answered, and the agent left out `asked`: the existing "call this again" answer.
 4. Without `asked`: `NOT_BY_YOURSELF_MESSAGE`, and nothing is remembered as asked.
@@ -212,7 +212,7 @@ Right before the write, with `asked`: `await liftAsked(bus, ctx, note, answered)
 - `a yes to one is no yes to the other`: "Harrowgate and Orbell" after a yes to Harrowgate asks again, and both stay held.
 - `a yes counts also when the name can not be let go: the note is saved, and the log says so`
 - `a key that can not be opened: a note asked for gets the question, and after the yes it is saved`
-- `where others read along nobody is told`: the answer doesn't match `/forgotten|person had/i`.
+- `where others may hear of it`: owner, member, somebody from outside and a turn nobody can place, for a note and a correction. No answer matches `/forgotten|person had/i`, a yes given alone doesn't count there, nor the other way round, and the owner alone still gets the question.
 - `a fix that brings the name in asks`, and one on a memory that has the name already doesn't.
 - `on a shared agent, somebody who is not its owner gets a no`
 

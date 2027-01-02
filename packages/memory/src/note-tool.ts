@@ -14,7 +14,6 @@ import {
 import { mayChangeMemory, resolveMemoryAccess, type MemoryAccess } from './access.js';
 import type { AskFirst } from './ask-first.js';
 import {
-  recallAudienceScope,
   recordFacts,
   SPEAKER_RULE_READS_AT_MOST,
   speakerScope,
@@ -42,7 +41,7 @@ import {
   toolFailure,
   type MemoryNoteErrorCode,
 } from './failure.js';
-import { liftAsked, readHolds, type Holds } from './holds.js';
+import { liftAsked, othersMayHear, readHolds } from './holds.js';
 import { readsOthersMemory, subjectText } from './member-names.js';
 import { PLUGIN_NAME } from './plugin-name.js';
 import {
@@ -469,11 +468,14 @@ export async function registerMemoryNote(
         // Their wish doesn't go by them, so a lost key costs them a question
         // and not the note.
         let erased: Forgotten | undefined;
-        let held: Holds | undefined;
+        // For a thing forgotten as a whole no yes counts where others may hear.
+        const othersHear = othersMayHear(ctx);
+        const yes = asked && !othersHear ? answered : [];
+        let held = othersHear ? await readHolds(bus, ctx) : undefined;
         if (!isTheirWish) {
           try {
             erased = await notes(ctx, access);
-            held = await readHolds(bus, ctx);
+            if (!othersHear) held = await readHolds(bus, ctx);
           } catch (err) {
             if (!asked) throw err;
             askFirst.refused(ctx, note);
@@ -490,15 +492,13 @@ export async function registerMemoryNote(
         };
         // What it names that was forgotten as a whole. When memory says the very same already, that is no news.
         const named = open.some((row) => saysTheSame(row, note)) ? [] : (held?.over(note) ?? []);
-        const isHeld = (yes: InUse['answered']): boolean => {
+        const isHeld = (but: InUse['answered']): boolean => {
           if (named.length === 0) return false;
-          const free = new Set(yes.flatMap((one) => held?.over(one) ?? []));
+          const free = new Set(but.flatMap((one) => held?.over(one) ?? []));
           return named.some((one) => !free.has(one));
         };
-        if (isHeld(asked ? answered : [])) {
-          if (isOutsiderTurn(ctx) || recallAudienceScope(ctx, access).audience !== undefined) {
-            throw new NoteInputError(NOT_THIS_HERE_MESSAGE, 'forbidden');
-          }
+        if (isHeld(yes)) {
+          if (othersHear) throw new NoteInputError(NOT_THIS_HERE_MESSAGE, 'forbidden');
           if (!mayChange) throw new NoteInputError(FOR_GOOD.forgotten, 'forbidden');
           if (!isHeld(answered)) throw new NoteInputError(ANSWERED_MESSAGE, 'forbidden');
           if (!asked) throw new NoteInputError(NOT_BY_YOURSELF_MESSAGE, 'forbidden');
@@ -575,7 +575,7 @@ export async function registerMemoryNote(
             ? { id: randomUUID(), at: new Date().toISOString(), kind: 'saved', before: [] }
             : undefined;
         if (change !== undefined) await recordMemoryChange(bus, ctx, change);
-        if (asked) await liftAsked(bus, ctx, note, answered);
+        await liftAsked(bus, ctx, note, yes);
         // A row of the person's dated ahead would stand in the way of what they
         // say next, so one that comes back is never later than now.
         const at = new Date().toISOString();

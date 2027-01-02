@@ -9,7 +9,7 @@ import { namesOf } from '../held-names.js';
 import { hold } from '../holds.js';
 import { MEMORY_NOTE_TOOL_HOOK } from '../note-tool.js';
 import type { MemoryForgetThingOutput, MemoryPagesOutput } from '../types.js';
-import { ALICE, aMoment, BOB, capturingLogger, engineRecord, eventsNamed, makeMemoryHarness, nextMessage, type MemoryHarness, type MemoryHarnessOptions } from './harness.js';
+import { ALICE, aMoment, BOB, capturingLogger, engineRecord, eventsNamed, makeMemoryHarness, messageComesIn, nextMessage, replyIsOut, type MemoryHarness, type MemoryHarnessOptions } from './harness.js';
 import { registerNoteStorage, type NoteStore } from './notes-harness.js';
 import { pagesModel, type Placed } from './pages-model.js';
 
@@ -391,24 +391,7 @@ describe('the agent and what is held', () => {
     expect(env.held()).toHaveLength(1);
   });
 
-  const INFORMED = /forgotten|person had|never right|owner|ask/i;
   const SHARED_WITH_BOB = { ownerUserId: ALICE, shared: true, members: new Set([BOB]) };
-  it.each([
-    ['its owner', 'user', { ownerUserId: ALICE }],
-    ['somebody from outside', 'external', { ownerUserId: ALICE }],
-    ['somebody from outside, on a shared agent', 'external', SHARED_WITH_BOB],
-    ['a turn nobody can place, on a shared agent', 'unrecognized', SHARED_WITH_BOB],
-  ] as const)('where others read along nobody is told: %s', async (_who, source, agent) => {
-    const env = await setup(undefined, { agent });
-    await env.forgetThing('Harrowgate Foods');
-    const c = env.h.ctx({ agentId: AGENT, conversationId: 'conv-channel', source, audience: 'shared' });
-    for (const asked of [{}, { asked: true }]) {
-      const said = await note(env, { ...NOTE, about: 'the team', ...asked }, c);
-      expect(said).toMatchObject({ ok: false, message: expect.stringContaining("can't be saved from this conversation") });
-      expect(said.message).not.toMatch(INFORMED);
-    }
-  });
-
   const fixer = (env: Env, c: AgentContext) => async (old: string, value: string): Promise<{ ok: boolean; message?: string }> => {
     const found = String(await env.h.bus.call('tool:execute:memory_recall', c, { input: { query: old } }));
     const recallId = /recall[^:]*: *"?([\w-]+)/i.exec(found)?.[1] ?? '';
@@ -446,16 +429,6 @@ describe('the agent and what is held', () => {
     expect(env.held()).toHaveLength(1);
   });
 
-  it('a fix where others read along: nobody is told', async () => {
-    const env = await setup();
-    await engineRecord(env.h.bus, env.ctx(), [{ about: 'orbell', relation: 'opens', value: 'at nine', when: new Date().toISOString(), ownerUserId: ALICE, audience: 'shared' }]);
-    await env.forgetThing('Harrowgate Foods');
-    const c = env.h.ctx({ agentId: AGENT, conversationId: 'conv-channel', source: 'user', audience: 'shared' });
-    const said = await fixer(env, c)('at nine', 'at nine for Harrowgate');
-    expect(said).toMatchObject({ ok: false, message: expect.stringContaining("can't be saved from this conversation") });
-    expect(said.message).not.toMatch(INFORMED);
-  });
-
   it.each([
     ['value', { value: `Harrowgate ${'a '.repeat(500_000)}` }],
     ['value, by one character', { value: `Harrowgate ${'a'.repeat(8192 - 10)}` }],
@@ -485,12 +458,132 @@ describe('the agent and what is held', () => {
 
   it.each([
     ['somebody who is not an owner of a shared agent', SHARED_WITH_BOB, { userId: BOB }],
-    ['the same in a channel', SHARED_WITH_BOB, { userId: BOB, source: 'user', audience: 'shared' }],
     ['a scheduled task', { ownerUserId: ALICE }, { source: 'routine' }],
   ] as const)('%s gets a no', async (_who, agent, turn) => {
     const env = await setup(undefined, { agent });
     await env.forgetThing('Harrowgate Foods');
     const c = env.h.ctx({ agentId: AGENT, conversationId: 'conv-a', userId: ALICE, ...turn });
     expect(await note(env, { ...NOTE, about: 'the team', asked: true }, c)).toMatchObject({ ok: false, message: expect.stringContaining('Only an owner') });
+  });
+
+  describe('where others may hear of it', () => {
+    const NOT_HERE = "this can't be saved from this conversation, whatever the wording.";
+    const TOLD = /forgotten|person had|never right/i;
+    const JUST_ME = { ownerUserId: ALICE };
+    const IN_CHANNEL = { source: 'user', audience: 'shared' } as const;
+    type Turn = Parameters<MemoryHarness['ctx']>[0];
+    const turnOf = (env: Env, turn: Turn, conversationId = 'conv-channel'): AgentContext =>
+      env.h.ctx({ agentId: AGENT, conversationId, userId: ALICE, ...turn });
+    /** One a channel may see, for a correction to start from. */
+    const learnedThere = (env: Env): Promise<unknown> =>
+      engineRecord(env.h.bus, env.ctx(), [{ about: 'orbell', relation: 'opens', value: 'at nine', when: new Date().toISOString(), ownerUserId: ALICE, audience: 'shared' }]);
+    const A_NOTE = { ...NOTE, about: 'the team' };
+
+    it.each<[string, NonNullable<MemoryHarnessOptions['agent']>, Turn, string]>([
+      ['the owner of a Just-me agent', JUST_ME, IN_CHANNEL, NOT_HERE],
+      ['the owner of a shared agent', SHARED_WITH_BOB, IN_CHANNEL, NOT_HERE],
+      ['a member who is not an owner', SHARED_WITH_BOB, { ...IN_CHANNEL, userId: BOB }, 'not an owner of this agent'],
+      ['an outsider, on a Just-me agent', JUST_ME, { source: 'external', audience: 'shared' }, 'only an owner of this agent'],
+      ['an outsider, on a shared agent', SHARED_WITH_BOB, { source: 'external', audience: 'shared' }, 'only an owner of this agent'],
+      ['an outsider whose turn says nothing of a channel', SHARED_WITH_BOB, { source: 'external' }, 'only an owner of this agent'],
+      ['a turn nobody can place', SHARED_WITH_BOB, { source: 'unrecognized', audience: 'shared' }, 'only an owner of this agent'],
+    ])('nobody is told, nor asked: %s', async (_who, agent, turn, noFix) => {
+      const env = await setup(undefined, { agent });
+      await learnedThere(env);
+      await env.forgetThing('Harrowgate Foods');
+      const c = turnOf(env, turn);
+      const before = await env.open();
+      // Also not after another message: nothing waits for a yes here.
+      for (const asked of [{}, { asked: true }, { asked: true }]) {
+        const said = await note(env, { ...A_NOTE, ...asked }, c);
+        expect(said).toMatchObject({ ok: false, error: 'forbidden', message: expect.stringContaining(NOT_HERE) });
+        const fixed = await fixer(env, c)('at nine', 'at nine for Harrowgate');
+        expect(fixed).toMatchObject({ ok: false, error: 'forbidden', message: expect.stringContaining(noFix) });
+        for (const { message } of [said, fixed]) expect(message).not.toMatch(TOLD);
+        await nextMessage(env.h.bus, c);
+      }
+      expect(await env.open()).toEqual(before);
+      expect(env.held()).toHaveLength(1);
+
+      // The owner alone with the agent is asked, as if nothing had been.
+      const own = env.ctx('conv-a');
+      await nextMessage(env.h.bus, own);
+      expect(await note(env, { ...A_NOTE, asked: true }, own)).toMatchObject(ASKS);
+      expect(await fixer(env, own)('at nine', 'at nine for Harrowgate')).toMatchObject(ASKS);
+      await nextMessage(env.h.bus, own);
+      expect(await note(env, { ...A_NOTE, asked: true }, own)).toEqual({ ok: true });
+      expect(env.held()).toEqual([]);
+    });
+
+    const WHERE = [['another conversation', 'conv-channel'], ['the same one', 'conv-a']];
+    it.each(WHERE)('a yes given alone does not count there: %s', async (_which, conversationId) => {
+      const env = await setup(undefined, { agent: SHARED_WITH_BOB });
+      await learnedThere(env);
+      await env.forgetThing('Harrowgate Foods');
+      const [own, channel] = [env.ctx('conv-a'), turnOf(env, IN_CHANNEL, conversationId)];
+      const fix = (c: AgentContext): Promise<unknown> => fixer(env, c)('at nine', 'at nine for Harrowgate');
+      expect(await note(env, { ...A_NOTE, asked: true }, own)).toMatchObject(ASKS);
+      expect(await fix(own)).toMatchObject(ASKS);
+      await nextMessage(env.h.bus, own);
+
+      expect(await note(env, { ...A_NOTE, asked: true }, channel)).toMatchObject({ ok: false, message: expect.stringContaining(NOT_HERE) });
+      expect(await fix(channel)).toMatchObject({ ok: false, message: expect.stringContaining(NOT_HERE) });
+      expect(env.held()).toHaveLength(1);
+
+      expect(await fix(own)).toMatchObject({ ok: true });
+      expect(env.held()).toEqual([]);
+    });
+
+    it.each(WHERE.flatMap(([which, id]) => ['a note', 'a correction'].map((what) => [what, which, id] as const)))('nor does being refused there count as a question alone: %s, %s', async (what, _which, conversationId) => {
+      const env = await setup(undefined, { agent: SHARED_WITH_BOB });
+      await learnedThere(env);
+      await env.forgetThing('Harrowgate Foods');
+      const [own, channel] = [env.ctx('conv-a'), turnOf(env, IN_CHANNEL, conversationId)];
+      const say = (c: AgentContext): Promise<unknown> =>
+        what === 'a note' ? note(env, { ...A_NOTE, asked: true }, c) : fixer(env, c)('at nine', 'at nine for Harrowgate');
+      expect(await say(channel)).toMatchObject({ ok: false, message: expect.stringContaining(NOT_HERE) });
+      await replyIsOut(env.h.bus, channel);
+      await messageComesIn(env.h.bus, own);
+      expect(await say(own)).toMatchObject(ASKS);
+      expect(env.held()).toHaveLength(1);
+    });
+
+    it('what memory says already can be said again there, and lifts nothing', async () => {
+      const env = await setup(undefined, { agent: SHARED_WITH_BOB });
+      await learnedThere(env);
+      await env.forgetThing('Harrowgate Foods');
+      const own = env.ctx('conv-a');
+      await note(env, { ...A_NOTE, asked: true }, own);
+      await fixer(env, own)('at nine', 'at nine for Harrowgate');
+      await nextMessage(env.h.bus, own);
+      const typed = [A_NOTE, { about: 'orbell', relation: 'opens', value: 'at nine for Harrowgate' }];
+      for (const { about, relation, value } of typed) await env.h.remember({ about, relation, value }, own);
+
+      const channel = turnOf(env, IN_CHANNEL, 'conv-a');
+      expect(await note(env, { ...A_NOTE, asked: true, when: new Date().toISOString() }, channel)).toEqual({ ok: true });
+      expect(env.held()).toHaveLength(1);
+      expect(await fixer(env, channel)('at nine', 'at nine for Harrowgate')).toMatchObject({ ok: true });
+      expect(env.held()).toHaveLength(1);
+    });
+
+    it('a key that can not be opened: nothing is saved there, and nobody is asked', async () => {
+      const env = await setup(undefined, { agent: SHARED_WITH_BOB });
+      await learnedThere(env);
+      await env.forgetThing('Harrowgate Foods');
+      const c = turnOf(env, IN_CHANNEL);
+      const tryBoth = async (): Promise<Array<{ ok: boolean; message?: string }>> => [
+        await note(env, { ...A_NOTE, asked: true }, c),
+        await fixer(env, c)('at nine', 'at nine for Harrowgate'),
+      ];
+      env.store.broken.decrypt = true;
+      for (const said of [...(await tryBoth()), ...(await nextMessage(env.h.bus, c), await tryBoth())]) {
+        expect(said).toMatchObject({ ok: false, error: 'memory-unavailable' });
+        expect(said.message).not.toMatch(TOLD);
+      }
+      env.store.broken.decrypt = false;
+      await nextMessage(env.h.bus, c);
+      for (const said of await tryBoth()) expect(said).toMatchObject({ ok: false, message: expect.stringContaining(NOT_HERE) });
+      expect(env.held()).toHaveLength(1);
+    });
   });
 });

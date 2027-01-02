@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
-import { faultLogFields, type AgentContext, type HookBus } from '@ax/core';
+import { audienceOf, faultLogFields, isOutsiderTurn, type AgentContext, type HookBus } from '@ax/core';
 
 import {
   canKeepNotes,
@@ -126,6 +126,14 @@ export async function readHolds(bus: HookBus, ctx: AgentContext): Promise<Holds 
       return [...holds].filter(([, names]) => saysAName(pieces, names)).map(([key]) => key);
     },
   };
+}
+
+/**
+ * Whether the answer may reach somebody who shouldn't hear that a thing was forgotten. Then no question is asked about
+ * it and no yes counts: an owner says so in a chat of their own, or on the Memory page.
+ */
+export function othersMayHear(ctx: Pick<AgentContext, 'audience' | 'source'>): boolean {
+  return audienceOf(ctx) !== 'private' || isOutsiderTurn(ctx);
 }
 
 /**
