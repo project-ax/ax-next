@@ -184,7 +184,7 @@ cases, also after this release returns:
 | `memory_erase_unavailable` | warn | This host can't erase: `missing` names what it lacks. Forgotten memories stay hidden in the database. Logged at every sweep. |
 | `memory_erase_agent_deleted_ignored` | warn | We were told an agent was deleted, but not which one. Nothing was removed. |
 | `memory_forgotten_note_unreadable` | warn | A stored note or held name could not be read and was skipped. |
-| `memory_held_lift_failed` | warn | A held name stays held, though a yes or a press that failed should have let go of it, or we couldn't see whether it should. After a press that failed: press again, then Undo. |
+| `memory_held_lift_failed` | warn | A held name stays held, though a yes or a press that failed should have let go of it, or we couldn't see whether it should. After a press that failed: press again, then Undo. If all of it is off the page: "Remember again" on any of its lines. |
 | `memory_pages_unreadable` | warn | Nobody could read an agent's stored Memory pages, so the sweep deleted them: `agentId` and `code`. They are made again. After a release that stores them differently, expect one for each agent that had something to erase. |
 | `session_postgres_start_texts_emptied` | info | The text that old sessions were started with is gone: `sessions` says how many. |
 | `session_postgres_empty_start_texts_failed` | error | That stopped, with the error's code. The next day tries again. |

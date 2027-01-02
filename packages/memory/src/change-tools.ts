@@ -45,7 +45,7 @@ import {
 } from './profile.js';
 import { recalledStatements } from './recall-receipts.js';
 import { deriveSlot } from './slots.js';
-import { isCopyOf, saysGoneAgain, saysTheSame, wasNeverRight, type Forgotten, type TwinCandidate } from './twins.js';
+import { isCopyOf, saysGoneAgain, saysTheSame, wasNeverRight, type Forgotten } from './twins.js';
 import type {
   MemoryChange,
   MemoryForgetInput,
@@ -456,8 +456,8 @@ export async function registerMemoryFix(
       !retractedRementionRows(rows, rows).has(closer)
     ) {
       // By the person, after they were asked about it: their yes counts all the same.
-      const asked = askFirst.answered(ctx).filter((one) => saysTheSame(one, closer));
-      if (!othersMayHear(ctx)) await liftAsked(bus, ctx, closer, asked, row);
+      const isAnswered = askFirst.answered(ctx).some((one) => saysTheSame(one, closer));
+      if (isAnswered && !othersMayHear(ctx)) await liftAsked(bus, ctx, closer, row);
       return { ok: true, done: ALREADY_CORRECTED };
     }
     // Closed already is a refusal, unless it was this chat's own never-right
@@ -497,14 +497,14 @@ export async function registerMemoryFix(
     const shown = rows.filter((r) => r === row || (r.until === undefined && !hidden.has(r)));
     const inUse = { shown, answered: askFirst.answered(ctx) };
     // The new value names a thing that was forgotten as a whole. Not when the memory to correct names it already.
-    const bringsIn = (held: Holds | undefined, yes: readonly TwinCandidate[]): boolean => {
+    const bringsIn = (held: Holds | undefined): boolean => {
       const named = held?.over(note) ?? [];
-      const free = new Set(named.length === 0 ? [] : [row, ...yes].flatMap((one) => held?.over(one) ?? []));
+      const free = new Set(named.length === 0 ? [] : held?.over(row));
       return named.some((one) => !free.has(one));
     };
     // Where others may hear no yes counts for that, so it goes before what they said.
     const othersHear = othersMayHear(ctx);
-    if (othersHear && !shown.some((one) => saysTheSame(one, note)) && bringsIn(await readHolds(bus, ctx), [])) {
+    if (othersHear && !shown.some((one) => saysTheSame(one, note)) && bringsIn(await readHolds(bus, ctx))) {
       throw new MemoryToolRefusal(FIX, NOT_THIS_HERE_MESSAGE, 'forbidden');
     }
     if (![...inUse.shown, ...inUse.answered].some((one) => saysTheSame(one, note))) {
@@ -518,7 +518,7 @@ export async function registerMemoryFix(
         const refused = toolFailure(ctx, err, 'fix', CHANGE_FAILED_EVENT, NOT_CHANGED);
         return { ...refused, message: `${NOT_CHANGED} ${ASK_FIRST.unknown}` };
       }
-      if (bringsIn(held, inUse.answered)) {
+      if (bringsIn(held)) {
         askFirst.refused(ctx, note);
         throw new MemoryToolRefusal(FIX, ASK_FIRST.everything, 'forbidden');
       }
@@ -542,7 +542,8 @@ export async function registerMemoryFix(
       change = { id: randomUUID(), at: new Date().toISOString(), kind: 'fixed', before: [old] };
       await recordMemoryChange(bus, ctx, change);
     }
-    if (!othersHear) await liftAsked(bus, ctx, note, inUse.answered, row);
+    const isAnswered = inUse.answered.some((one) => saysTheSame(one, note));
+    if (isAnswered && !othersHear) await liftAsked(bus, ctx, note, row);
 
     const { about, relation } = old;
     let newId: string | undefined;

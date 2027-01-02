@@ -102,16 +102,16 @@ Secrets and stored state, so it needs `security-checklist`.
 
 ```ts
 export const LIFT_FAILED_EVENT = 'memory_held_lift_failed';
-/** Call it BEFORE the memories `ids` are forgotten: when it throws, nothing may be forgotten. Answers how to take it back, which never rejects. */
-export function hold(bus: HookBus, ctx: AgentContext, ids: readonly string[], names: readonly HeldName[]): Promise<() => Promise<void>>;
+/** Call it BEFORE the memories `ids` are forgotten: when it throws, nothing may be forgotten. Answers how to take it back, which never rejects, or `undefined` when nothing is held. */
+export function hold(bus: HookBus, ctx: AgentContext, ids: readonly string[], names: readonly HeldName[]): Promise<(() => Promise<void>) | undefined>;
 /** One of these memories comes back on purpose, and so does what it was forgotten with. Needs no key. Throws when it can't. */
 export function liftForRows(bus: HookBus, ctx: AgentContext, ids: ReadonlySet<string>): Promise<void>;
 /** `over`: what is held and named in this memory. Empty: it may be noted. */
 export interface Holds { over(memory: TwinCandidate): string[] }
 /** `undefined`: nothing is held. Throws when nobody can tell. */
 export function readHolds(bus: HookBus, ctx: AgentContext): Promise<Holds | undefined>;
-/** After a yes: lifts what `memory` and one of `answered` both name. What only `memory` names stays. Never rejects. */
-export function liftAsked(bus: HookBus, ctx: AgentContext, memory: TwinCandidate, answered: readonly TwinCandidate[]): Promise<void>;
+/** After a yes to this very `memory`: lifts what it names, but not what `old` names, the memory that it corrects. Never rejects. */
+export function liftAsked(bus: HookBus, ctx: AgentContext, memory: TwinCandidate, old?: TwinCandidate): Promise<void>;
 ```
 
 - Produces, in `forgotten-notes.ts`: `heldPrefix(agentId)`, `NO_KEY_MESSAGE`, `keyForNotes(bus, ctx): Promise<Hide>` (from `erase.ts`), `storedUnder(bus, ctx, prefix)` (was `storedNotes`), and the exports `strings` and `unreadableKey`.
@@ -196,19 +196,21 @@ Decides what a model's tool call may do, so it needs `security-checklist`.
 - `NOT_BY_YOURSELF_MESSAGE` (`note-tool.ts`): "The person had everything about this forgotten, so don't save notes about it on your own. If they asked you in this message to remember it, call this again with asked: true."
 - `NOT_THIS_HERE_MESSAGE`: "this can't be saved from this conversation, whatever the wording."
 
-**`memory_note`.** Read the held names where the notes of erased memories are read, in the same `try`, so that an unreadable key does what it does today. The note is stopped when it names something held, unless memory says the very same already, or the person just answered about a note that names the same thing. This check stands before the one for a forgotten value. Then, in this order:
+**`memory_note`.** Read the held names where the notes of erased memories are read, in the same `try`, so that an unreadable key does what it does today. The note is stopped when it names something held, unless memory says the very same already, or the person just answered about this very note (`saysTheSame`). An answer about another note doesn't count, even when both name the same thing: it can have been a no. This check stands before the one for a forgotten value. Then, in this order:
 1. Others may hear the answer, on any agent: a turn with a shared audience, an outsider's, or a scheduled task's, whose text can end up anywhere (`othersMayHear`). Or they may not change this memory: a member who isn't an owner, in a private chat too, because the page doesn't show them what was forgotten. `NOT_THIS_HERE_MESSAGE`, in a channel to the owner too. Nothing is remembered as refused or asked there, and no yes counts, so the held names are read there whatever was answered, and a key that can't be opened saves nothing. An owner lifts it in a private chat or on the Memory page.
 2. They were asked and answered, and the agent left out `asked`: the existing "call this again" answer.
 3. Without `asked`: `NOT_BY_YOURSELF_MESSAGE`, and nothing is remembered as asked.
 4. With `asked`: `askFirst.refused`, and the question.
+5. The same, but they were just asked about the same thing with another note, or in other words: `ASKED_ABOUT_ANOTHER_MESSAGE` instead of the question. It says both ways out: after a yes, the call they were asked about; otherwise, ask about this one.
 
-Right after this check, with `asked`: `await liftAsked(bus, ctx, note, answered)`. Not later: a yes counts also when memory says it already and nothing is written. But then only a question about this very note counts: another one may have got a no.
+Right after this check, with `asked` and an answer about this very note: `await liftAsked(bus, ctx, note)`. Not later: a yes counts also when memory says it already and nothing is written.
 
-**`memory_fix`.** The same read and the same check, for the new value. It is free when the memory being corrected already names the thing. Otherwise 1 as above, or the question. `liftAsked` before the first write, and before the answer "already corrected" when they were asked about this very correction. Not for a name that the memory to correct says itself: that needed no yes, and `memory_fix` has no `asked` that tells a yes from a no.
+**`memory_fix`.** The same read and the same check, for the new value. It is free when the memory being corrected already names the thing. Otherwise 1 as above, or the question, unless they just answered about this very correction. Only after such an answer `liftAsked`, before the first write or the answer "already corrected". Not for a name that the memory to correct says itself: that needed no yes, and `memory_fix` has no `asked` that tells a yes from a no.
 
 **Tests** (in the prototype's file):
 - `a note of its own is refused and not asked about`: refused; the person's next message; with `asked` the question; the next message; without `asked` the "call this again" answer; with it saved, nothing is held, and a later chat is learned from.
 - `a yes to one is no yes to the other`: "Harrowgate and Orbell" after a yes to Harrowgate asks again, and both stay held.
+- `an answer to another question leaves it held`: notes and fixes that name the thing, after a "no" to another one.
 - `a yes counts also when the name can not be let go: the note is saved, and the log says so`
 - `a key that can not be opened: a note asked for gets the question, and after the yes it is saved`
 - `where others may hear of it`: owner, member, somebody from outside, a turn nobody can place and a scheduled task, for a note and a correction. No answer matches `/forgotten|person had/i`, a yes given alone doesn't count there, nor the other way round, and the owner alone still gets the question.

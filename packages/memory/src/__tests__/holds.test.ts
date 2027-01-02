@@ -52,7 +52,7 @@ describe('what "Forget all of" leaves', () => {
     const env = setup();
     await env.forget('The', ['m1']);
     expect(env.store.values.size).toBe(0);
-    await hold(new HookBus(), env.ctx, ['m1'], namesOf({ name: 'Orbell', gone: [], stays: [], headings: [] }));
+    expect(await hold(new HookBus(), env.ctx, ['m1'], namesOf({ name: 'Orbell', gone: [], stays: [], headings: [] }))).toBeUndefined();
     expect(await readHolds(new HookBus(), env.ctx)).toBeUndefined();
   });
 
@@ -73,19 +73,21 @@ describe('what "Forget all of" leaves', () => {
     const takeBack = await env.forget('Harrowgate Foods', ['m1', 'm2']);
     await env.forget('Orbell', ['m3', 'm4']);
     await env.forget('Vexley Marine', ['m5']);
-    await takeBack();
+    await takeBack!();
     await liftForRows(env.bus, env.ctx, new Set(['m4', 'x']));
     expect([await env.isHeld('Harrowgate Foods'), await env.isHeld('Orbell'), await env.isHeld('Vexley')]).toEqual([false, false, true]);
   });
 
-  it('a yes frees what was asked about and is named again, and nothing that only the new one names', async () => {
+  it('a yes frees what the memory names, but not what the one that it corrects names', async () => {
     const env = setup();
     await env.forget('Harrowgate Foods', ['m1']);
     await env.forget('Orbell', ['m2']);
-    await liftAsked(env.bus, env.ctx, saying('Harrowgate and Orbell merge'), []);
-    expect(env.keys()).toHaveLength(2);
-    await liftAsked(env.bus, env.ctx, saying('Harrowgate and Orbell merge'), [saying('Harrowgate renews')]);
-    expect([await env.isHeld('Harrowgate'), await env.isHeld('Orbell')]).toEqual([false, true]);
+    await env.forget('Vexley Marine', ['m3']);
+    const held = async () => Promise.all(['Harrowgate', 'Orbell', 'Vexley'].map((value) => env.isHeld(value)));
+    await liftAsked(env.bus, env.ctx, saying('Harrowgate and Orbell merge'), saying('Harrowgate renews'));
+    expect(await held()).toEqual([true, false, true]);
+    await liftAsked(env.bus, env.ctx, saying('Harrowgate and Orbell merge'));
+    expect(await held()).toEqual([false, false, true]);
   });
 
   it('no second key is made while something is left that was made with the first', async () => {
@@ -165,8 +167,8 @@ describe('what "Forget all of" leaves', () => {
       if (name === 'storage:delete') throw new Error('about Orbell');
       return real(name, c, input);
     });
-    await takeBack();
-    await liftAsked(env.bus, env.ctx, saying('Orbell'), [saying('Orbell')]);
+    await takeBack!();
+    await liftAsked(env.bus, env.ctx, saying('Orbell'));
     expect(await env.isHeld('Orbell')).toBe(true);
     expect(eventsNamed(env.logs, 'memory_held_lift_failed')).toHaveLength(2);
     expect(JSON.stringify(env.logs)).not.toMatch(/orbell/i);

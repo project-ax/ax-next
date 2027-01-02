@@ -261,10 +261,11 @@ export function registerMemoryPages(bus: HookBus, worker: PagesWorker, changes: 
       const others = waiting.size === 0 ? [] : await forgetRows(ctx, access, [...waiting], replacedBy(waiting, rows));
       const ids = await forgetRows(ctx, access, [...its], replacedBy(its, rows));
       // Somebody else had just forgotten all of it: no Undo would take this back.
-      if (ids.length === 0) await takeBack();
+      if (ids.length === 0) await takeBack?.();
       else await changes.forgotThing(ctx, id, ids);
       return { ids: [...others, ...ids] };
     } catch (error) {
+      if (takeBack === undefined) throw error;
       // Some of it can be gone all the same. Then the name stays held, and bringing one of those back lets go of it.
       try {
         const now = await readAllRows(bus, ctx, access);

@@ -80,15 +80,16 @@ async function liftIfPossible(bus: HookBus, ctx: AgentContext, find: () => Promi
 
 /**
  * From now on nothing new that says one of these names is noted. Call it before the memories `ids` are forgotten: when
- * it throws, nothing may be forgotten either. Answers how to take it back, which never rejects.
+ * it throws, nothing may be forgotten either. Answers how to take it back, which never rejects, or `undefined` when
+ * nothing is held.
  */
 export async function hold(
   bus: HookBus,
   ctx: AgentContext,
   ids: readonly string[],
   names: readonly HeldName[],
-): Promise<() => Promise<void>> {
-  if (names.length === 0 || !canKeepNotes(bus)) return async () => {};
+): Promise<(() => Promise<void>) | undefined> {
+  if (names.length === 0 || !canKeepNotes(bus)) return undefined;
   const key = `${heldPrefix(ctx.agentId)}${randomUUID()}`;
   const kept = { v: STORED_VERSION, ids, ...hideNames(names, await keyForNotes(bus, ctx)) };
   const takeBack = (): Promise<void> => liftIfPossible(bus, ctx, async () => [key]);
@@ -138,22 +139,13 @@ export function othersMayHear(ctx: Pick<AgentContext, 'audience' | 'source'>): b
 }
 
 /**
- * They were asked about the memories in `answered`, and wrote back. What `memory` and one of those both name isn't held
- * any more, all of it. What only `memory` names stays. So does what `old` names, the memory that `memory` corrects:
- * that needed no yes, and they may have said no.
+ * They were asked about this very `memory`, and wrote back. What it names isn't held any more, all of it. But not what
+ * `old` names, the memory that it corrects: that needed no yes, and they may have said no.
  */
-export async function liftAsked(
-  bus: HookBus,
-  ctx: AgentContext,
-  memory: TwinCandidate,
-  answered: readonly TwinCandidate[],
-  old?: TwinCandidate,
-): Promise<void> {
-  if (answered.length === 0) return;
+export async function liftAsked(bus: HookBus, ctx: AgentContext, memory: TwinCandidate, old?: TwinCandidate): Promise<void> {
   await liftIfPossible(bus, ctx, async () => {
     const held = await readHolds(bus, ctx);
-    const asked = new Set(answered.flatMap((one) => held?.over(one) ?? []));
     const free = new Set(old === undefined ? [] : held?.over(old));
-    return (held?.over(memory) ?? []).filter((key) => asked.has(key) && !free.has(key));
+    return (held?.over(memory) ?? []).filter((key) => !free.has(key));
   });
 }

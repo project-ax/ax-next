@@ -344,6 +344,19 @@ describe('"Forget all of" and the chats after it', () => {
       expect(eventsNamed(env.h.logs, 'memory_held_lift_failed')).toMatchObject([{ level: 'warn', bindings: { agentId: AGENT } }]);
     });
 
+    it('nor does the log say that a name is held when the heading has none', async () => {
+      const env = await setup({ The: HARROWGATE });
+      const real = env.h.bus.call.bind(env.h.bus);
+      let isDown = false;
+      vi.spyOn(env.h.bus, 'call').mockImplementation(async (name, c, input) => {
+        isDown ||= name === 'memory:facts:supersede';
+        return isDown && name.startsWith('memory:facts:') ? fail() : real(name, c, input);
+      });
+      await expect(env.forgetThing('The')).rejects.toThrow('store unavailable');
+      expect(env.held()).toEqual([]);
+      expect(eventsNamed(env.h.logs, 'memory_held_lift_failed')).toEqual([]);
+    });
+
     it('somebody else had just forgotten all of it: this press holds nothing', async () => {
       const env = await setup();
       fromWrite(env, 1, async (forget) => { await forget(); return forget(); });
@@ -439,7 +452,7 @@ describe('the agent and what is held', () => {
     const both = { about: 'user', relation: 'compared', value: 'Harrowgate and Orbell' };
     expect(await note(env, { ...both, asked: true }, c)).toMatchObject({ ok: false, message: expect.stringContaining('Ask them') });
     expect(env.held()).toHaveLength(2);
-    expect(await note(env, { ...NOTE, value: 'Harrowgate on Friday', asked: true }, c)).toEqual({ ok: true });
+    expect(await note(env, { ...NOTE, asked: true }, c)).toEqual({ ok: true });
     expect(env.held()).toHaveLength(1);
     await env.chat(['orbell', 'raised', 'its prices']);
     expect(await env.open()).not.toContain('its prices');
@@ -489,13 +502,13 @@ describe('the agent and what is held', () => {
 
   const SHARED_WITH_BOB = { ownerUserId: ALICE, shared: true, members: new Set([BOB]) };
   /** One and the same call, as often as it is made. */
-  const fixOf = async (env: Env, c: AgentContext, old: string, value: string) => {
+  const fixOf = async (env: Env, c: AgentContext, old: string, value: string, reason = 'changed') => {
     const found = String(await env.h.bus.call('tool:execute:memory_recall', c, { input: { query: old } }));
     const recallId = /recall[^:]*: *"?([\w-]+)/i.exec(found)?.[1] ?? '';
     const { id } = (await scanFacts(env.h.bus, c, {})).find((row) => row.value === old && row.until === undefined)!;
     await aMoment();
     return (from = c): Promise<{ ok: boolean; message?: string }> =>
-      env.h.bus.call(MEMORY_FIX_TOOL_HOOK, from, { input: { recallId, id, value, reason: 'changed' } });
+      env.h.bus.call(MEMORY_FIX_TOOL_HOOK, from, { input: { recallId, id, value, reason } });
   };
   const fixer = (env: Env, c: AgentContext) => async (old: string, value: string) => (await fixOf(env, c, old, value))();
   const ASKS = { ok: false, message: expect.stringContaining('whether you may remember things about it again') };
@@ -514,7 +527,7 @@ describe('the agent and what is held', () => {
     expect(env.held()).toEqual([]);
   });
 
-  it('a yes to a fix counts in other words too, and for nothing else', async () => {
+  it('a yes to a fix counts for the same one only, and for nothing that it does not name', async () => {
     const env = await setup({ 'Harrowgate Foods': HARROWGATE, 'Vexley Marine': [['vexley_marine', 'rents', 'two berths']], Orbell: ORBELL });
     await env.forgetThing('Harrowgate Foods');
     await env.forgetThing('Vexley Marine');
@@ -522,9 +535,11 @@ describe('the agent and what is held', () => {
     const fix = fixer(env, c);
     expect(await fix('route planning', 'route planning for Harrowgate')).toMatchObject(ASKS);
     await nextMessage(env.h.bus, c);
-    expect(await fix('route planning', 'route planning for Harrowgate and Vexley')).toMatchObject(ASKS);
+    for (const value of ['route planning for Harrowgate and Vexley', 'routes for Harrowgate']) {
+      expect(await fix('route planning', value)).toMatchObject(ASKS);
+    }
     expect(env.held()).toHaveLength(2);
-    expect(await fix('route planning', 'routes for Harrowgate')).toMatchObject({ ok: true });
+    expect(await fix('route planning', 'route planning for Harrowgate')).toMatchObject({ ok: true });
     expect(env.held()).toHaveLength(1);
   });
 
@@ -589,6 +604,9 @@ describe('the agent and what is held', () => {
       await env.h.remember({ ...NOTE, about: 'the team' }, c(env));
       await nextMessage(env.h.bus, c(env));
       const rows = await env.open();
+      // Without `asked` nobody says that they said yes.
+      expect(await note(env, { ...NOTE, about: 'the team' }, c(env))).toEqual({ ok: true });
+      expect(env.held()).toHaveLength(1);
       expect(await note(env, { ...NOTE, about: 'the team', asked: true }, c(env))).toEqual({ ok: true });
       expect(await env.open()).toEqual(rows);
       expect(env.held()).toEqual([]);
@@ -611,12 +629,19 @@ describe('the agent and what is held', () => {
     });
   });
 
-  describe('what needed no yes for the name leaves it held, whatever they answered', () => {
+  describe('an answer to another question leaves it held', () => {
     const VAN = 'Harrowgate with one van';
     const VANS = 'Harrowgate with two vans';
+    const OTHER = { about: 'mara', relation: 'met', value: 'Harrowgate on Friday' };
+    const OTHER_WAYS = { ok: false, error: 'forbidden', message: expect.stringMatching(/^NOT SAVED: (?!.*harrowgate).*make that call again first.*ask them whether you may remember things about it again/is) };
     const begin = async () => {
-      const env = await setup({ 'Harrowgate Foods': HARROWGATE, Orbell: [...ORBELL, ['orbell', 'ships_for', VAN]] });
+      const env = await setup({ 'Harrowgate Foods': HARROWGATE, Orbell: [...ORBELL, ['orbell', 'ships_for', VAN], ['orbell', 'ships_for', 'the north'], ['orbell', 'opens', 'at nine']] });
       return { env, c: env.ctx('conv-a') };
+    };
+    /** "You had me forget all of that. Shall I remember the call on Thursday?" "No. …" */
+    const askedAndNo = async (env: Env, c: AgentContext): Promise<void> => {
+      expect(await note(env, { ...NOTE, asked: true }, c)).toMatchObject(ASKS);
+      await nextMessage(env.h.bus, c);
     };
     const staysHeld = async (env: Env): Promise<void> => {
       expect(env.held()).toHaveLength(1);
@@ -626,15 +651,15 @@ describe('the agent and what is held', () => {
 
     it.each<[string, string, string, boolean]>([
       ['a fix, and the memory to correct names it', VAN, VANS, false],
+      ['a fix, and another memory says it already', 'the north', VAN, false],
       ['a fix that was made before the press', 'route planning', 'route planning for Harrowgate', true],
     ])('%s', async (_why, old, value, isMade) => {
       const { env, c } = await begin();
       const fix = await fixOf(env, c, old, value);
       if (isMade) expect(await fix()).toMatchObject({ ok: true });
       await env.forgetThing('Harrowgate Foods');
-      // "Shall I remember that again?" "No. And it's two vans."
-      expect(await note(env, { ...NOTE, asked: true }, c)).toMatchObject(ASKS);
-      await nextMessage(env.h.bus, c);
+      // "No. And it's two vans."
+      await askedAndNo(env, c);
       expect(await fix()).toMatchObject({ ok: true });
       await staysHeld(env);
     });
@@ -648,10 +673,73 @@ describe('the agent and what is held', () => {
     ])('a note: %s', async (_why, value, asked) => {
       const { env, c } = await begin();
       await env.forgetThing('Harrowgate Foods');
-      expect(await note(env, { ...NOTE, asked: true }, c)).toMatchObject(ASKS);
-      await nextMessage(env.h.bus, c);
+      await askedAndNo(env, c);
       expect(await note(env, { about: 'orbell', relation: 'ships_for', value, asked }, c)).toMatchObject({ ok: true });
       await staysHeld(env);
+    });
+
+    // "No. But do remember that Mara met them on Friday."
+    it('another note that names it: refused, and told both ways out', async () => {
+      const { env, c } = await begin();
+      await env.forgetThing('Harrowgate Foods');
+      await askedAndNo(env, c);
+      const before = await env.open();
+      expect(await note(env, { ...OTHER, asked: true }, c)).toMatchObject(OTHER_WAYS);
+      expect(await env.open()).toEqual(before);
+      await staysHeld(env);
+      // So the agent asks about that one, and they say yes.
+      await nextMessage(env.h.bus, c);
+      expect(await note(env, { ...OTHER, asked: true }, c)).toEqual({ ok: true });
+      expect(env.held()).toEqual([]);
+    });
+
+    it('another note that names it, and nobody asked for it', async () => {
+      const { env, c } = await begin();
+      await env.forgetThing('Harrowgate Foods');
+      await askedAndNo(env, c);
+      expect(await note(env, OTHER, c)).toMatchObject({ ok: false, message: expect.stringContaining('on your own') });
+      await staysHeld(env);
+    });
+
+    it.each<[string, (env: Env, c: AgentContext) => Promise<unknown>, (env: Env, c: AgentContext) => Promise<void>]>([
+      // "No. And Orbell's route planning is for Harrowgate."
+      ['a fix that brings it in', async () => {}, askedAndNo],
+      ['a fix that brings it in, after a question about another fix', async () => {}, async (env, c) => {
+        expect(await fixer(env, c)('at nine', 'at nine for Harrowgate')).toMatchObject(ASKS);
+        await nextMessage(env.h.bus, c);
+      }],
+      ['one that was left half done before the press', async (env, c) => {
+        const real = env.h.bus.call.bind(env.h.bus);
+        vi.spyOn(env.h.bus, 'call').mockImplementation(async (name, x, input) => {
+          if (name === 'memory:facts:record') throw new Error('store unavailable');
+          return real(name, x, input);
+        });
+        expect(await (await fixOf(env, c, 'route planning', 'route planning for Harrowgate', 'never-right'))()).toMatchObject({ ok: false });
+        vi.restoreAllMocks();
+        expect(await env.open()).not.toContain('route planning');
+      }, askedAndNo],
+    ])('%s', async (why, before, no) => {
+      const { env, c } = await begin();
+      const fix = await fixOf(env, c, 'route planning', 'route planning for Harrowgate', why.startsWith('one') ? 'never-right' : 'changed');
+      await before(env, c);
+      await env.forgetThing('Harrowgate Foods');
+      await no(env, c);
+      expect(await fix()).toMatchObject(ASKS);
+      expect(await env.open()).not.toContain('route planning for Harrowgate');
+      await staysHeld(env);
+    });
+
+    it('a yes, and then the agent says it in other words: it goes back to what it asked about', async () => {
+      const { env, c } = await begin();
+      await env.forgetThing('Harrowgate Foods');
+      await askedAndNo(env, c);
+      const reworded = { ...NOTE, value: 'Harrowgate, a call on Thursday', asked: true };
+      expect(await note(env, reworded, c)).toMatchObject(OTHER_WAYS);
+      expect(env.held()).toHaveLength(1);
+      expect(await note(env, { ...NOTE, asked: true }, c)).toEqual({ ok: true });
+      expect(env.held()).toEqual([]);
+      expect(await note(env, reworded, c)).toEqual({ ok: true });
+      expect(await env.open()).toEqual(expect.arrayContaining([NOTE.value, reworded.value]));
     });
 
     it('a fix, and they were asked about the new value only, and then it comes twice', async () => {

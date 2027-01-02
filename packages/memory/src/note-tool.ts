@@ -186,6 +186,12 @@ const ASK_FIRST = askFirstMessages('call this again in the same words, with aske
 const NOT_BY_YOURSELF_MESSAGE =
   "The person had everything about this forgotten, so don't save notes about it on your own. " +
   'If they asked you in this message to remember it, call this again with asked: true.';
+/** They were asked about the thing and wrote back, but not about this note. Only the agent knows whether that was a yes. */
+const ASKED_ABOUT_ANOTHER_MESSAGE =
+  'The person had everything about this forgotten. You asked them about it, but not about this note, or not in these words. ' +
+  'If they said yes, make that call again first, in the words you asked about (a note with asked: true). ' +
+  'If not, ask them whether you may remember things about it again. ' +
+  'Only if they say yes in their next message, call this again in the same words, with asked: true.';
 /** The same once they were asked and wrote back, for a note that doesn't say what they want. */
 const ANSWERED_MESSAGE =
   'The person had this taken out of memory, and you asked about it. If they said yes, call this again with asked: true.';
@@ -470,7 +476,6 @@ export async function registerMemoryNote(
         let erased: Forgotten | undefined;
         // For a thing forgotten as a whole no yes counts where others may hear.
         const othersHear = othersMayHear(ctx);
-        const yes = asked && !othersHear ? answered : [];
         let held = othersHear ? await readHolds(bus, ctx) : undefined;
         if (!isTheirWish) {
           try {
@@ -491,23 +496,20 @@ export async function registerMemoryNote(
           return new NoteInputError(wasAsked ? ANSWERED_MESSAGE : ASK_FIRST[why], 'forbidden');
         };
         // What it names that was forgotten as a whole. When memory says the very same already, that is no news.
+        // Nor was it read when they said yes to this very note. A yes to another doesn't count: it can have been a no.
         const named = open.some((row) => saysTheSame(row, note)) ? [] : (held?.over(note) ?? []);
-        const isHeld = (but: InUse['answered']): boolean => {
-          if (named.length === 0) return false;
-          const free = new Set(but.flatMap((one) => held?.over(one) ?? []));
-          return named.some((one) => !free.has(one));
-        };
-        if (isHeld(yes)) {
+        if (named.length > 0) {
           // Nor is a member told who can't change this memory: the Memory page doesn't show them what was forgotten.
           if (othersHear || !mayChange) throw new NoteInputError(NOT_THIS_HERE_MESSAGE, 'forbidden');
-          if (!isHeld(answered)) throw new NoteInputError(ANSWERED_MESSAGE, 'forbidden');
+          if (isAnswered) throw new NoteInputError(ANSWERED_MESSAGE, 'forbidden');
           if (!asked) throw new NoteInputError(NOT_BY_YOURSELF_MESSAGE, 'forbidden');
           askFirst.refused(ctx, note);
-          throw new NoteInputError(ASK_FIRST.everything, 'forbidden');
+          const askedAbout = new Set(answered.flatMap((one) => held?.over(one) ?? []));
+          const isAskedAbout = named.every((one) => askedAbout.has(one));
+          throw new NoteInputError(isAskedAbout ? ASKED_ABOUT_ANOTHER_MESSAGE : ASK_FIRST.everything, 'forbidden');
         }
-        // They said yes to the thing, whatever becomes of this note: memory can say it already. But what needed no yes
-        // counts only when they were asked about this very note: they may have said no to another.
-        await liftAsked(bus, ctx, note, named.length > 0 ? yes : yes.filter((one) => saysTheSame(one, note)));
+        // They said yes to the thing, whatever becomes of this note: memory can say it already.
+        if (asked && isAnswered && !othersHear) await liftAsked(bus, ctx, note);
         const isAgain = (why: 'forgotten' | 'neverRight', shown: InUse['shown'], yes: InUse['answered']): boolean =>
           saysGoneAgain(why, note, rows, erased, { shown, answered: yes });
         if (isAgain('forgotten', open, asked ? answered : [])) {
