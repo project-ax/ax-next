@@ -12,9 +12,10 @@ function fixture(saved=row,envelope?:Record<string,unknown>){
  const bus=new HookBus();bus.registerService('blob:get','test',async()=>({bytes:Buffer.from(JSON.stringify(envelope??{row:saved,payload:{secret:'PRIVATE'}}))}));
  const claim=vi.fn().mockResolvedValueOnce({deliveryId:'q',blobRef:'a'.repeat(64),accepted}).mockResolvedValue(null);
  const expired=vi.fn(async()=>[] as Array<{dispatch_id:string;agent_id:string;run_as_user_id:string;conversation_id:string|null;executor_released:boolean}>);
- const settle=vi.fn(async()=>{}),finishDispatch=vi.fn(async()=>true),fire=vi.fn(async()=>({status:'ok' as const,error:null,renderedPrompt:null}));
- const pump=createRepeatDeliveryPump({bus,deliveries:{claim,expired,settle,deferRecovery:async()=>{}} as unknown as RepeatDeliveryStore,store:{finishDispatch} as unknown as RoutinesStore,fire,now:()=>new Date('2026-10-26')});
- return{bus,claim,expired,settle,finishDispatch,fire,pump};
+ const inHand:string[]=[];
+ const settle=vi.fn(async()=>{}),finishDispatch=vi.fn(async()=>true),endRun=vi.fn(async()=>{}),fire=vi.fn(async()=>({status:'ok' as const,error:null,renderedPrompt:null}));
+ const pump=createRepeatDeliveryPump({bus,deliveries:{claim,expired,settle,deferRecovery:async()=>{}} as unknown as RepeatDeliveryStore,store:{finishDispatch} as unknown as RoutinesStore,fire,endRun,inHand:()=>inHand,now:()=>new Date('2026-10-26')});
+ return{bus,claim,expired,settle,finishDispatch,endRun,inHand,fire,pump};
 }
 describe('repeat queue worker authority and uncertain claims',()=>{
  it.each(['running','unknown','unavailable','fence-failed'])('retains capacity when recovery observes %s',async(state)=>{
@@ -39,12 +40,18 @@ describe('repeat queue worker authority and uncertain claims',()=>{
    expect(f.finishDispatch).toHaveBeenCalledWith(expect.objectContaining({dispatchId:'abandoned',onlyIfExpired:{conversationId:'c'},outcome:expect.objectContaining({status:'error',renderedPrompt:null})}));
  });
  it('joins concurrent drains and invokes the pinned payload once',async()=>{const f=fixture();await Promise.all([f.pump(),f.pump()]);expect(f.fire).toHaveBeenCalledTimes(1);expect(f.fire).toHaveBeenCalledWith(accepted,{deliveryId:'q',payload:{secret:'PRIVATE'}});});
- it('refuses an envelope without a payload, without reflecting it',async()=>{const f=fixture(row,{row});await f.pump();expect(f.fire).not.toHaveBeenCalled();expect(f.finishDispatch).toHaveBeenCalledWith({dispatchId:'d',outcome:expect.objectContaining({status:'error',error:'This app update could not run. Try a new delivery.',renderedPrompt:null})});});
- it.each([{ownerUserId:'peer'},{promptBody:'Different accepted config'}])('refuses a mismatched blob without reflecting its content',async(over)=>{const f=fixture({...row,...over});await f.pump();expect(f.fire).not.toHaveBeenCalled();expect(f.finishDispatch).toHaveBeenCalledWith({dispatchId:'d',outcome:expect.objectContaining({status:'error',renderedPrompt:null})});expect(JSON.stringify(f.finishDispatch.mock.calls)).not.toContain('PRIVATE');});
+ it('refuses an envelope without a payload, without reflecting it',async()=>{const f=fixture(row,{row});await f.pump();expect(f.fire).not.toHaveBeenCalled();expect(f.endRun).toHaveBeenCalledWith({dispatchId:'d',outcome:expect.objectContaining({status:'error',error:'This app update could not run. Try a new delivery.',renderedPrompt:null})});});
+ it.each([{ownerUserId:'peer'},{promptBody:'Different accepted config'}])('refuses a mismatched blob without reflecting its content',async(over)=>{const f=fixture({...row,...over});await f.pump();expect(f.fire).not.toHaveBeenCalled();expect(f.endRun).toHaveBeenCalledWith({dispatchId:'d',outcome:expect.objectContaining({status:'error',renderedPrompt:null})});expect(JSON.stringify(f.endRun.mock.calls)).not.toContain('PRIVATE');});
  it('does not free a foreign live execution; accounts only a proven inactive one',async()=>{
    const f=fixture();f.claim.mockReset().mockResolvedValue(null);
    f.expired.mockResolvedValue([{dispatch_id:'foreign',agent_id:'a',run_as_user_id:'owner',conversation_id:'c',executor_released:false}]);
    const metadata=vi.fn(async()=>({activeSessionId:'live' as string|null}));f.bus.registerService('conversations:get-metadata','test',metadata);
    await f.pump();expect(f.finishDispatch).not.toHaveBeenCalled();metadata.mockResolvedValue({activeSessionId:null});await f.pump();expect(f.finishDispatch).toHaveBeenCalledTimes(1);expect(f.finishDispatch.mock.calls[0]![0].dispatchId).toBe('foreign');
+ });
+ it('leaves a run this host still has in hand alone, whatever its lease says',async()=>{
+   const f=fixture();f.claim.mockReset().mockResolvedValue(null);
+   f.expired.mockResolvedValue(['mine','lost'].map(dispatch_id=>({dispatch_id,agent_id:'a',run_as_user_id:'owner',conversation_id:null,executor_released:false})));
+   f.inHand.push('mine');await f.pump();
+   expect(f.finishDispatch).toHaveBeenCalledOnce();expect(f.finishDispatch).toHaveBeenCalledWith(expect.objectContaining({dispatchId:'lost'}));
  });
 });

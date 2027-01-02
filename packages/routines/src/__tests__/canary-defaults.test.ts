@@ -22,7 +22,7 @@ describe('default DB scheduler canary', () => {
     expect(row.routineId).toBe(`default:${row.definitionId}`);
     expect(row.ownerUserId).toBe(h.owner.userId);
     const pending = new Map();
-    const fire = createFireRoutine({ bus: h.bus, store, pending, purgeAgent: agentId => purgeRoutineAgent({ bus: h.bus, store, pending, agentId }) });
+    const fire = createFireRoutine({ bus: h.bus, store, pending, endRun: async run => { await store.finishDispatch(run); }, purgeAgent: agentId => purgeRoutineAgent({ bus: h.bus, store, pending, agentId }) });
     const shared = vi.spyOn(h.bus, 'call');
     const dispatch = (await store.acceptDispatch({ ...row, expectedRevision: row.revision, actorUserId: h.owner.userId, requestId: 'fire', source: 'manual', now }))!;
     await fire(dispatch.accepted);

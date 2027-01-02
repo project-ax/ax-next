@@ -87,7 +87,7 @@ describe('durable task update inbox',()=>{
     const row=await task();const run=await accept(row);await f.store.bindDispatchConversation({dispatchId:run.dispatchId,conversationId:'active'});
     await sql`UPDATE routines_v1_dispatches SET lease_expires_at=clock_timestamp()-interval '1 second' WHERE dispatch_id=${run.dispatchId}`.execute(f.db);
     const expired={dispatchId:run.dispatchId,onlyIfExpired:{conversationId:'active'},outcome:{status:'error' as const,error:'Stopped.',conversationId:null,renderedPrompt:null,warning:null}};
-    await createRepeatDeliveryStore(f.db,'one').renew();expect(await f.store.finishDispatch(expired)).toBe(false);
+    await createRepeatDeliveryStore(f.db,'one').renew([run.dispatchId]);expect(await f.store.finishDispatch(expired)).toBe(false);
     await sql`UPDATE routines_v1_dispatches SET lease_expires_at=clock_timestamp()-interval '1 second' WHERE dispatch_id=${run.dispatchId}`.execute(f.db);
     expect(await f.store.finishDispatch({...expired,onlyIfExpired:{conversationId:'wrong'}})).toBe(false);expect(await f.store.finishDispatch(expired)).toBe(true);
   });

@@ -121,7 +121,11 @@ export function createRepeatDeliveryStore(db: DB, executorId: string) {
       const rows = await db.selectFrom('routines_v1_deliveries').select(['blob_ref','owner_user_id']).where('blob_ref','in',candidates).execute();
       return rows.map(row=>({sha256:row.blob_ref!,userIds:[row.owner_user_id]}));
     },
-    async renew() { await sql`UPDATE routines_v1_dispatches SET lease_expires_at=clock_timestamp()+interval '120 seconds' WHERE executor_id=${executorId} AND NOT executor_released AND completed_at IS NULL`.execute(db); },
+    /** Only the runs this host has in hand. Any other open run under its name was lost on the way, and its lease must run out. */
+    async renew(dispatchIds: readonly string[]) {
+      if (dispatchIds.length === 0) return;
+      await sql`UPDATE routines_v1_dispatches SET lease_expires_at=clock_timestamp()+interval '120 seconds' WHERE executor_id=${executorId} AND NOT executor_released AND completed_at IS NULL AND dispatch_id=ANY(${[...dispatchIds]}::text[])`.execute(db);
+    },
     async release() { await db.updateTable('routines_v1_dispatches').set({executor_released:true}).where('executor_id','=',executorId).where('completed_at','is',null).execute(); },
     async deferRecovery(dispatchId:string) { await sql`UPDATE routines_v1_dispatches SET lease_expires_at=clock_timestamp()+interval '10 seconds' WHERE dispatch_id=${dispatchId} AND completed_at IS NULL AND NOT executor_released AND lease_expires_at<=clock_timestamp()`.execute(db); },
     async expired() {

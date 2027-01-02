@@ -7,14 +7,17 @@ import type { RepeatDelivery } from './types.js';
 import { RUN_INTERRUPTED } from './store.js';
 import { REPEAT_DELIVERY_LIMITS as LIMIT } from './repeat-limits.js';
 import { parseDeliveryEnvelope } from './repeat-updates.js';
+import type { RunEnds } from './run-ends.js';
 
-export function createRepeatDeliveryPump(deps: { bus: HookBus; deliveries: RepeatDeliveryStore; store: RoutinesStore; fire: FireRoutineFn & ((accepted: Parameters<FireRoutineFn>[0], delivery?: RepeatDelivery) => ReturnType<FireRoutineFn>); now: () => Date }) {
+export function createRepeatDeliveryPump(deps: { bus: HookBus; deliveries: RepeatDeliveryStore; store: RoutinesStore; fire: FireRoutineFn & ((accepted: Parameters<FireRoutineFn>[0], delivery?: RepeatDelivery) => ReturnType<FireRoutineFn>); endRun: RunEnds['end']; inHand: () => readonly string[]; now: () => Date }) {
   let running: Promise<void> | undefined;
   return () => {
     if (running) return running;
     running = (async () => {
       await deps.deliveries.settle(deps.now());
       for (const expired of await deps.deliveries.expired()) {
+        // A database that was away for longer than a lease: this host couldn't renew, but it still has the run, or its end.
+        if (deps.inHand().includes(expired.dispatch_id)) continue;
         let terminal = expired.executor_released || expired.conversation_id === null;
         if (!terminal && expired.run_as_user_id !== null) {
           try {
@@ -52,7 +55,7 @@ export function createRepeatDeliveryPump(deps: { bus: HookBus; deliveries: Repea
           await deps.fire(claim.accepted,{deliveryId:claim.deliveryId,payload});
         } catch {
           // Provider errors can contain payload bytes; never persist or log their messages here.
-          await deps.store.finishDispatch({dispatchId:claim.accepted.dispatchId,outcome:{status:'error',error:'This app update could not run. Try a new delivery.',conversationId:null,renderedPrompt:null,warning:null}});
+          await deps.endRun({dispatchId:claim.accepted.dispatchId,outcome:{status:'error',error:'This app update could not run. Try a new delivery.',conversationId:null,renderedPrompt:null,warning:null}});
         }
         await deps.deliveries.settle(deps.now());
       }
