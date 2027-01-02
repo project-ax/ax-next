@@ -76,7 +76,7 @@ import {
 import { PLUGIN_NAME } from './plugin-name.js';
 import { memoryReadScope, resolveMemoryAccess } from './access.js';
 import { recallFacts } from './audience.js';
-import { memberLabels } from './member-names.js';
+import { memberLabels, readsOthersMemory, storedSubject } from './member-names.js';
 import { rewriteSpeaker, SPEAKER_SUBJECT } from './subject.js';
 // The profile whitelist IS the normalizer's slot list — the same constant, not
 // a copy (design 3.3/4.1, Invariant 4).
@@ -330,13 +330,18 @@ function provenanceTag(raw: unknown): string {
  * `self` is the caller's own key, or `undefined` in an outsider's turn
  * (TASK-1204): there the caller is the requester, never the person talking,
  * so no subject is `you`, and the requester's key reads by its label.
+ *
+ * Nor is a subject stored as plain `you`, where the memory can be somebody
+ * else's (`ofOthers`): it reads "someone" ({@link storedSubject}).
  */
 function renderSubject(
   about: string,
   self: string | undefined,
   labels: ReadonlyMap<string, string>,
+  ofOthers: boolean,
 ): string {
-  return self !== undefined && about === self ? 'you' : escapeStatementText(labels.get(about) ?? about);
+  if (self !== undefined && about === self) return 'you';
+  return escapeStatementText(labels.get(about) ?? storedSubject(about, ofOthers));
 }
 
 /**
@@ -419,6 +424,7 @@ function renderRecent(
   groups: EngineFactRecord[][],
   self: string | undefined,
   labels: ReadonlyMap<string, string>,
+  ofOthers: boolean,
 ): string {
   const blocks: string[] = [];
   for (const group of groups) {
@@ -427,7 +433,7 @@ function renderRecent(
         const value = escapeStatementText(row.value);
         if (value === '') return null;
         const day = formatDay(row.when) ?? 'undated';
-        const subject = renderSubject(row.about, self, labels);
+        const subject = renderSubject(row.about, self, labels, ofOthers);
         const relation = escapeStatementText(row.relation);
         return `- ${day} — ${subject} ${relation}: ${value} ${provenanceTag(row.provenance)}`;
       })
@@ -504,15 +510,17 @@ export function rankDigestSubjects(
 /**
  * `I hold memory about: cedar_creek (4, Aug 2026), acme (2, Sep 2026)`, from
  * {@link rankDigestSubjects}' answer. On a team agent a member's key reads as
- * its label (TASK-1209), escaped like any subject.
+ * its label (TASK-1209), escaped like any subject. The caller's own key is never
+ * in it ({@link rankDigestSubjects}).
  */
 function renderDigest(
   ranked: ReadonlyArray<{ about: string; count: number; latest: string }>,
   labels: ReadonlyMap<string, string>,
+  ofOthers: boolean,
 ): string {
   const entries = ranked
     .map(({ about, count, latest }) => {
-      const name = escapeStatementText(labels.get(about) ?? about);
+      const name = renderSubject(about, undefined, labels, ofOthers);
       if (name === '') return null;
       const month = formatMonthYear(latest);
       return month === null ? `${name} (${count})` : `${name} (${count}, ${month})`;
@@ -763,8 +771,9 @@ export async function buildMemoryBlock(
     [...groups.flat().map((row) => row.about), ...ranked.map((entry) => entry.about)],
     self,
   );
-  const recent = renderRecent(groups, self, labels);
-  const digest = renderDigest(ranked, labels);
+  const ofOthers = readsOthersMemory(ctx, access);
+  const recent = renderRecent(groups, self, labels, ofOthers);
+  const digest = renderDigest(ranked, labels, ofOthers);
 
   const hasStoreContent = profile !== '' || recent !== '' || digest !== '';
   const storeHeader = hasStoreContent ? `${STORE_HEADING}\n\n${STORE_SECTION_PREAMBLE}` : '';

@@ -183,11 +183,12 @@ function topicName(topic: TopicId): string {
 /**
  * Empty for the agent itself and for the person whose agent it is. Anyone else
  * is their label, never an id: an agent that was shared once can still have
- * memories about others, and without a subject they would read as "You".
+ * memories about others, and without a subject they would read as "You". On a
+ * shared page a stored "you" is nobody's label either.
  */
 function aboutOf(note: ExportFact, who: Reader): string {
   if (isTold(note) || note.about === who.self) return '';
-  return who.labels.get(note.about) ?? subjectText(note.about, undefined);
+  return who.labels.get(note.about) ?? subjectText(note.about, undefined, who.audience === 'shared');
 }
 
 /** What a note says, as the model reads it. */

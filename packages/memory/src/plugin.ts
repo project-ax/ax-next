@@ -78,7 +78,13 @@ import {
   selectProfileRows,
 } from './profile.js';
 import { formatEvidenceWhen } from './evidence.js';
-import { AUTH_GET_USER_HOOK, subjectTexts, TEAMS_IS_MEMBER_HOOK } from './member-names.js';
+import {
+  AUTH_GET_USER_HOOK,
+  readsOthersMemory,
+  subjectTexts,
+  TEAMS_IS_MEMBER_HOOK,
+  withSubjectOfToday,
+} from './member-names.js';
 import { MEMORY_RECALL_TOOL_HOOK, registerMemoryRecall, registerMemoryUse } from './recall-tool.js';
 import { MEMORY_NOTE_TOOL_HOOK, registerMemoryNote } from './note-tool.js';
 import {
@@ -156,6 +162,7 @@ import {
   type MemoryStatementKind,
   type MemoryStatusInput,
   type MemoryStatusOutput,
+  type MemoryUsedStatement,
 } from './types.js';
 
 const PLUGIN_VERSION = '0.0.0';
@@ -1613,9 +1620,19 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
           const changes = await readMemoryChanges(bus, ctx, conversationId, () =>
             readAllRows(bus, ctx, access),
           );
+          const ofOthers = readsOthersMemory(ctx, access);
+          const today = (row: MemoryUsedStatement): MemoryUsedStatement => withSubjectOfToday(row, ofOthers);
           return {
-            receipts,
-            ...(changes.length > 0 ? { changes } : {}),
+            receipts: receipts.map((one) => ({ ...one, statements: one.statements.map(today) })),
+            ...(changes.length > 0
+              ? {
+                  changes: changes.map(({ after, ...one }) => ({
+                    ...one,
+                    before: one.before.map(today),
+                    ...(after !== undefined ? { after: today(after) } : {}),
+                  })),
+                }
+              : {}),
             visibility: access.visibility,
           };
         },

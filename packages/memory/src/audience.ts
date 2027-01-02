@@ -11,6 +11,7 @@ import {
 import type { MemoryAccess } from './access.js';
 import { captureCheck } from './capture.js';
 import { PLUGIN_NAME } from './plugin-name.js';
+import { asSeenOnOneLine } from './render.js';
 import { isAgentSubject } from './self-report.js';
 import { rewriteSpeaker, SPEAKER_SUBJECT } from './subject.js';
 
@@ -221,10 +222,12 @@ function requireSharedRows(out: unknown, hookName: string): void {
  * lowercased; trimmed), it is `user`, or `user` then optional whitespace then
  * `:` (so `user :x` counts).
  *
- * Accepted residuals, deliberately NOT matched: other words for the speaker
- * (`users`, `the user`, `me`, `I`), and the speaker named inside an object or
- * value field. A false match loses a fact; a miss on those is a best-effort
- * gap this check does not try to close. The speaker named by their name
+ * Other words for the speaker (`you`, `the user`, `me`, `I`) are
+ * {@link readsAsSpeaker}'s. Don't move them here: the notes kept of erased
+ * memories (`twins.ts`) go by this, and can't be made again. Accepted residuals,
+ * deliberately NOT matched by either: `users`, and the speaker named inside an
+ * object or value field. A false match loses a fact; a miss on those is a
+ * best-effort gap this check does not try to close. The speaker named by their name
  * (`vinay`) isn't this check's job: it knows no names. That's
  * {@link namesASpeaker}, with the names `memory:pre-capture` answered with.
  *
@@ -244,9 +247,10 @@ export function isPersonSubject(about: string): boolean {
 }
 
 /**
- * The words of `text`, for comparing a subject with a name: NFKC (fullwidth
- * lookalikes fold to ASCII), format characters stripped (zero-width
- * space/joiner, BOM), lowercased, accents dropped (NFD, then every combining
+ * The words of `text`, for comparing a subject with a name: as a person sees it
+ * ({@link asSeenOnOneLine}: some characters that nobody sees count as letters),
+ * NFKC (fullwidth lookalikes fold to ASCII), format characters stripped
+ * (zero-width joiner), lowercased, accents dropped (NFD, then every combining
  * mark, so `José` and `jose` are one word), then each run of letters and
  * digits. Anything else (`_`, `-`, `.`, a space) separates words.
  *
@@ -255,7 +259,7 @@ export function isPersonSubject(about: string): boolean {
  */
 export function nameWords(text: string): string[] {
   return (
-    text
+    asSeenOnOneLine(text)
       .normalize('NFKC')
       .replace(/\p{Cf}/gu, '')
       .toLowerCase()
@@ -263,6 +267,21 @@ export function nameWords(text: string): string[] {
       .replace(/\p{M}/gu, '')
       .match(/[\p{L}\p{N}]+/gu) ?? []
   );
+}
+
+/** What memory's surfaces call the person talking, and what people call themselves, as {@link nameWords} reads it. */
+export const SELF_WORDS: ReadonlySet<string> = new Set(['you', 'yourself', 'user', 'the user', 'i', 'me', 'myself']);
+
+/**
+ * Whether a subject is only a word for the person talking ({@link SELF_WORDS}),
+ * so that whoever reads it takes it for themself. On an agent whose memory is
+ * shared nobody can say who was meant: it isn't stored there
+ * ({@link speakerSubject}), and one that is there reads "someone"
+ * (`member-names.ts`). Not `we`, `us`, `my` or `mine`: a subject can be a
+ * company, a country or a mine.
+ */
+export function readsAsSpeaker(about: string): boolean {
+  return SELF_WORDS.has(nameWords(about).join(' '));
 }
 
 /**
@@ -389,7 +408,8 @@ export const SPEAKER_RULE_READS_AT_MOST = 1024;
  * value this build doesn't know fails closed anyway.
  *
  * A person subject breaks it: `user` or `user:<id>` ({@link isPersonSubject}),
- * or a subject made of the speakers' names ({@link namesASpeaker}, TASK-1146).
+ * another word for the person talking ({@link readsAsSpeaker}), or a subject
+ * made of the speakers' names ({@link namesASpeaker}, TASK-1146).
  * `speakerNames` is what the turn's `memory:pre-capture` answer named
  * (`captureCheck`), and it is REQUIRED, so a caller can't forget it and
  * quietly get the `user`-only rule. Pass `[]` only when nobody was asked or
@@ -407,7 +427,10 @@ export function breaksSpeakerRule(
 ): boolean {
   return (
     audience !== 'private' &&
-    (about.length > SPEAKER_RULE_READS_AT_MOST || isPersonSubject(about) || namesASpeaker(about, speakerNames))
+    (about.length > SPEAKER_RULE_READS_AT_MOST ||
+      isPersonSubject(about) ||
+      readsAsSpeaker(about) ||
+      namesASpeaker(about, speakerNames))
   );
 }
 
@@ -478,9 +501,11 @@ export function speakerScope(
  *      read, it survives a rename, and two members with one name don't share
  *      it. With no names answered (a conversation recorded before TASK-1146),
  *      a name subject isn't recognized, so it is kept as written (step 6).
- *   5. Any other person subject (`User`, ` user `, `user:<anyone else>`):
- *      `undefined`. Nothing in a member's own turn vouches for another
- *      person's key, and dropping beats filing a fact under the wrong person.
+ *   5. Any other person subject (`User`, ` user `, `user:<anyone else>`), or
+ *      another word for the person talking (`you`, `me`, `the_user`,
+ *      {@link readsAsSpeaker}): `undefined`. Nothing in a member's own turn
+ *      vouches for another person's key, `you` may be the agent's word for
+ *      somebody else, and dropping beats filing a fact under the wrong person.
  *   6. Anything else (the work, a third party by name): as written.
  *
  * So the only person key a team turn ever produces is the runner's own. The
@@ -503,7 +528,7 @@ export function speakerSubject(
       if (isAgentSubject(about)) return about;
       const own = rewriteSpeaker(SPEAKER_SUBJECT, userId);
       if (about === SPEAKER_SUBJECT || about === own || namesASpeaker(about, speakerNames)) return own;
-      return isPersonSubject(about) ? undefined : about;
+      return isPersonSubject(about) || readsAsSpeaker(about) ? undefined : about;
     }
     default: {
       // A scope this build doesn't know stores nothing.
@@ -558,12 +583,12 @@ export function speakerSubject(
  *
  * - In a turn that keeps the speaker rule (`'withheld'`: a personal agent's
  *   shared turn, any outsider's turn), that is any subject that breaks it
- *   ({@link breaksSpeakerRule}: `user`, `user:<id>`, a subject made of the
- *   speakers' names, or one too long to read).
+ *   ({@link breaksSpeakerRule}: `user`, `user:<id>`, `you`, a subject made of
+ *   the speakers' names, or one too long to read).
  * - In a team agent's member turn (`'team'`, TASK-1204), it is a subject not
  *   yet filed under its speaker (`user`, or a speaker's name, rather than the
- *   speaker's own `user:<id>`), any other person's key, and one too long to
- *   read. A writer was meant to file it first, and one that forgot is refused,
+ *   speaker's own `user:<id>`), any other person's key, `you`, and one too long
+ *   to read. A writer was meant to file it first, and one that forgot is refused,
  *   never misfiled.
  *
  * The observer and `memory_note` deal with those statements themselves first,

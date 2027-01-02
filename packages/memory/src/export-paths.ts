@@ -8,8 +8,9 @@ export type FactsPath =
     readonly [factsPathBrand]: true;
   };
 
-export function subjectSlug(subject: string): string {
-  return /^[a-z0-9_-]{1,62}$/.test(subject)
+/** `unnamed`: the name of the file must not say what the page doesn't. */
+export function subjectSlug(subject: string, unnamed = false): string {
+  return !unnamed && /^[a-z0-9_-]{1,62}$/.test(subject)
     ? `v-${subject}`
     : `h-${createHash('sha256').update(subject).digest('hex').slice(0, 62)}`;
 }
@@ -17,7 +18,7 @@ export function subjectSlug(subject: string): string {
 type FactsTarget =
   | { kind: 'profile' | 'recent' }
   | { kind: 'journal'; speaker: 'user' | 'assistant'; month: string }
-  | { kind: 'subject'; subject: string };
+  | { kind: 'subject'; subject: string; unnamed?: boolean };
 
 const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
 
@@ -41,7 +42,7 @@ export function factsPath(target: FactsTarget): FactsPath {
     }
     case 'subject':
       return brand(
-        `${MEMORY_FACTS_EXPORT_ROOT}/about/${subjectSlug(target.subject)}.md`,
+        `${MEMORY_FACTS_EXPORT_ROOT}/about/${subjectSlug(target.subject, target.unnamed)}.md`,
       );
   }
 }

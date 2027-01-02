@@ -107,8 +107,9 @@
  * block and the memory view, where `aboutText === 'you'` is the self
  * sentinel; `user` in the evidence table), as the agent (its kind, such as
  * "Assistant", or its own display name, `MemoryAccess.agentName`), or as
- * {@link TEAMMATE_TEXT}, which would pass for a member memory can't name
- * (TASK-1213). Every sink still escapes it (`escapeStatementText`).
+ * {@link TEAMMATE_TEXT} or {@link SOMEONE_TEXT}, which would pass for a person
+ * memory can't name (TASK-1213). Every sink still escapes it
+ * (`escapeStatementText`).
  *
  * ## It never fails a read, and never holds one up
  *
@@ -137,7 +138,7 @@ import {
 import { replaceSurfaceRewriters } from '@ax/core/surface-text';
 
 import { AGENTS_RESOLVE_HOOK, type MemoryAccess } from './access.js';
-import { isPersonSubject, nameWords, recallAudienceScope, recallFacts } from './audience.js';
+import { isPersonSubject, nameWords, readsAsSpeaker, recallAudienceScope, recallFacts, SELF_WORDS } from './audience.js';
 import { PLUGIN_NAME } from './plugin-name.js';
 import { isAgentSubject } from './self-report.js';
 import { rewriteSpeaker, SPEAKER_SUBJECT } from './subject.js';
@@ -158,10 +159,42 @@ const FACTS_RECALL_HOOK = 'memory:facts:recall';
 /** What another member's key reads as when memory has no name to show. */
 export const TEAMMATE_TEXT = 'a teammate';
 
-/** A row's subject in words, when no name was looked up: never a raw id. */
-export function subjectText(about: string, ownSubject: string | undefined): string {
+/**
+ * What a subject stored as `you` or `the user` ({@link readsAsSpeaker}) reads as
+ * where it can be anybody's: nothing says who was meant, and "you" would be
+ * whoever reads it. Not {@link TEAMMATE_TEXT}: nothing says it was a member.
+ */
+export const SOMEONE_TEXT = 'someone';
+
+/**
+ * Whether what this turn reads can be about somebody else than the person who
+ * talks: on an agent whose memory is shared, and in any outsider's turn.
+ */
+export function readsOthersMemory(
+  ctx: Pick<AgentContext, 'source'>,
+  access: Pick<MemoryAccess, 'visibility'>,
+): boolean {
+  return access.visibility === 'team' || isOutsiderTurn(ctx);
+}
+
+/** A subject as it is stored, unless it would read as the person talking: then {@link SOMEONE_TEXT}. */
+export function storedSubject(about: string, ofOthers: boolean): string {
+  return ofOthers && readsAsSpeaker(about) ? SOMEONE_TEXT : about;
+}
+
+/**
+ * A row's subject in words, when no name was looked up: never a raw id.
+ * `ofOthers` is {@link readsOthersMemory}'s answer.
+ */
+export function subjectText(about: string, ownSubject: string | undefined, ofOthers: boolean): string {
   if (ownSubject !== undefined && about === ownSubject) return 'you';
-  return about.startsWith(`${SPEAKER_SUBJECT}:`) ? TEAMMATE_TEXT : about.replace(/_/g, ' ');
+  if (about.startsWith(`${SPEAKER_SUBJECT}:`)) return TEAMMATE_TEXT;
+  return storedSubject(about, ofOthers).replace(/_/g, ' ');
+}
+
+/** What a chat keeps of a memory has the subject's words from that day, when `you` was still one of them. */
+export function withSubjectOfToday<T extends { about: string; aboutText?: string }>(kept: T, ofOthers: boolean): T {
+  return ofOthers && readsAsSpeaker(kept.about) ? { ...kept, aboutText: SOMEONE_TEXT } : kept;
 }
 
 /**
@@ -177,7 +210,8 @@ export function subjectText(about: string, ownSubject: string | undefined): stri
  *
  * Another person's key is `user:<their id>`, and a caller is never handed that
  * id. It reads as the name {@link memberLabels} has for it, and otherwise as
- * {@link TEAMMATE_TEXT}. Never fails.
+ * {@link TEAMMATE_TEXT}. A stored `you` isn't the caller either
+ * ({@link SOMEONE_TEXT}). Never fails.
  */
 export async function subjectTexts(
   bus: HookBus,
@@ -187,7 +221,8 @@ export async function subjectTexts(
 ): Promise<(about: string) => string> {
   const own = isOutsiderTurn(ctx) ? undefined : rewriteSpeaker(SPEAKER_SUBJECT, access.userId);
   const labels = await memberLabels(bus, ctx, access, abouts, own);
-  return (about) => (about === own ? undefined : labels.get(about)) ?? subjectText(about, own);
+  const ofOthers = readsOthersMemory(ctx, access);
+  return (about) => (about === own ? undefined : labels.get(about)) ?? subjectText(about, own, ofOthers);
 }
 
 /**
@@ -217,22 +252,14 @@ export const MEMBER_NAME_MAX = 80;
 
 /**
  * Whole names, as {@link nameWords} reads them, that memory never shows for a
- * member: what its surfaces call the person talking (`you`, and the evidence
- * table's `user`), the agent's own voice in the block ("I also hold memory
- * about"), and the fallback itself, "a teammate" (TASK-1213).
+ * member: {@link SELF_WORDS}, which hold what its surfaces call the person
+ * talking (`you`, and the evidence table's `user`) and the agent's own voice in
+ * the block ("I also hold memory about"), and the words for a person it can't
+ * name, "a teammate" (TASK-1213) and "someone".
  * `isPersonSubject` and `isAgentSubject` answer the rest, and the agent's own
  * name is checked per agent ({@link memberName}).
  */
-const RESERVED_NAMES = new Set([
-  'you',
-  'yourself',
-  'user',
-  'the user',
-  'i',
-  'me',
-  'myself',
-  nameWords(TEAMMATE_TEXT).join(' '),
-]);
+const RESERVED_NAMES = new Set([...SELF_WORDS, nameWords(TEAMMATE_TEXT).join(' '), SOMEONE_TEXT]);
 
 /** `user:<id>` with a non-empty id → `<id>`; anything else (`user`, `user:`, `User:x`, `acme`) → undefined. */
 export function memberKeyId(about: string): string | undefined {
@@ -244,7 +271,7 @@ export function memberKeyId(about: string): string | undefined {
  * A display name fit to show for a member, or undefined: not a string, no
  * letter or digit left once cleaned, or a name that reads as the person
  * talking, as the agent (its kind, or `agentName`, its own display name), or
- * as {@link TEAMMATE_TEXT}.
+ * as {@link TEAMMATE_TEXT} or {@link SOMEONE_TEXT}.
  *
  * The reserved check compares the whole name, word by word ({@link nameWords}:
  * fullwidth forms folded, invisible format characters and accents dropped,

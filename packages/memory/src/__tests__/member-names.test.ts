@@ -144,10 +144,10 @@ describe('member names (TASK-1209)', () => {
     );
 
     // TASK-1213: "a teammate" is what memory shows for a member it can't
-    // name. A member named that would pass for the fallback, so the reader
-    // couldn't tell a name from no name.
-    it.each(['a teammate', 'A Teammate', 'a-teammate', 'A  TEAMMATE.', 'ａ ｔｅａｍｍａｔｅ'])(
-      '%j is refused: it reads like "a teammate"',
+    // name, and "someone" for a subject that says nobody. A member named that
+    // would pass for one of them, so the reader couldn't tell a name from no name.
+    it.each(['a teammate', 'A Teammate', 'a-teammate', 'A  TEAMMATE.', 'ａ ｔｅａｍｍａｔｅ', 'someone', 'Someone.'])(
+      '%j is refused: it reads like a person memory can’t name',
       (raw) => {
         expect(memberName(raw)).toBeUndefined();
       },
