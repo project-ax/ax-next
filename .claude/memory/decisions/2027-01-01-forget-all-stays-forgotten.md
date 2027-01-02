@@ -1,6 +1,6 @@
 # Decisions: "Forget all of X" stays forgotten (forget-all-stays-forgotten, 2027-01-01)
 
-The plan is `docs/superpowers/plans/2027-01-01-forget-all-stays-forgotten.md`. All made while planning, before any code in the repo, but for the last two rows, which came with the first review. Measured on made-up companies with Claude Haiku 5.5 and Sonnet 5.6, not with the learning model that production uses. The project's owner said yes to the first two rows on 2027-01-01.
+The plan is `docs/superpowers/plans/2027-01-01-forget-all-stays-forgotten.md`. All made while planning, before any code in the repo, but for the last three rows, which came with the first review. Measured on made-up companies with Claude Haiku 5.5 and Sonnet 5.6, not with the learning model that production uses. The project's owner said yes to the first two rows on 2027-01-01.
 
 | Date | Decision | Why | Instead of |
 |---|---|---|---|
@@ -20,6 +20,7 @@ The plan is `docs/superpowers/plans/2027-01-01-forget-all-stays-forgotten.md`. A
 | 2027-01-01 | The row on the page says the whole rule: "Forgotten. Juniper won’t remember anything new that mentions “X” unless you ask." No setting, no list, and "Forget this" does none of it. | It is exactly what happens, so nobody has to guess. | Nothing on the page: then an agent that stops learning looks broken. |
 | 2027-01-01 | A name has 64 words at most, and a label twice as many as the heading, plus two. A stored record above that counts as unreadable. | Each memory is cut into runs as long as the longest name. A label that repeated itself blocked the host for 5 s, and one damaged record used up its memory. | No limit, or cutting the memory short: what wasn't looked at must not be saved. |
 | 2027-01-01 | A single name is compared with its final "s", in a value. In a label it also counts without. | "Lucas" isn't "Luca". But `noors_team` is Noor's, and a label has no apostrophe. With the "s" everywhere, a customer's known memories fell from 118 to 116 of 136. | Leaving out the "s" everywhere: after "Andreas", everything about Andrea was held. |
+| 2027-01-01 | `memory_note` refuses a value of more than 8,192 or a relation of more than 1,024 characters before it looks for names. The learning pass needs no limit of its own. | No store takes more, and the look takes longer the longer the text is: 28 s and 1.3 GB for 4 MB. One answer of the learning model has 4,096 tokens at most, for all its facts: 0.05 s with an ordinary held name, 0.6 s with the longest one. | Looking only at the start of a long text: what wasn't looked at must not be saved. |
 
 **Measured while planning:** 527 memories of a made-up company, sorted twice; 18 new chats, each read by two models (36 runs, 28 of them noted something about the forgotten thing); 58 model calls. Muse Ember 1.1, which learns in production, wasn't called. Of 27 rows it had saved about a customer in an earlier walk, the rule holds 23, the label 8.
 

@@ -11,7 +11,7 @@ import {
 
 import { mayChangeMemory, resolveMemoryAccess, type MemoryAccess } from './access.js';
 import type { AskFirst } from './ask-first.js';
-import { speakerScope, speakerSubject } from './audience.js';
+import { recallAudienceScope, speakerScope, speakerSubject } from './audience.js';
 import { toolCaptureCheck } from './capture.js';
 import {
   addedRow,
@@ -29,9 +29,11 @@ import {
   FAILURE_MESSAGES,
   MemoryToolRefusal,
   NEVER_RIGHT_MESSAGE,
+  NOT_THIS_HERE_MESSAGE,
   toolFailure,
   type MemoryNoteErrorCode,
 } from './failure.js';
+import { liftAsked, readHolds, type Holds } from './holds.js';
 import { PLUGIN_NAME } from './plugin-name.js';
 import {
   isForgotten,
@@ -493,12 +495,24 @@ export async function registerMemoryFix(
     const inUse = { shown, answered: askFirst.answered(ctx) };
     if (![...inUse.shown, ...inUse.answered].some((one) => saysTheSame(one, note))) {
       let erased: Forgotten | undefined;
+      let held: Holds | undefined;
       try {
         erased = await notes(ctx, access);
+        held = await readHolds(bus, ctx);
       } catch (err) {
         askFirst.refused(ctx, note);
         const refused = toolFailure(ctx, err, 'fix', CHANGE_FAILED_EVENT, NOT_CHANGED);
         return { ...refused, message: `${NOT_CHANGED} ${ASK_FIRST.unknown}` };
+      }
+      // The new value names a thing that was forgotten as a whole. Not when the memory to correct names it already.
+      const named = held?.over(note) ?? [];
+      const free = new Set(named.length === 0 ? [] : [row, ...inUse.answered].flatMap((one) => held?.over(one) ?? []));
+      if (named.some((one) => !free.has(one))) {
+        if (recallAudienceScope(ctx, access).audience !== undefined) {
+          throw new MemoryToolRefusal(FIX, NOT_THIS_HERE_MESSAGE, 'forbidden');
+        }
+        askFirst.refused(ctx, note);
+        throw new MemoryToolRefusal(FIX, ASK_FIRST.everything, 'forbidden');
       }
       const isForgottenValue = saysGoneAgain('forgotten', note, rows, erased, inUse);
       if (
@@ -520,6 +534,7 @@ export async function registerMemoryFix(
       change = { id: randomUUID(), at: new Date().toISOString(), kind: 'fixed', before: [old] };
       await recordMemoryChange(bus, ctx, change);
     }
+    await liftAsked(bus, ctx, note, inUse.answered);
 
     const { about, relation } = old;
     let newId: string | undefined;

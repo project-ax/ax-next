@@ -1,13 +1,15 @@
 import type { AgentContext, LlmCallInput } from '@ax/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { MEMORY_FIX_TOOL_HOOK } from '../change-tools.js';
 import { heedForgets } from '../changes.js';
 import { eraseForgotten } from '../erase.js';
 import { scanFacts } from '../facts-scan.js';
 import { namesOf } from '../held-names.js';
 import { hold } from '../holds.js';
+import { MEMORY_NOTE_TOOL_HOOK } from '../note-tool.js';
 import type { MemoryForgetThingOutput, MemoryPagesOutput } from '../types.js';
-import { ALICE, capturingLogger, engineRecord, eventsNamed, makeMemoryHarness, type MemoryHarness, type MemoryHarnessOptions } from './harness.js';
+import { ALICE, aMoment, BOB, capturingLogger, engineRecord, eventsNamed, makeMemoryHarness, nextMessage, type MemoryHarness, type MemoryHarnessOptions } from './harness.js';
 import { registerNoteStorage, type NoteStore } from './notes-harness.js';
 import { pagesModel, type Placed } from './pages-model.js';
 
@@ -308,5 +310,183 @@ describe('"Forget all of" and the chats after it', () => {
     });
     await env.chat(['harrowgate', 'renews', 'in May']);
     expect(await env.open()).toEqual(['route planning']);
+  });
+});
+
+describe('the agent and what is held', () => {
+  const NOTE = { about: 'user', relation: 'has_call_with', value: 'Harrowgate on Thursday' };
+  const note = (env: Env, input: object, c: AgentContext): Promise<{ ok: boolean; message?: string }> => env.h.bus.call(MEMORY_NOTE_TOOL_HOOK, c, { input });
+
+  it('a note of its own is refused and not asked about', async () => {
+    const env = await setup();
+    await env.forgetThing('Harrowgate Foods');
+    const c = env.ctx('conv-a');
+    const refused = await note(env, NOTE, c);
+    expect(refused).toMatchObject({ ok: false, error: 'forbidden', message: expect.stringContaining('on your own') });
+    await nextMessage(env.h.bus, c);
+    expect(await note(env, { ...NOTE, asked: true }, c)).toMatchObject({ ok: false, message: expect.stringContaining('Ask them whether you may remember things about it again') });
+    await nextMessage(env.h.bus, c);
+    expect(await note(env, NOTE, c)).toMatchObject({ ok: false, message: expect.stringContaining('you asked about it') });
+    expect(await note(env, { ...NOTE, asked: true }, c)).toEqual({ ok: true });
+    expect(env.held()).toEqual([]);
+    await env.chat(['harrowgate', 'renews', 'in May']);
+    expect(await env.open()).toEqual(['Harrowgate on Thursday', 'in May', 'route planning']);
+  });
+
+  it('a yes to one is no yes to the other', async () => {
+    const env = await setup();
+    await env.forgetThing('Harrowgate Foods');
+    await env.forgetThing('Orbell');
+    const c = env.ctx('conv-a');
+    await note(env, { ...NOTE, asked: true }, c);
+    await nextMessage(env.h.bus, c);
+    const both = { about: 'user', relation: 'compared', value: 'Harrowgate and Orbell' };
+    expect(await note(env, { ...both, asked: true }, c)).toMatchObject({ ok: false, message: expect.stringContaining('Ask them') });
+    expect(env.held()).toHaveLength(2);
+    expect(await note(env, { ...NOTE, value: 'Harrowgate on Friday', asked: true }, c)).toEqual({ ok: true });
+    expect(env.held()).toHaveLength(1);
+    await env.chat(['orbell', 'raised', 'its prices']);
+    expect(await env.open()).not.toContain('its prices');
+  });
+
+  it('a yes counts also when the name can not be let go: the note is saved, and the log says so', async () => {
+    const env = await setup();
+    await env.forgetThing('Harrowgate Foods');
+    const c = env.ctx('conv-a');
+    await note(env, { ...NOTE, asked: true }, c);
+    await nextMessage(env.h.bus, c);
+    const real = env.h.bus.call.bind(env.h.bus);
+    vi.spyOn(env.h.bus, 'call').mockImplementation(async (name, x, input) => {
+      if (name === 'storage:delete') throw new Error('about Harrowgate');
+      return real(name, x, input);
+    });
+    expect(await note(env, { ...NOTE, asked: true }, c)).toEqual({ ok: true });
+    expect(env.held()).toHaveLength(1);
+    expect(eventsNamed(env.h.logs, 'memory_held_lift_failed')).toHaveLength(1);
+    expect(JSON.stringify(env.h.logs)).not.toMatch(/harrowgate/i);
+  });
+
+  it('a key that can not be opened: a note asked for gets the question, and after the yes it is saved', async () => {
+    const env = await setup();
+    await env.forgetThing('Harrowgate Foods');
+    env.store.broken.decrypt = true;
+    const c = env.ctx('conv-a');
+    expect(await note(env, { ...NOTE, asked: true }, c)).toMatchObject({ ok: false, message: expect.stringContaining("It can't be checked") });
+    expect(await note(env, NOTE, c)).toMatchObject({ ok: false, error: 'memory-unavailable' });
+    await nextMessage(env.h.bus, c);
+    expect(await note(env, { ...NOTE, asked: true }, c)).toEqual({ ok: true });
+    expect(env.held()).toHaveLength(1);
+  });
+
+  it('what the person typed themselves can be noted in the same words, and that is no yes', async () => {
+    const env = await setup();
+    await env.forgetThing('Harrowgate Foods');
+    await env.h.remember({ about: 'user', relation: 'invoices', value: 'Harrowgate Foods monthly' }, env.ctx());
+    const c = env.ctx('conv-a');
+    await note(env, { ...NOTE, asked: true }, c);
+    await nextMessage(env.h.bus, c);
+    const typed = { about: 'user', relation: 'invoices', value: 'Harrowgate Foods monthly' };
+    expect(await note(env, typed, c)).toEqual({ ok: true });
+    expect(await note(env, { ...typed, when: new Date().toISOString() }, c)).toMatchObject({ ok: true });
+    expect(env.held()).toHaveLength(1);
+  });
+
+  const INFORMED = /forgotten|person had|owner|ask/i;
+  it.each([
+    ['its owner', 'user'],
+    ['somebody from outside', 'external'],
+  ] as const)('where others read along nobody is told: %s', async (_who, source) => {
+    const env = await setup();
+    await env.forgetThing('Harrowgate Foods');
+    const c = env.h.ctx({ agentId: AGENT, conversationId: 'conv-channel', source, audience: 'shared' });
+    for (const asked of [{}, { asked: true }]) {
+      const said = await note(env, { ...NOTE, about: 'the team', ...asked }, c);
+      expect(said).toMatchObject({ ok: false, message: expect.stringContaining("can't be saved from this conversation") });
+      expect(said.message).not.toMatch(INFORMED);
+    }
+  });
+
+  const fixer = (env: Env, c: AgentContext) => async (old: string, value: string): Promise<{ ok: boolean; message?: string }> => {
+    const found = String(await env.h.bus.call('tool:execute:memory_recall', c, { input: { query: old } }));
+    const recallId = /recall[^:]*: *"?([\w-]+)/i.exec(found)?.[1] ?? '';
+    const { id } = (await scanFacts(env.h.bus, c, {})).find((row) => row.value === old && row.until === undefined)!;
+    await aMoment();
+    return env.h.bus.call(MEMORY_FIX_TOOL_HOOK, c, { input: { recallId, id, value, reason: 'changed' } });
+  };
+  const ASKS = { ok: false, message: expect.stringContaining('whether you may remember things about it again') };
+
+  it('a fix that brings the name in asks', async () => {
+    const env = await setup({ 'Harrowgate Foods': HARROWGATE, Orbell: [['orbell', 'sells', 'route planning'], ['user', 'weekly_calls', 'Orbell on Monday, Harrowgate on Tuesday']] });
+    await env.forgetThing('Harrowgate Foods');
+    const c = env.ctx('conv-a');
+    const fix = fixer(env, c);
+    expect(await fix('route planning', 'route planning for Harrowgate')).toMatchObject(ASKS);
+    // The one to correct names it already.
+    expect(await fix('Orbell on Monday, Harrowgate on Tuesday', 'Orbell on Monday, Harrowgate on Friday')).toMatchObject({ ok: true });
+    expect(env.held()).toHaveLength(1);
+    await nextMessage(env.h.bus, c);
+    expect(await fix('route planning', 'route planning for Harrowgate')).toMatchObject({ ok: true });
+    expect(env.held()).toEqual([]);
+  });
+
+  it('a yes to a fix counts in other words too, and for nothing else', async () => {
+    const env = await setup({ 'Harrowgate Foods': HARROWGATE, 'Vexley Marine': [['vexley_marine', 'rents', 'two berths']], Orbell: ORBELL });
+    await env.forgetThing('Harrowgate Foods');
+    await env.forgetThing('Vexley Marine');
+    const c = env.ctx('conv-a');
+    const fix = fixer(env, c);
+    expect(await fix('route planning', 'route planning for Harrowgate')).toMatchObject(ASKS);
+    await nextMessage(env.h.bus, c);
+    expect(await fix('route planning', 'route planning for Harrowgate and Vexley')).toMatchObject(ASKS);
+    expect(env.held()).toHaveLength(2);
+    expect(await fix('route planning', 'routes for Harrowgate')).toMatchObject({ ok: true });
+    expect(env.held()).toHaveLength(1);
+  });
+
+  it('a fix where others read along: nobody is told', async () => {
+    const env = await setup();
+    await engineRecord(env.h.bus, env.ctx(), [{ about: 'orbell', relation: 'opens', value: 'at nine', when: new Date().toISOString(), ownerUserId: ALICE, audience: 'shared' }]);
+    await env.forgetThing('Harrowgate Foods');
+    const c = env.h.ctx({ agentId: AGENT, conversationId: 'conv-channel', source: 'user', audience: 'shared' });
+    const said = await fixer(env, c)('at nine', 'at nine for Harrowgate');
+    expect(said).toMatchObject({ ok: false, message: expect.stringContaining("can't be saved from this conversation") });
+    expect(said.message).not.toMatch(INFORMED);
+  });
+
+  it.each([
+    ['value', { value: `Harrowgate ${'a '.repeat(500_000)}` }],
+    ['value, by one character', { value: `Harrowgate ${'a'.repeat(8192 - 10)}` }],
+    ['relation', { relation: `about ${'a'.repeat(1024 - 5)}` }],
+  ])('a %s that no store takes is refused before anybody looks for names in it', async (_what, part) => {
+    const env = await setup();
+    await env.forgetThing('Harrowgate Foods');
+    const call = vi.spyOn(env.h.bus, 'call');
+    for (const asked of [{}, { asked: true }]) {
+      expect(await note(env, { ...NOTE, ...part, ...asked }, env.ctx('conv-a'))).toMatchObject({
+        ok: false,
+        error: 'invalid-input',
+        message: expect.stringContaining('a field may be too long'),
+      });
+    }
+    expect(call.mock.calls.filter(([hook]) => hook.startsWith('storage:') || hook.startsWith('memory:facts:'))).toEqual([]);
+  });
+
+  it('the longest that a store takes is looked at', async () => {
+    const env = await setup();
+    await env.forgetThing('Harrowgate Foods');
+    const value = `${'a '.repeat((8192 - 10) / 2)}Harrowgate`;
+    expect(value).toHaveLength(8192);
+    expect(await note(env, { ...NOTE, relation: 'r'.repeat(1024), value }, env.ctx('conv-a'))).toMatchObject({ error: 'forbidden' });
+    expect(await note(env, { ...NOTE, relation: 'r'.repeat(1024), value: value.slice(0, -10) + 'Vexleygate' }, env.ctx('conv-a'))).toEqual({ ok: true });
+  });
+
+  it.each([
+    ['somebody who is not an owner of a shared agent', { shared: true, members: new Set([BOB]) }, { userId: BOB }],
+    ['a scheduled task', {}, { source: 'routine' }],
+  ] as const)('%s gets a no', async (_who, agent, turn) => {
+    const env = await setup(undefined, { agent: { ownerUserId: ALICE, ...agent } });
+    await env.forgetThing('Harrowgate Foods');
+    const c = env.h.ctx({ agentId: AGENT, conversationId: 'conv-a', userId: ALICE, ...turn });
+    expect(await note(env, { ...NOTE, about: 'the team', asked: true }, c)).toMatchObject({ ok: false, message: expect.stringContaining('Only an owner') });
   });
 });

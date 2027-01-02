@@ -14,6 +14,7 @@ import {
 import { mayChangeMemory, resolveMemoryAccess, type MemoryAccess } from './access.js';
 import type { AskFirst } from './ask-first.js';
 import {
+  recallAudienceScope,
   recordFacts,
   SPEAKER_RULE_READS_AT_MOST,
   speakerScope,
@@ -21,6 +22,7 @@ import {
   type SpeakerScope,
 } from './audience.js';
 import { toolCaptureCheck } from './capture.js';
+import { isStorable } from './change-tools.js';
 import {
   addedRow,
   quietly,
@@ -32,12 +34,15 @@ import { conversationField, conversationOf } from './conversation.js';
 import type { ExportFact } from './export-render.js';
 import {
   askFirstMessages,
+  FAILURE_MESSAGES,
   MemoryToolRefusal,
   NEVER_RIGHT_MESSAGE,
+  NOT_THIS_HERE_MESSAGE,
   NOTE_FAILED_EVENT,
   toolFailure,
   type MemoryNoteErrorCode,
 } from './failure.js';
+import { liftAsked, readHolds, type Holds } from './holds.js';
 import { readsOthersMemory, subjectText } from './member-names.js';
 import { PLUGIN_NAME } from './plugin-name.js';
 import {
@@ -134,6 +139,8 @@ const NOT_SAVED =
 
 const FIELDS_MESSAGE = 'about, relation and value must be non-empty strings.';
 const ABOUT_TOO_LONG_MESSAGE = `about must be at most ${SPEAKER_RULE_READS_AT_MOST} characters.`;
+/** What both engines take. */
+const MAX_RELATION_CHARS = 1024;
 const KEYS_MESSAGE = 'unexpected field(s) — only about, relation, value, when, asked are accepted.';
 const ASKED_MESSAGE = 'asked must be true or false, or be omitted.';
 const WHEN_MESSAGE =
@@ -176,6 +183,10 @@ const NOT_SAVED_HERE_MESSAGE = "Notes aren't being saved in this conversation ri
 
 /** The note says something the person took out of memory, and they can have it back. */
 const ASK_FIRST = askFirstMessages('call this again in the same words, with asked: true.');
+/** "Forget all of" stands against a note the agent makes on its own. Then it doesn't bring it up either. */
+const NOT_BY_YOURSELF_MESSAGE =
+  "The person had everything about this forgotten, so don't save notes about it on your own. " +
+  'If they asked you in this message to remember it, call this again with asked: true.';
 /** The same once they were asked and wrote back, for a note that doesn't say what they want. */
 const ANSWERED_MESSAGE =
   'The person had this taken out of memory, and you asked about it. If they said yes, call this again with asked: true.';
@@ -376,6 +387,10 @@ export async function registerMemoryNote(
         if ((input.about as string).length > SPEAKER_RULE_READS_AT_MOST) {
           throw new NoteInputError(ABOUT_TOO_LONG_MESSAGE);
         }
+        // No engine takes these either. Asked here, because the look for forgotten names takes longer the longer the text is.
+        if (!isStorable(input.value as string) || (input.relation as string).length > MAX_RELATION_CHARS) {
+          throw new NoteInputError(FAILURE_MESSAGES['invalid-input']);
+        }
         const when = input.when === undefined ? undefined : normalizeWhen(input.when);
         if (input.asked !== undefined && typeof input.asked !== 'boolean') {
           throw new NoteInputError(ASKED_MESSAGE);
@@ -454,9 +469,11 @@ export async function registerMemoryNote(
         // Their wish doesn't go by them, so a lost key costs them a question
         // and not the note.
         let erased: Forgotten | undefined;
+        let held: Holds | undefined;
         if (!isTheirWish) {
           try {
             erased = await notes(ctx, access);
+            held = await readHolds(bus, ctx);
           } catch (err) {
             if (!asked) throw err;
             askFirst.refused(ctx, note);
@@ -470,6 +487,23 @@ export async function registerMemoryNote(
           if (!wasAsked) askFirst.refused(ctx, note);
           return new NoteInputError(wasAsked ? ANSWERED_MESSAGE : ASK_FIRST[why], 'forbidden');
         };
+        // What it names that was forgotten as a whole. When memory says the very same already, that is no news.
+        const named = open.some((row) => saysTheSame(row, note)) ? [] : (held?.over(note) ?? []);
+        const isHeld = (yes: InUse['answered']): boolean => {
+          if (named.length === 0) return false;
+          const free = new Set(yes.flatMap((one) => held?.over(one) ?? []));
+          return named.some((one) => !free.has(one));
+        };
+        if (isHeld(asked ? answered : [])) {
+          if (recallAudienceScope(ctx, access).audience !== undefined) {
+            throw new NoteInputError(NOT_THIS_HERE_MESSAGE, 'forbidden');
+          }
+          if (!mayChange) throw new NoteInputError(FOR_GOOD.forgotten, 'forbidden');
+          if (!isHeld(answered)) throw new NoteInputError(ANSWERED_MESSAGE, 'forbidden');
+          if (!asked) throw new NoteInputError(NOT_BY_YOURSELF_MESSAGE, 'forbidden');
+          askFirst.refused(ctx, note);
+          throw new NoteInputError(ASK_FIRST.everything, 'forbidden');
+        }
         const isAgain = (why: 'forgotten' | 'neverRight', shown: InUse['shown'], yes: InUse['answered']): boolean =>
           saysGoneAgain(why, note, rows, erased, { shown, answered: yes });
         if (isAgain('forgotten', open, asked ? answered : [])) {
@@ -540,6 +574,7 @@ export async function registerMemoryNote(
             ? { id: randomUUID(), at: new Date().toISOString(), kind: 'saved', before: [] }
             : undefined;
         if (change !== undefined) await recordMemoryChange(bus, ctx, change);
+        if (asked) await liftAsked(bus, ctx, note, answered);
         // A row of the person's dated ahead would stand in the way of what they
         // say next, so one that comes back is never later than now.
         const at = new Date().toISOString();
