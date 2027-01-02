@@ -793,6 +793,12 @@ describe('"Forget all of" and the chats after it', () => {
 });
 
 describe('the agent and what is held', () => {
+  /** In full, because the words were measured: with these Haiku 4.5 made the second call most often. */
+  const NOT_BY_ITSELF =
+    'NOT SAVED: nothing was written to memory — do not tell the person it was saved. ' +
+    'If the person asked you in this message to remember this, your next step is to call this again in the same words, with asked: true. ' +
+    "Don't answer them before that. If they only mentioned it, leave it: they had everything about it forgotten. " +
+    'Then just answer what they wrote about, and say nothing about notes or memory.';
   const NOTE = { about: 'user', relation: 'has_call_with', value: 'Harrowgate on Thursday' };
   const note = (env: Env, input: object, c: AgentContext): Promise<{ ok: boolean; message?: string }> => env.h.bus.call(MEMORY_NOTE_TOOL_HOOK, c, { input });
 
@@ -801,7 +807,7 @@ describe('the agent and what is held', () => {
     await env.forgetThing('Harrowgate Foods');
     const c = env.ctx('conv-a');
     const refused = await note(env, NOTE, c);
-    expect(refused).toMatchObject({ ok: false, error: 'forbidden', message: expect.stringContaining('on your own') });
+    expect(refused).toMatchObject({ ok: false, error: 'forbidden', message: NOT_BY_ITSELF });
     await nextMessage(env.h.bus, c);
     expect(await note(env, { ...NOTE, asked: true }, c)).toMatchObject({ ok: false, message: expect.stringContaining('Ask them whether you may remember things about it again') });
     await nextMessage(env.h.bus, c);
@@ -1160,7 +1166,7 @@ describe('the agent and what is held', () => {
       const { env, c } = await begin();
       await env.forgetThing('Harrowgate Foods');
       await askedAndNo(env, c);
-      expect(await note(env, OTHER, c)).toMatchObject({ ok: false, message: expect.stringContaining('on your own') });
+      expect(await note(env, OTHER, c)).toMatchObject({ ok: false, message: NOT_BY_ITSELF });
       await staysHeld(env);
     });
 

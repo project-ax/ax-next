@@ -193,7 +193,7 @@ Decides what a model's tool call may do, so it needs `security-checklist`.
 
 **The texts:**
 - `everything`: "The person had everything about this forgotten. Ask them whether you may remember things about it again." and then the sentence the other two end with.
-- `NOT_BY_YOURSELF_MESSAGE` (`note-tool.ts`): "The person had everything about this forgotten, so don't save notes about it on your own. If they asked you in this message to remember it, call this again with asked: true."
+- `NOT_BY_YOURSELF_MESSAGE` (`note-tool.ts`): "If the person asked you in this message to remember this, your next step is to call this again in the same words, with asked: true. Don't answer them before that. If they only mentioned it, leave it: they had everything about it forgotten. Then just answer what they wrote about, and say nothing about notes or memory."
 - `NOT_THIS_HERE_MESSAGE`: "this can't be saved from this conversation, whatever the wording."
 
 **`memory_note`.** Read the held names where the notes of erased memories are read, in the same `try`, so that an unreadable key does what it does today. The note is stopped when it names something held, unless memory says the very same already, or the person just answered about this very note (`saysTheSame`). An answer about another note doesn't count, even when both name the same thing: it can have been a no. This check stands before the one for a forgotten value. Then, in this order:

@@ -182,10 +182,14 @@ const NOT_SAVED_HERE_MESSAGE = "Notes aren't being saved in this conversation ri
 
 /** The note says something the person took out of memory, and they can have it back. */
 const ASK_FIRST = askFirstMessages('call this again in the same words, with asked: true.');
-/** "Forget all of" stands against a note the agent makes on its own. Then it doesn't bring it up either. */
+/**
+ * "Forget all of" stands against a note the agent makes on its own. Then it doesn't bring it up either.
+ * The call to make comes first: some models leave `asked` out though the person did ask.
+ */
 const NOT_BY_YOURSELF_MESSAGE =
-  "The person had everything about this forgotten, so don't save notes about it on your own. " +
-  'If they asked you in this message to remember it, call this again with asked: true.';
+  'If the person asked you in this message to remember this, your next step is to call this again in the same words, with asked: true. ' +
+  "Don't answer them before that. If they only mentioned it, leave it: they had everything about it forgotten. " +
+  'Then just answer what they wrote about, and say nothing about notes or memory.';
 /** They were asked about the thing and wrote back, but not about this note. Only the agent knows whether that was a yes. */
 const ASKED_ABOUT_ANOTHER_MESSAGE =
   'The person had everything about this forgotten. You asked them about it, but not about this note, or not in these words. ' +
