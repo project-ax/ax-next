@@ -140,6 +140,7 @@ import { replaceSurfaceRewriters } from '@ax/core/surface-text';
 import { AGENTS_RESOLVE_HOOK, type MemoryAccess } from './access.js';
 import { isPersonSubject, nameWords, readsAsSpeaker, recallAudienceScope, recallFacts, SELF_WORDS } from './audience.js';
 import { PLUGIN_NAME } from './plugin-name.js';
+import { asSeenOnOneLine } from './render.js';
 import { isAgentSubject } from './self-report.js';
 import { rewriteSpeaker, SPEAKER_SUBJECT } from './subject.js';
 
@@ -177,7 +178,7 @@ export function readsOthersMemory(
   return access.visibility === 'team' || isOutsiderTurn(ctx);
 }
 
-/** A subject as it is stored, unless it would read as the person talking: then {@link SOMEONE_TEXT}. */
+/** A subject as it is stored, unless it would read as the person talking, or as a key: then {@link SOMEONE_TEXT}. */
 export function storedSubject(about: string, ofOthers: boolean): string {
   return ofOthers && readsAsSpeaker(about) ? SOMEONE_TEXT : about;
 }
@@ -288,7 +289,7 @@ export function memberName(raw: unknown, agentName?: string): string | undefined
   // character that draws nothing and isn't in core's class (a soft hyphen).
   if (words.length === 0) return undefined;
   const key = words.join(' ');
-  if (isPersonSubject(name) || RESERVED_NAMES.has(key) || isAgentSubject(words.join('_'))) {
+  if (isPersonSubject(asSeenOnOneLine(name)) || RESERVED_NAMES.has(key) || isAgentSubject(words.join('_'))) {
     return undefined;
   }
   if (agentName !== undefined && readsAsAgentName(key, agentName)) return undefined;

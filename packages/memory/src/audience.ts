@@ -279,9 +279,15 @@ export const SELF_WORDS: ReadonlySet<string> = new Set(['you', 'yourself', 'user
  * ({@link speakerSubject}), and one that is there reads "someone"
  * (`member-names.ts`). Not `we`, `us`, `my` or `mine`: a subject can be a
  * company, a country or a mine.
+ *
+ * Nor can anybody say whose key it is that only looks like one: `User:abc`, or
+ * `user:abc` with a character in it that nobody sees. {@link isPersonSubject}
+ * reads a subject as written, and what is shown is {@link asSeenOnOneLine}'s. A
+ * key as memory writes them (`user:<id>`) isn't one of these: it has its label.
  */
 export function readsAsSpeaker(about: string): boolean {
-  return SELF_WORDS.has(nameWords(about).join(' '));
+  if (SELF_WORDS.has(nameWords(about).join(' '))) return true;
+  return !about.startsWith(`${SPEAKER_SUBJECT}:`) && isPersonSubject(asSeenOnOneLine(about));
 }
 
 /**

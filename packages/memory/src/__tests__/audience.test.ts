@@ -1026,6 +1026,9 @@ const SELF_SUBJECTS = [
   'y\u200bou', // zero-width space inside
   'you\u3164', // a filler that draws nothing, and is a letter to Unicode
   'user\u3164',
+  // Somebody's key, once what nobody sees in it is gone.
+  'user\u3164:abc',
+  'user\ufe0f:abc',
 ];
 /** Subjects that only look like one. A false match costs a fact, so these stay. */
 const NOT_PERSON_SUBJECTS = [

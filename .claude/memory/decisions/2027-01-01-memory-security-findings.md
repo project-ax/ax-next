@@ -10,6 +10,8 @@
 | 2027-01-01 | `escapeStatementText` takes out `hiddenCharacters`, not the class of `replaceSurfaceRewriters`. | The wider class would misspell Persian and Khmer and take emoji apart. |
 | 2027-01-01 | The search for an erased value in a file compares without any hidden character, on both sides. | Files from before still hold them. A wrong match costs one rewrite of a file, and a miss leaves an erased value there. |
 | 2027-01-01 | `nameWords` looks at a text as it is shown. | U+3164 and its kind draw nothing and count as letters, so `you` with one behind it got past the check and then read as exactly "you". |
+| 2027-01-01 | `user:abc` with a hidden character in it, and `User:abc`, count as these words do: not stored in a shared turn, and "someone" when read. `readsAsSpeaker` decides it by how the subject is shown. | `isPersonSubject` reads a subject as written. Once the character is taken out, a raw key would be printed. |
+| 2027-01-01 | In an outsider's turn the injected block says "a teammate" for a member's key without a label. | An agent that was shared once still has such rows, and no names are looked up for it, so the block printed the id. |
 | 2027-01-01 | Memory's failure lines log `faultLogFields(err)`. | The logger writes an `err` field's message whole, and a message can quote a memory. |
 
 **Accepted limits**

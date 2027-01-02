@@ -76,7 +76,7 @@ import {
 import { PLUGIN_NAME } from './plugin-name.js';
 import { memoryReadScope, resolveMemoryAccess } from './access.js';
 import { recallFacts } from './audience.js';
-import { memberLabels, readsOthersMemory, storedSubject } from './member-names.js';
+import { memberKeyId, memberLabels, readsOthersMemory, storedSubject, TEAMMATE_TEXT } from './member-names.js';
 import { rewriteSpeaker, SPEAKER_SUBJECT } from './subject.js';
 // The profile whitelist IS the normalizer's slot list — the same constant, not
 // a copy (design 3.3/4.1, Invariant 4).
@@ -332,7 +332,9 @@ function provenanceTag(raw: unknown): string {
  * so no subject is `you`, and the requester's key reads by its label.
  *
  * Nor is a subject stored as plain `you`, where the memory can be somebody
- * else's (`ofOthers`): it reads "someone" ({@link storedSubject}).
+ * else's (`ofOthers`): it reads "someone" ({@link storedSubject}). And there a
+ * member's key without a label is "a teammate": an agent that was shared once
+ * still has such rows, and no labels.
  */
 function renderSubject(
   about: string,
@@ -341,6 +343,7 @@ function renderSubject(
   ofOthers: boolean,
 ): string {
   if (self !== undefined && about === self) return 'you';
+  if (ofOthers && memberKeyId(about) !== undefined) return escapeStatementText(labels.get(about) ?? TEAMMATE_TEXT);
   return escapeStatementText(labels.get(about) ?? storedSubject(about, ofOthers));
 }
 

@@ -123,6 +123,7 @@ describe('member names (TASK-1209)', () => {
       'user',
       'User',
       'user:abc',
+      'user\u3164:abc', // shown without the filler, it is the one above
       'The User',
       'Me',
       'I',

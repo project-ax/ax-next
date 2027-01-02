@@ -53,6 +53,9 @@ const SELF_WORDS = [
   'y\u200bou', // a zero-width space inside
   'yo\u{e0061}u', // a tag character inside
   'you\u3164', // a filler after it, which Unicode calls a letter
+  // Printed without what nobody sees in them, these two are the key `user:abc`.
+  'user\u3164:abc',
+  'user\ufe0f:abc',
 ];
 /** Also a company, a country, a mine and a thing with "you" in its name. */
 const NAMES_OF_THINGS = ['we', 'us', 'mine', 'my', 'you_media', 'user_research', 'users'];
@@ -151,6 +154,16 @@ describe('a memory about "you", read by somebody else', () => {
     expect(await aboutTexts(h, outsider)).toEqual(['someone', 'someone']);
     expect(await evidence(h, outsider)).toEqual(['someone', 'someone']);
     expect(await block(h, outsider)).not.toMatch(/\b(you|user) (likes|\()/);
+  });
+
+  it("nobody's key gets to an outsider, on an agent that was shared once", async () => {
+    const keys = [`user:${BOB}`, 'user\u3164:abc', 'User:abc'];
+    const { h } = await agentWith(keys, { agent: { visibility: 'personal' } }, ALICE);
+    const outsider = h.ctx({ source: 'external', audience: 'shared' });
+    expect((await aboutTexts(h, outsider)).sort()).toEqual(['a teammate', 'someone', 'someone']);
+    const injected = await block(h, outsider);
+    expect(injected).toContain('a teammate likes: tea number 0 ');
+    for (const text of [injected, (await evidence(h, outsider)).join()]) expect(text).not.toMatch(/user:/i);
   });
 
   it('their own key still reads "you", and things keep their names', async () => {
