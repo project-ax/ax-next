@@ -483,6 +483,7 @@ export async function registerMemoryNote(
         }
         // `wasAsked`: they were, and the agent only left out `asked`.
         const refusal = (why: 'forgotten' | 'neverRight', wasAsked: boolean): NoteInputError => {
+          if (isOutsiderTurn(ctx)) return new NoteInputError(NOT_THIS_HERE_MESSAGE, 'forbidden');
           if (!mayChange) return new NoteInputError(FOR_GOOD[why], 'forbidden');
           if (!wasAsked) askFirst.refused(ctx, note);
           return new NoteInputError(wasAsked ? ANSWERED_MESSAGE : ASK_FIRST[why], 'forbidden');
@@ -495,7 +496,7 @@ export async function registerMemoryNote(
           return named.some((one) => !free.has(one));
         };
         if (isHeld(asked ? answered : [])) {
-          if (recallAudienceScope(ctx, access).audience !== undefined) {
+          if (isOutsiderTurn(ctx) || recallAudienceScope(ctx, access).audience !== undefined) {
             throw new NoteInputError(NOT_THIS_HERE_MESSAGE, 'forbidden');
           }
           if (!mayChange) throw new NoteInputError(FOR_GOOD.forgotten, 'forbidden');

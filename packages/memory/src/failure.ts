@@ -104,7 +104,7 @@ export const FAILURE_MESSAGES: Record<MemoryNoteErrorCode, string> = {
 export const NEVER_RIGHT_MESSAGE =
   'this was marked as never right. Undo under the earlier reply brings it back, or the Memory page.';
 
-/** In a conversation with others, where nobody is told that something was forgotten. */
+/** Where nobody is told that something was taken out of memory: with others there, or to somebody without access. */
 export const NOT_THIS_HERE_MESSAGE = "this can't be saved from this conversation, whatever the wording.";
 
 /**

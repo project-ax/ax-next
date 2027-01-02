@@ -391,12 +391,15 @@ describe('the agent and what is held', () => {
     expect(env.held()).toHaveLength(1);
   });
 
-  const INFORMED = /forgotten|person had|owner|ask/i;
+  const INFORMED = /forgotten|person had|never right|owner|ask/i;
+  const SHARED_WITH_BOB = { ownerUserId: ALICE, shared: true, members: new Set([BOB]) };
   it.each([
-    ['its owner', 'user'],
-    ['somebody from outside', 'external'],
-  ] as const)('where others read along nobody is told: %s', async (_who, source) => {
-    const env = await setup();
+    ['its owner', 'user', { ownerUserId: ALICE }],
+    ['somebody from outside', 'external', { ownerUserId: ALICE }],
+    ['somebody from outside, on a shared agent', 'external', SHARED_WITH_BOB],
+    ['a turn nobody can place, on a shared agent', 'unrecognized', SHARED_WITH_BOB],
+  ] as const)('where others read along nobody is told: %s', async (_who, source, agent) => {
+    const env = await setup(undefined, { agent });
     await env.forgetThing('Harrowgate Foods');
     const c = env.h.ctx({ agentId: AGENT, conversationId: 'conv-channel', source, audience: 'shared' });
     for (const asked of [{}, { asked: true }]) {
@@ -481,10 +484,11 @@ describe('the agent and what is held', () => {
   });
 
   it.each([
-    ['somebody who is not an owner of a shared agent', { shared: true, members: new Set([BOB]) }, { userId: BOB }],
-    ['a scheduled task', {}, { source: 'routine' }],
+    ['somebody who is not an owner of a shared agent', SHARED_WITH_BOB, { userId: BOB }],
+    ['the same in a channel', SHARED_WITH_BOB, { userId: BOB, source: 'user', audience: 'shared' }],
+    ['a scheduled task', { ownerUserId: ALICE }, { source: 'routine' }],
   ] as const)('%s gets a no', async (_who, agent, turn) => {
-    const env = await setup(undefined, { agent: { ownerUserId: ALICE, ...agent } });
+    const env = await setup(undefined, { agent });
     await env.forgetThing('Harrowgate Foods');
     const c = env.h.ctx({ agentId: AGENT, conversationId: 'conv-a', userId: ALICE, ...turn });
     expect(await note(env, { ...NOTE, about: 'the team', asked: true }, c)).toMatchObject({ ok: false, message: expect.stringContaining('Only an owner') });
