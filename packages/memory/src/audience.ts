@@ -533,8 +533,10 @@ export function speakerSubject(
  * ({@link recallAudienceScope}): on a personal agent, where "learned where
  * the room could see it" and "the room may read it" are one thing, and for a
  * source this build doesn't know on any agent. A member's or an outsider's
- * read on a team agent has no scope, and an agent's visibility never
- * changes, so on a team agent the stamp is the badge and nothing more. Twin
+ * read on an agent whose memory is shared has no scope, so there the stamp is
+ * the badge and nothing more. That goes for what was learned before a personal
+ * agent was shared, too: everyone it is shared with reads it, as the share
+ * dialog says (TASK-1248). Twin
  * matching never compares stamps (a twin read in a shared-scoped turn
  * carries the scope like any read), and slot chains are audience-blind, so a
  * member's channel fact closes their web-chat one in the same slot.
