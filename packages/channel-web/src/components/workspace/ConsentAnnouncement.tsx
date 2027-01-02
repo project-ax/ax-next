@@ -12,9 +12,8 @@
  *     node in both renderers. Landing on the receipt never reads it.
  *   - the landing is armed by the person's own click (`armForResolution`), and
  *     deliberately so. An answer that arrives any other way changes the card in
- *     silence: a deferred irreversible action crossing `pendingUntil` turns
- *     "it is about to go ahead" into "it has gone out" with nobody's finger on
- *     anything.
+ *     silence: a deferred action crossing `pendingUntil` turns "it is about to
+ *     go ahead" into "it is going ahead now" with nobody's finger on anything.
  *
  * ONE REGION FOR BOTH RENDERERS, which is the shape the card asked for and the
  * one #606 argues for generally: when two surfaces draw the same consent

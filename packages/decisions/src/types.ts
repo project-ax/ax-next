@@ -223,7 +223,9 @@ export interface Decision {
    * When true, the host replay is deferred by `UNDO_WINDOW_MS` so the undo
    * window is a real grace period BEFORE the outward action — otherwise "undo"
    * is a button that cannot undo anything (design H1). Undo does not un-send an
-   * email; it only cancels a send that has not happened yet.
+   * email; it only cancels a send that has not happened yet. A connector call
+   * the host makes waits the same way whatever this says: read `replayDueAt`
+   * for whether a row waits, never this.
    */
   irreversible: boolean;
   freshness: FreshnessPredicate | null;
@@ -265,8 +267,9 @@ export interface Decision {
   consumedAt: string | null;
   /**
    * When a DEFERRED host replay becomes due — `resolvedAt + UNDO_WINDOW_MS` for
-   * an irreversible call. Null means there is nothing waiting to run: either
-   * the replay already happened, or this decision never had one.
+   * a connector call or an irreversible one. Null means there is nothing
+   * waiting to run: either the replay already happened, or this decision never
+   * had one.
    *
    * The sweep claims a due row by setting this back to null in the same
    * conditional UPDATE that returns it, so two replicas cannot both replay.
@@ -524,9 +527,9 @@ export interface DecisionsApproveOutput {
   /**
    * Whether the HOST ran the call as part of this approval. `false` on the
    * attended path, where the warm agent runs its own call; `false` for a
-   * sandbox-only tool the host cannot replay; `false` for an irreversible call
-   * whose replay is deferred until the undo window closes. It is only ever
-   * `true` when a host executor actually returned.
+   * sandbox-only tool the host cannot replay; `false` for a call whose
+   * replay is deferred until the undo window closes. It is only ever `true`
+   * when a host executor actually returned.
    */
   executed: boolean;
   /**
@@ -563,10 +566,9 @@ export interface DecisionsApproveOutput {
   error: string | null;
   /**
    * ISO instant the approved thing actually starts happening, when that is
-   * not now: a DEFERRED host replay of an irreversible call, or (TASK-574) the
-   * deferred hand-over to a warm agent on the attended path. Either way it is
-   * exactly when the undo window closes — the grace period is the reason the
-   * deferral exists. Null on every path that acts at once or not at all.
+   * not now: a DEFERRED host replay, or (TASK-574) the deferred hand-over to a
+   * warm agent on the attended path. Either way it is exactly when the undo
+   * window closes — the grace period is the reason the deferral exists. Null on every path that acts at once or not at all.
    */
   pendingUntil: string | null;
   /**

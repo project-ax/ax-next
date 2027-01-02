@@ -251,14 +251,15 @@ describe('durable late failure with real decisions and PostgreSQL', () => {
 // call only when it did.
 describe('a connector approval through the real route and the real decisions service (review F2)', () => {
   it.each([
-    ['a short request the card showed whole is made by the host, once', 'short', { body: 'Shipped' }, true],
+    ['a short request the card showed whole is made by the host, once, after the undo window', 'short', { body: 'Shipped' }, true],
     ['a long request the card cut short parks, and the host sends nothing', 'long', { body: 'x'.repeat(2100) }, false],
   ] as const)('%s', async (_label, tag, input, made) => {
     const sent: unknown[] = [];
+    let clock = new Date();
     const h = await createTestHarness({
       plugins: [
         createDatabasePostgresPlugin({ connectionString: container.getConnectionUri() }),
-        createDecisionsPlugin({ sweepIntervalMs: 0, attendanceFor: () => 'unattended' }),
+        createDecisionsPlugin({ now: () => clock, sweepIntervalMs: 0, attendanceFor: () => 'unattended' }),
       ],
       services: {
         'auth:require-user': async () => ({ user: { id: 'u1', isAdmin: false } }),
@@ -292,21 +293,42 @@ describe('a connector approval through the real route and the real decisions ser
       text() {},
       end() {},
     };
-    await makeWorkspaceHandlers({ bus: h.bus, initCtx }).approveDecision(
-      {
-        headers: {},
-        body: Buffer.alloc(0),
-        cookies: {},
-        query: {},
-        params: { decisionId: held.id },
-        signedCookie: () => null,
-      },
-      res,
-    );
+    const handlers = makeWorkspaceHandlers({ bus: h.bus, initCtx });
+    const req: RouteRequest = {
+      headers: {},
+      body: Buffer.alloc(0),
+      cookies: {},
+      query: {},
+      params: { decisionId: held.id },
+      signedCookie: () => null,
+    };
+    await handlers.approveDecision(req, res);
 
+    // Either way nothing has been sent, and the answer says so.
     expect(status).toBe(200);
-    expect((body as DecisionsApproveOutput).executed).toBe(made);
+    expect(body).toMatchObject({
+      executed: false,
+      decision: {
+        status: made ? 'executed' : 'approved-pending-agent',
+        pendingUntil: made ? new Date(clock.getTime() + 10_000).toISOString() : null,
+        outcomePending: made,
+        undoable: true,
+      },
+    });
+    expect(sent).toEqual([]);
+
+    clock = new Date(clock.getTime() + 10_000);
+    await h.bus.call('decisions:sweep', actor, {});
     expect(sent).toEqual(made ? [{ userId: 'u1', agentId: 'a1', toolKey: call.name, input }] : []);
+    await handlers.decision(req, res);
+    expect(body).toMatchObject({
+      decision: {
+        status: made ? 'executed' : 'approved-pending-agent',
+        pendingUntil: null,
+        outcomePending: false,
+        undoable: !made,
+      },
+    });
     const reread = await h.bus.call<unknown, { decision: Decision }>('decisions:get', actor, {
       decisionId: held.id,
       userId: 'u1',

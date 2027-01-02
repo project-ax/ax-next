@@ -204,7 +204,7 @@ export async function runDecisionsMigration<DB>(db: Kysely<DB>): Promise<void> {
   `.execute(db);
 
   // The deferred-replay sweep's read path: the handful of rows whose undo
-  // window has closed and whose irreversible call is now due to actually run.
+  // window has closed and whose call is now due to actually run.
   await sql`
     CREATE INDEX IF NOT EXISTS decisions_v1_replay_due
       ON decisions_v1_decisions (replay_due_at)

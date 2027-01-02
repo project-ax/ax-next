@@ -113,7 +113,9 @@ export interface PolicyRule {
    * AW-5/TASK-226 must DEFER it: `@ax/decisions` claims the approval
    * immediately and schedules the replay one undo window later, which is what
    * gives the undo button something left to stop. Omitted means reversible,
-   * and a reversible call is replayed at once with no grace period.
+   * and a reversible host tool is replayed at once with no grace period. A
+   * connector's call waits whatever this says: nobody can tell a read from a
+   * send there.
    *
    * The flag only changes the HOST path. An ATTENDED decision — one whose
    * agent is still warm — gets the grace period whatever this says: since
@@ -124,10 +126,10 @@ export interface PolicyRule {
    *
    * THIS COMMENT USED TO SAY THE OPPOSITE — that AW-5 "must NOT offer the
    * 10-second undo window" on an irreversible call. Corrected against the
-   * shipped behaviour in TASK-384: `packages/decisions/src/plugin.ts` sets
-   * `deferred = !attended && hasExecutor && current.irreversible`, and only a
-   * deferred decision gets a `replayDueAt`. The window exists FOR the
-   * irreversible case, not in spite of it.
+   * shipped behaviour in TASK-384: `packages/decisions/src/plugin.ts` defers
+   * an irreversible call's host replay, and only a deferred decision gets a
+   * `replayDueAt`. The window exists FOR the irreversible case, not in spite
+   * of it.
    *
    * Omitted is the honest default only because every rule seeded today is
    * treated as reversible; a new irreversible rule must set this explicitly.

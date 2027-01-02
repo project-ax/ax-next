@@ -25,13 +25,13 @@ import {
   screen,
 } from '@testing-library/react';
 import type { Decision, WorkspaceAgent } from '@/lib/workspace-types';
-import { UNDO_WINDOW_MS } from '@/lib/workspace-types';
+import { isJustResolved, JUST_RESOLVED_MS, UNDO_WINDOW_MS } from '@/lib/workspace-types';
 import {
   DECISION_ACTION_FAILED,
   DECISION_GOING_OUT,
   DECISION_GOING_OUT_NOTE,
-  DECISION_ROUTINE_UNDERWAY,
-  DECISION_ROUTINE_UNDERWAY_NOTE,
+  DECISION_UNDERWAY,
+  DECISION_UNDERWAY_NOTE,
   DECISION_UNDO_TOO_LATE,
   decisionOutcome,
   undoSecondsLeft,
@@ -62,7 +62,8 @@ vi.mock('../lib/workspace-api', async (importOriginal) => ({
 }));
 
 import { useDecisionQueue } from '../lib/workspace-decisions';
-import { WorkspaceShapeError } from '../lib/workspace-api';
+import { REQUEST_TIMEOUT_MS } from '../lib/http';
+import { WorkspaceApiError, WorkspaceShapeError } from '../lib/workspace-api';
 import {
   decisionFixture,
   resolvedFixture,
@@ -856,8 +857,8 @@ describe('routine scope after the grace window', () => {
   it.each(['succeeded', 'failed'] as const)('retains and polls an Allow once unknown outcome after grace until %s', async (routineOutcome) => {
     const pending = resolvedFixture('executed', { routineOperation: 'routine_update', approvalScope: 'once', routineOutcome: null, undoable: false, pendingUntil: new Date(Date.now() - 1000).toISOString(), resolvedAt: new Date(Date.now() - 60000).toISOString(), approvedText: 'The approved routine operation completed.' });
     expect(decisionOutcome(pending)?.tone).toBe('quiet');
-    expect(decisionOutcome(pending)?.line).toBe(DECISION_ROUTINE_UNDERWAY);
-    expect(decisionOutcome(pending)?.note).toBe(DECISION_ROUTINE_UNDERWAY_NOTE);
+    expect(decisionOutcome(pending)?.line).toBe(DECISION_UNDERWAY);
+    expect(decisionOutcome(pending)?.note).toBe(DECISION_UNDERWAY_NOTE);
     readDecision.mockResolvedValue({ decision: pending });
     const { result } = await mountWith([pending]);
     listDecisions.mockResolvedValue({ decisions: [] });
@@ -880,7 +881,7 @@ describe('routine scope after the grace window', () => {
     expect(decisionOutcome(waiting)).toEqual({ line: DECISION_GOING_OUT, note: DECISION_GOING_OUT_NOTE, tone: 'quiet' });
     expect(decisionOutcome({ ...waiting, routineOutcome: 'succeeded' })).toEqual({ line: 'The routine run was accepted.', note: null, tone: 'done' });
     expect(decisionOutcome({ ...waiting, pendingUntil: new Date(Date.now() - 1_000).toISOString() })).toEqual({
-      line: DECISION_ROUTINE_UNDERWAY, note: DECISION_ROUTINE_UNDERWAY_NOTE, tone: 'quiet',
+      line: DECISION_UNDERWAY, note: DECISION_UNDERWAY_NOTE, tone: 'quiet',
     });
   });
   it('uses durable outcomes for every routine tool, keeps run acceptance honest, and separates permission delivery', () => {
@@ -907,6 +908,259 @@ describe('routine scope after the grace window', () => {
     expect(changed).toHaveBeenCalledTimes(1);
     expect((changed.mock.calls[0]![0] as CustomEvent).detail).toEqual({agentId:pending.agentId});
     window.removeEventListener('ax:routine-permissions-changed',changed);
+  });
+});
+
+describe('an app’s action the host makes after the undo window', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-08-22T12:00:00.000Z'));
+    listDecisions.mockReset();
+    readDecision.mockReset();
+    approveDecision.mockReset();
+    undoDecision.mockReset();
+    conversationDecisions.mockReset();
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it.each([
+    ['it went through', { status: 'executed' }, 'done'],
+    ['it did not work', { status: 'failed' }, 'bad'],
+    ['nobody can tell', { status: 'failed', outcomeUnknown: true }, 'bad'],
+  ] as const)('is re-read past the window until the outcome lands: %s', async (_what, over, tone) => {
+    const open = decisionFixture({ id: 'd-app' });
+    const due = new Date(Date.now() + UNDO_WINDOW_MS).toISOString();
+    const waiting = resolvedFixture('executed', { id: 'd-app', pendingUntil: due, outcomePending: true });
+    const { result } = await mountWith([open]);
+    approveDecision.mockResolvedValue({
+      decision: waiting,
+      executed: false,
+      path: 'host-replays',
+      error: null,
+      pendingUntil: due,
+      streamReqId: null,
+    });
+    readDecision.mockResolvedValue({ decision: waiting });
+    act(() => result.current.approve('d-app'));
+    await settle();
+
+    // The host is a moment late, so the window closes with nothing to report.
+    await tick(UNDO_WINDOW_MS + POLL_MS * 2);
+    expect(decisionOutcome(result.current.decisions[0]!)?.line).toBe(DECISION_UNDERWAY);
+
+    readDecision.mockResolvedValue({
+      decision: { ...waiting, ...over, pendingUntil: null, outcomePending: false, undoable: false },
+    });
+    await tick(POLL_MS);
+    expect(decisionOutcome(result.current.decisions[0]!)?.tone).toBe(tone);
+
+    // Settled, so nobody asks again.
+    const reads = readDecision.mock.calls.length;
+    await tick(POLL_MS * 3);
+    expect(readDecision).toHaveBeenCalledTimes(reads);
+  });
+
+  /** An approved row still waiting for its outcome, as an older yes would be. */
+  function waitingSince(ms: number, over: Partial<Decision> = {}): Decision {
+    return resolvedFixture('executed', {
+      id: 'd-app',
+      resolvedAt: new Date(Date.now() - ms).toISOString(),
+      outcomePending: true,
+      ...over,
+    });
+  }
+  const settledAs = (row: Decision, over: Partial<Decision>): Decision => ({
+    ...row,
+    outcomePending: false,
+    undoable: false,
+    ...over,
+  });
+
+  it.each(['a re-read of the row', 'a read of the thread'] as const)(
+    'an outcome that lands after the first minute keeps its receipt for a minute of its own: %s',
+    async (how) => {
+      const waiting = waitingSince(70_000, { agentId: 'a1', conversationId: 'c1' });
+      const failed = settledAs(waiting, { status: 'failed' });
+      // A later copy of the row knows nothing of when this page saw it land.
+      readDecision.mockResolvedValue({ decision: waiting });
+      conversationDecisions.mockResolvedValue({ decisions: [waiting] });
+      const scoped = how === 'a read of the thread';
+      const { result } = scoped
+        ? await mountWithHooks([], { conversationScope: { agentId: 'a1', conversationId: 'c1' } })
+        : await mountWith([waiting]);
+      listDecisions.mockResolvedValue({ decisions: [] });
+      await act(async () => result.current.refresh());
+      expect(isJustResolved(result.current.decisions[0]!, Date.now())).toBe(true);
+
+      if (scoped) conversationDecisions.mockResolvedValue({ decisions: [failed] });
+      else readDecision.mockResolvedValue({ decision: failed });
+      if (scoped) await act(async () => result.current.refresh());
+      else await tick(POLL_MS);
+      expect(result.current.decisions[0]!.status).toBe('failed');
+
+      await tick(JUST_RESOLVED_MS - 2_000);
+      await act(async () => result.current.refresh());
+      expect(isJustResolved(result.current.decisions[0]!, Date.now())).toBe(true);
+
+      await tick(3_000);
+      expect(isJustResolved(result.current.decisions[0]!, Date.now())).toBe(false);
+      if (!scoped) {
+        await act(async () => result.current.refresh());
+        expect(result.current.decisions).toEqual([]);
+      }
+    },
+  );
+
+  it('an outcome that came with the yes counts from the yes', async () => {
+    const open = decisionFixture({ id: 'd-app' });
+    const { result } = await mountWith([open]);
+    const done = settledAs(waitingSince(0), { status: 'executed' });
+    approveDecision.mockResolvedValue({
+      decision: done,
+      executed: true,
+      path: 'host-replays',
+      error: null,
+      pendingUntil: null,
+      streamReqId: null,
+    });
+    act(() => result.current.approve('d-app'));
+    await settle();
+    expect(result.current.decisions[0]!.outcomeSeenAt).toBeUndefined();
+  });
+
+  it('a refused Undo stays away, though the row is still read and a slow clock says there is time', async () => {
+    const waiting = waitingSince(2_000, { agentId: 'a1', conversationId: 'c1' });
+    readDecision.mockResolvedValue({ decision: waiting });
+    conversationDecisions.mockResolvedValue({ decisions: [waiting] });
+    const { result } = await mountWithHooks([], {
+      conversationScope: { agentId: 'a1', conversationId: 'c1' },
+    });
+    expect(undoSecondsLeft(result.current.decisions[0]!)).toBeGreaterThan(0);
+
+    undoDecision.mockResolvedValue({ decision: waiting, undone: false });
+    act(() => result.current.undo('d-app'));
+    await settle();
+    expect(undoSecondsLeft(result.current.decisions[0]!)).toBe(0);
+
+    // The host hasn't made the call yet, so both reads still say it could be undone.
+    const reads = readDecision.mock.calls.length;
+    await tick(POLL_MS * 2);
+    expect(readDecision.mock.calls.length).toBeGreaterThan(reads);
+    expect(undoSecondsLeft(result.current.decisions[0]!)).toBe(0);
+    await act(async () => result.current.refresh());
+    expect(undoSecondsLeft(result.current.decisions[0]!)).toBe(0);
+    expect(result.current.decisions[0]!.outcomePending).toBe(true);
+  });
+
+  it('an Undo that worked, then a new yes, offers Undo again', async () => {
+    const open = decisionFixture({ id: 'd-app' });
+    const { result } = await mountWith([waitingSince(2_000)]);
+    undoDecision.mockResolvedValue({ decision: open, undone: true });
+    act(() => result.current.undo('d-app'));
+    await settle();
+    approveDecision.mockResolvedValue({
+      decision: waitingSince(0),
+      executed: false,
+      path: 'host-replays',
+      error: null,
+      pendingUntil: null,
+      streamReqId: null,
+    });
+    act(() => result.current.approve('d-app'));
+    await settle();
+    expect(undoSecondsLeft(result.current.decisions[0]!)).toBeGreaterThan(0);
+  });
+
+  it('a row the server no longer has goes, and is not asked for again', async () => {
+    const other = waitingSince(20_000, { id: 'd-other' });
+    const { result } = await mountWith([waitingSince(20_000), other]);
+    readDecision.mockImplementation(async (id: string) => {
+      if (id === 'd-app') throw new WorkspaceApiError('/decisions/:id', 404);
+      return { decision: other };
+    });
+    await tick(POLL_MS);
+    expect(result.current.decisions.map((d) => d.id)).toEqual(['d-other']);
+    expect(result.current.error).toBeNull();
+    await tick(POLL_MS * 3);
+    expect(readDecision.mock.calls.filter(([id]) => id === 'd-app')).toHaveLength(1);
+  });
+
+  it('a signed-out re-read says so and stops, and goes on once a read works again', async () => {
+    const waiting = waitingSince(20_000);
+    const { result } = await mountWith([waiting]);
+    readDecision.mockRejectedValue(new WorkspaceApiError('/decisions/:id', 401));
+    await tick(POLL_MS);
+    expect(result.current.error?.kind).toBe('expired');
+    expect(result.current.decisions.map((d) => d.id)).toEqual(['d-app']);
+    await tick(60_000);
+    expect(readDecision).toHaveBeenCalledTimes(1);
+
+    listDecisions.mockResolvedValue({ decisions: [] });
+    readDecision.mockResolvedValue({ decision: settledAs(waiting, {}) });
+    await act(async () => result.current.refresh());
+    expect(result.current.error).toBeNull();
+    await tick(POLL_MS);
+    expect(result.current.decisions[0]!.outcomePending).toBe(false);
+  });
+
+  it('a server that stays down is asked less often, and the outcome still arrives', async () => {
+    const waiting = waitingSince(20_000);
+    const { result } = await mountWith([waiting]);
+    readDecision.mockRejectedValue(new WorkspaceApiError('/decisions/:id', 503));
+    await tick(POLL_MS * 3);
+    expect(readDecision).toHaveBeenCalledTimes(3);
+
+    // A minute more: six reads, not sixty.
+    await tick(60_000);
+    expect(readDecision).toHaveBeenCalledTimes(9);
+    expect(result.current.error).toBeNull();
+    expect(result.current.decisions).toEqual([waiting]);
+
+    // Back, and one answer is enough to return to once a second.
+    readDecision.mockResolvedValue({ decision: waiting });
+    await tick(10_000);
+    const reads = readDecision.mock.calls.length;
+    await tick(POLL_MS * 3);
+    expect(readDecision).toHaveBeenCalledTimes(reads + 3);
+    // And a single blip after that is a blip again.
+    readDecision.mockRejectedValueOnce(new WorkspaceApiError('/decisions/:id', 503));
+    await tick(POLL_MS * 2);
+    expect(readDecision).toHaveBeenCalledTimes(reads + 5);
+    readDecision.mockResolvedValue({ decision: settledAs(waiting, { status: 'failed' }) });
+    await tick(POLL_MS);
+    expect(result.current.decisions[0]!.status).toBe('failed');
+  });
+
+  it('a server that takes the question and never answers has one read open at a time, and the outcome still arrives', async () => {
+    const real = await vi.importActual<typeof import('../lib/workspace-api')>('../lib/workspace-api');
+    readDecision.mockImplementation((id: string) => real.workspaceApi.decision(id));
+    const signals: (AbortSignal | null | undefined)[] = [];
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation((_path, init) => {
+      signals.push(init?.signal);
+      return new Promise<Response>(() => {});
+    });
+    try {
+      const waiting = waitingSince(20_000);
+      const { result } = await mountWith([waiting]);
+      for (let second = 0; second < 60; second += 1) {
+        await tick(POLL_MS);
+        expect(signals.filter((signal) => signal?.aborted !== true).length).toBeLessThanOrEqual(1);
+      }
+      // Given up on and asked again, at the pace of a server that is down.
+      expect(signals.length).toBeGreaterThan(2);
+      expect(signals.length).toBeLessThan(7);
+      expect(result.current.decisions).toEqual([waiting]);
+
+      const failed = settledAs(waiting, { status: 'failed' });
+      fetchSpy.mockImplementation(
+        async () =>
+          ({ ok: true, status: 200, json: async () => ({ decision: failed }) }) as unknown as Response,
+      );
+      await tick(REQUEST_TIMEOUT_MS + 10_000 + POLL_MS);
+      expect(result.current.decisions[0]!.status).toBe('failed');
+    } finally {
+      fetchSpy.mockRestore();
+    }
   });
 });
 

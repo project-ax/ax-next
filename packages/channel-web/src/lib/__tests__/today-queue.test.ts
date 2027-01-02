@@ -186,6 +186,40 @@ describe('todayQueue', () => {
     expect(onlyOld.loose).toEqual([]);
   });
 
+  it('keeps a yes whose call is still on its way, however long ago it was given', () => {
+    const late = { outcomePending: true } as const;
+    const { groups, loose } = todayQueue({
+      tasks: [],
+      decisions: [
+        resolvedAgo('d1', 61_000, late),
+        resolvedAgo('d2', 600_000, { ...late, checkIn: under('t1') }),
+      ],
+      agents: AGENTS,
+      now: NOW,
+    });
+    expect(loose.map((d) => d.id)).toEqual(['d1']);
+    expect(groups.map((g) => g.decisions.map((d) => d.id))).toEqual([['d2']]);
+  });
+
+  it('gives an outcome that came after the yes sixty seconds of its own', () => {
+    const drawnAt = (seenAgo: number): string[] =>
+      todayQueue({
+        tasks: [],
+        decisions: [
+          resolvedAgo('d1', 600_000, {
+            status: 'failed',
+            outcomeUnknown: true,
+            outcomePending: false,
+            outcomeSeenAt: new Date(NOW - seenAgo).toISOString(),
+          }),
+        ],
+        agents: AGENTS,
+        now: NOW,
+      }).loose.map((d) => d.id);
+    expect(drawnAt(59_000)).toEqual(['d1']);
+    expect(drawnAt(61_000)).toEqual([]);
+  });
+
   it('keeps approvals without a task, or from an older server, loose', () => {
     const { checkIn: _gone, ...older } = decisionFixture({ id: 'd2' });
     const out = todayQueue({

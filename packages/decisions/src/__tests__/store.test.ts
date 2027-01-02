@@ -96,8 +96,8 @@ function base(over: Partial<Decision> = {}): Decision {
     },
     callFingerprint: 'fp-1',
     ruleId: 'connectors.request',
-    // Captured at hold time. A reversible call replays as soon as it is
-    // approved; an irreversible one waits out the undo window first.
+    // Captured at hold time. An irreversible call the host makes waits out the
+    // undo window first.
     irreversible: false,
     freshness: null,
     summary: 'Wants to gain access to a new service or key',
@@ -1177,6 +1177,51 @@ describe('decisions store — deferred replays', () => {
     expect(await s.claimDueReplays(T_LATE, 2)).toHaveLength(2);
     expect(await s.claimDueReplays(T_LATE, 2)).toHaveLength(1);
     expect(await s.claimDueReplays(T_LATE, 2)).toEqual([]);
+  });
+
+  it('a yes given again while the pass is picking the row up keeps its own window', async () => {
+    // The pass reads the row as due; then, before it claims it, the person
+    // takes that yes back and says yes again. The row is `executed` with a
+    // replay due once more, but due LATER. Claiming it would send the call
+    // inside the new window, under an Undo the page is still offering.
+    //
+    // Made certain rather than likely: another connection holds the row with
+    // the new due-time written and not committed, so the pass's read still sees
+    // the old one and its claim waits on the lock.
+    const db = makeKysely();
+    await runDecisionsMigration(db);
+    const s = createDecisionsStore(db);
+    await s.create(base());
+    await s.claimForApproval('dec_1', {
+      nowIso: T_SOON,
+      status: 'executed',
+      replayDueAt: T_REPLAY_DUE,
+    });
+
+    const dueAgain = new Date(Date.parse(T_LATE) + 10_000).toISOString();
+    const other = makeKysely();
+    let pass!: Promise<Decision[]>;
+    await other.transaction().execute(async (trx) => {
+      await trx
+        .updateTable('decisions_v1_decisions')
+        .set({ replay_due_at: new Date(dueAgain) })
+        .where('decision_id', '=', 'dec_1')
+        .execute();
+      pass = s.claimDueReplays(T_LATE, 10);
+      await vi.waitFor(
+        async () => {
+          const { rows } = await sql<{ n: number }>`
+            SELECT count(*)::int AS n FROM pg_stat_activity WHERE wait_event_type = 'Lock'`.execute(db);
+          expect(rows[0]!.n).toBeGreaterThan(0);
+        },
+        { timeout: 10_000, interval: 10 },
+      );
+    });
+
+    expect(await pass).toEqual([]);
+    expect(await s.get('dec_1')).toMatchObject({ replayDueAt: dueAgain, replayClaimedAt: null });
+    // Not lost: it goes when its own window closes.
+    expect((await s.claimDueReplays(dueAgain, 10)).map((d) => d.id)).toEqual(['dec_1']);
   });
 });
 
