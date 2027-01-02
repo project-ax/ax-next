@@ -505,8 +505,9 @@ export async function registerMemoryNote(
           askFirst.refused(ctx, note);
           throw new NoteInputError(ASK_FIRST.everything, 'forbidden');
         }
-        // They said yes to the thing, whatever becomes of this note: memory can say it already.
-        await liftAsked(bus, ctx, note, yes);
+        // They said yes to the thing, whatever becomes of this note: memory can say it already. But what needed no yes
+        // counts only when they were asked about this very note: they may have said no to another.
+        await liftAsked(bus, ctx, note, named.length > 0 ? yes : yes.filter((one) => saysTheSame(one, note)));
         const isAgain = (why: 'forgotten' | 'neverRight', shown: InUse['shown'], yes: InUse['answered']): boolean =>
           saysGoneAgain(why, note, rows, erased, { shown, answered: yes });
         if (isAgain('forgotten', open, asked ? answered : [])) {

@@ -611,7 +611,7 @@ describe('the agent and what is held', () => {
     });
   });
 
-  describe('a fix that needed no yes for the name leaves it held, whatever they answered', () => {
+  describe('what needed no yes for the name leaves it held, whatever they answered', () => {
     const VAN = 'Harrowgate with one van';
     const VANS = 'Harrowgate with two vans';
     const begin = async () => {
@@ -625,8 +625,8 @@ describe('the agent and what is held', () => {
     };
 
     it.each<[string, string, string, boolean]>([
-      ['the memory to correct names it', VAN, VANS, false],
-      ['it was made before the press', 'route planning', 'route planning for Harrowgate', true],
+      ['a fix, and the memory to correct names it', VAN, VANS, false],
+      ['a fix that was made before the press', 'route planning', 'route planning for Harrowgate', true],
     ])('%s', async (_why, old, value, isMade) => {
       const { env, c } = await begin();
       const fix = await fixOf(env, c, old, value);
@@ -639,7 +639,22 @@ describe('the agent and what is held', () => {
       await staysHeld(env);
     });
 
-    it('they were asked about the new value only, and then the call comes twice', async () => {
+    // "No. But they still ship with one van, remember that." Memory says it already, or it doesn't name the thing.
+    it.each<[string, string, boolean]>([
+      ['memory says it already, and they asked for it', VAN, true],
+      ['memory says it already, a note of its own', VAN, false],
+      ['another thing, and they asked for it', 'the north by van', true],
+      ['another thing, a note of its own', 'the north by van', false],
+    ])('a note: %s', async (_why, value, asked) => {
+      const { env, c } = await begin();
+      await env.forgetThing('Harrowgate Foods');
+      expect(await note(env, { ...NOTE, asked: true }, c)).toMatchObject(ASKS);
+      await nextMessage(env.h.bus, c);
+      expect(await note(env, { about: 'orbell', relation: 'ships_for', value, asked }, c)).toMatchObject({ ok: true });
+      await staysHeld(env);
+    });
+
+    it('a fix, and they were asked about the new value only, and then it comes twice', async () => {
       const { env, c } = await begin();
       await env.chat(['orbell', 'used_to_ship_for', VANS]);
       const { id } = (await scanFacts(env.h.bus, c, {})).find((row) => row.value === VANS)!;

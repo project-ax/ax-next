@@ -202,7 +202,7 @@ Decides what a model's tool call may do, so it needs `security-checklist`.
 3. Without `asked`: `NOT_BY_YOURSELF_MESSAGE`, and nothing is remembered as asked.
 4. With `asked`: `askFirst.refused`, and the question.
 
-Right after this check, with `asked`: `await liftAsked(bus, ctx, note, answered)`. Not later: a yes counts also when memory says it already and nothing is written.
+Right after this check, with `asked`: `await liftAsked(bus, ctx, note, answered)`. Not later: a yes counts also when memory says it already and nothing is written. But then only a question about this very note counts: another one may have got a no.
 
 **`memory_fix`.** The same read and the same check, for the new value. It is free when the memory being corrected already names the thing. Otherwise 1 as above, or the question. `liftAsked` before the first write, and before the answer "already corrected" when they were asked about this very correction. Not for a name that the memory to correct says itself: that needed no yes, and `memory_fix` has no `asked` that tells a yes from a no.
 
