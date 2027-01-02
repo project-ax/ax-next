@@ -256,16 +256,20 @@ export function registerMemoryPages(bus: HookBus, worker: PagesWorker, changes: 
     });
     // Before anything is forgotten: what can't be kept away must not look as if it was.
     const takeBack = await hold(bus, ctx, [...its], names);
-    let ids: string[] = [];
     try {
       // First, and not in the entry of the thing: if it belongs to another one, its own line in Recently forgotten says that it went.
       const others = waiting.size === 0 ? [] : await forgetRows(ctx, access, [...waiting], replacedBy(waiting, rows));
-      ids = await forgetRows(ctx, access, [...its], replacedBy(its, rows));
-      if (ids.length > 0) await changes.forgotThing(ctx, id, ids);
-      return { ids: [...others, ...ids] };
-    } finally {
-      // It failed, or somebody else had just forgotten all of it: then no Undo would take this back.
+      const ids = await forgetRows(ctx, access, [...its], replacedBy(its, rows));
+      // Somebody else had just forgotten all of it: no Undo would take this back.
       if (ids.length === 0) await takeBack();
+      else await changes.forgotThing(ctx, id, ids);
+      return { ids: [...others, ...ids] };
+    } catch (error) {
+      // Some of it can be gone all the same. Then the name stays held, and bringing one of those back lets go of it.
+      const isOpen = async (): Promise<boolean> =>
+        (await readAllRows(bus, ctx, access)).every((row) => !its.has(row.id) || row.until === undefined);
+      if (await isOpen().catch(() => false)) await takeBack();
+      throw error;
     }
   });
 }

@@ -455,6 +455,8 @@ export async function registerMemoryFix(
       closer?.value === value &&
       !retractedRementionRows(rows, rows).has(closer)
     ) {
+      // By the person, after they were asked: their yes counts all the same.
+      if (!othersMayHear(ctx)) await liftAsked(bus, ctx, closer, askFirst.answered(ctx));
       return { ok: true, done: ALREADY_CORRECTED };
     }
     // Closed already is a refusal, unless it was this chat's own never-right

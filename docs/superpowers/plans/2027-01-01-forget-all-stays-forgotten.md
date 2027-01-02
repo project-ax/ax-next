@@ -155,7 +155,7 @@ This is the fix for finding D. Its first test is the one that would have caught 
 - Produces: `heedForgets(forgets, allRows, holds: () => Promise<Holds | undefined>)`. Its `savable` takes `S extends TwinCandidate`.
 
 **Decided:**
-- **The button.** Work out the names from the rows and headings the handler has already read. `hold(...)` with the thing's own ids, before the first row is forgotten. If a later step throws, or nothing of the thing was left to forget, take it back: no Undo could.
+- **The button.** Work out the names from the rows and headings the handler has already read. `hold(...)` with the thing's own ids, before the first row is forgotten. If nothing of the thing was left to forget, take it back: no Undo could. If a later step throws, read the memories again and take it back only when none of the thing's own is closed. When they can't be read, keep it: "Remember again" on any of the lines lets go of it.
 - **Undo and "Remember again".** In `memory:unforget`, `liftForRows` with the same ids that are reinstated, and **before** they are. The other way round, a failure would leave the memories back and their name still held, and nothing would say why nothing new is noted.
 - **The pass.** `savable` is the last check before the write and fails closed. It drops what is over a held name, then does what it did. A Forget in the same chat still gives `undefined` first. Dropped facts count in the existing `retracted` of `memory_observer_run`.
 - `readable` asks for the held names too, and ignores the answer. When the key can't be opened no pass can save, so none should pay for a model call.
@@ -197,15 +197,14 @@ Decides what a model's tool call may do, so it needs `security-checklist`.
 - `NOT_THIS_HERE_MESSAGE`: "this can't be saved from this conversation, whatever the wording."
 
 **`memory_note`.** Read the held names where the notes of erased memories are read, in the same `try`, so that an unreadable key does what it does today. The note is stopped when it names something held, unless memory says the very same already, or the person just answered about a note that names the same thing. This check stands before the one for a forgotten value. Then, in this order:
-1. Others may hear the answer, on any agent: a turn with a shared audience, an outsider's, or a scheduled task's, whose text can end up anywhere (`othersMayHear`). `NOT_THIS_HERE_MESSAGE`, to the owner too. Nothing is remembered as refused or asked there, and no yes counts, so the held names are read there whatever was answered, and a key that can't be opened saves nothing. An owner lifts it in a private chat or on the Memory page.
-2. They may not change memory (a member who isn't an owner, in a private chat): the existing "Only an owner…" answer.
-3. They were asked and answered, and the agent left out `asked`: the existing "call this again" answer.
-4. Without `asked`: `NOT_BY_YOURSELF_MESSAGE`, and nothing is remembered as asked.
-5. With `asked`: `askFirst.refused`, and the question.
+1. Others may hear the answer, on any agent: a turn with a shared audience, an outsider's, or a scheduled task's, whose text can end up anywhere (`othersMayHear`). Or they may not change this memory: a member who isn't an owner, in a private chat too, because the page doesn't show them what was forgotten. `NOT_THIS_HERE_MESSAGE`, in a channel to the owner too. Nothing is remembered as refused or asked there, and no yes counts, so the held names are read there whatever was answered, and a key that can't be opened saves nothing. An owner lifts it in a private chat or on the Memory page.
+2. They were asked and answered, and the agent left out `asked`: the existing "call this again" answer.
+3. Without `asked`: `NOT_BY_YOURSELF_MESSAGE`, and nothing is remembered as asked.
+4. With `asked`: `askFirst.refused`, and the question.
 
-Right before the write, with `asked`: `await liftAsked(bus, ctx, note, answered)`.
+Right after this check, with `asked`: `await liftAsked(bus, ctx, note, answered)`. Not later: a yes counts also when memory says it already and nothing is written.
 
-**`memory_fix`.** The same read and the same check, for the new value. It is free when the memory being corrected already names the thing. Otherwise 1 as above, or the question. `liftAsked` before the first write.
+**`memory_fix`.** The same read and the same check, for the new value. It is free when the memory being corrected already names the thing. Otherwise 1 as above, or the question. `liftAsked` before the first write, and before the answer "already corrected".
 
 **Tests** (in the prototype's file):
 - `a note of its own is refused and not asked about`: refused; the person's next message; with `asked` the question; the next message; without `asked` the "call this again" answer; with it saved, nothing is held, and a later chat is learned from.
@@ -214,7 +213,7 @@ Right before the write, with `asked`: `await liftAsked(bus, ctx, note, answered)
 - `a key that can not be opened: a note asked for gets the question, and after the yes it is saved`
 - `where others may hear of it`: owner, member, somebody from outside, a turn nobody can place and a scheduled task, for a note and a correction. No answer matches `/forgotten|person had/i`, a yes given alone doesn't count there, nor the other way round, and the owner alone still gets the question.
 - `a fix that brings the name in asks`, and one on a memory that has the name already doesn't.
-- `on a shared agent, somebody who is not its owner gets a no`
+- on a shared agent, somebody who is not its owner gets the same as in a channel, also alone with it
 
 - [ ] **Step 1:** Put the second `describe` in place. Run `pnpm --filter @ax/memory test forget-all`. Expected: these 7 FAIL, because the notes are saved. The 14 of Task 3 pass.
 - [ ] **Step 2:** Add the texts, then the checks.

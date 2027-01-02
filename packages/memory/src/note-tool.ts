@@ -498,13 +498,15 @@ export async function registerMemoryNote(
           return named.some((one) => !free.has(one));
         };
         if (isHeld(yes)) {
-          if (othersHear) throw new NoteInputError(NOT_THIS_HERE_MESSAGE, 'forbidden');
-          if (!mayChange) throw new NoteInputError(FOR_GOOD.forgotten, 'forbidden');
+          // Nor is a member told who can't change this memory: the Memory page doesn't show them what was forgotten.
+          if (othersHear || !mayChange) throw new NoteInputError(NOT_THIS_HERE_MESSAGE, 'forbidden');
           if (!isHeld(answered)) throw new NoteInputError(ANSWERED_MESSAGE, 'forbidden');
           if (!asked) throw new NoteInputError(NOT_BY_YOURSELF_MESSAGE, 'forbidden');
           askFirst.refused(ctx, note);
           throw new NoteInputError(ASK_FIRST.everything, 'forbidden');
         }
+        // They said yes to the thing, whatever becomes of this note: memory can say it already.
+        await liftAsked(bus, ctx, note, yes);
         const isAgain = (why: 'forgotten' | 'neverRight', shown: InUse['shown'], yes: InUse['answered']): boolean =>
           saysGoneAgain(why, note, rows, erased, { shown, answered: yes });
         if (isAgain('forgotten', open, asked ? answered : [])) {
@@ -575,7 +577,6 @@ export async function registerMemoryNote(
             ? { id: randomUUID(), at: new Date().toISOString(), kind: 'saved', before: [] }
             : undefined;
         if (change !== undefined) await recordMemoryChange(bus, ctx, change);
-        await liftAsked(bus, ctx, note, yes);
         // A row of the person's dated ahead would stand in the way of what they
         // say next, so one that comes back is never later than now.
         const at = new Date().toISOString();
