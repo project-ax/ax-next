@@ -55,7 +55,14 @@ function notesPrefix(agentId: string): string {
   return `memory:forgotten:${encodeURIComponent(agentId)}:`;
 }
 
-function unreadableKey(message: string): PluginError {
+/** What "Forget all of" leaves (`holds.ts`), under the same key. */
+export function heldPrefix(agentId: string): string {
+  return `memory:held:${encodeURIComponent(agentId)}:`;
+}
+
+export const NO_KEY_MESSAGE = 'there are notes of forgotten memories and no key for them';
+
+export function unreadableKey(message: string): PluginError {
   return new PluginError({ code: 'invalid-return', plugin: PLUGIN_NAME, message });
 }
 
@@ -100,9 +107,9 @@ async function makeKey(bus: HookBus, ctx: AgentContext): Promise<Uint8Array> {
 }
 
 /**
- * This agent's hide, making its key the first time. Only the sweep calls it
- * with `create: true`. A key that can't be opened throws and is never replaced:
- * the notes made with it would stop working.
+ * This agent's hide, making its key the first time. Only {@link keyForNotes}
+ * calls it with `create: true`. A key that can't be opened throws and is never
+ * replaced: what was made with it would stop working.
  */
 export async function hideFor(
   bus: HookBus,
@@ -134,7 +141,7 @@ export async function removeNote(bus: HookBus, ctx: AgentContext, rowId: string)
   await bus.call<{ key: string }, unknown>(STORAGE_DELETE_HOOK, ctx, { key: `${notesPrefix(ctx.agentId)}${rowId}` });
 }
 
-function strings(raw: unknown): string[] | undefined {
+export function strings(raw: unknown): string[] | undefined {
   return Array.isArray(raw) && raw.every(isString) ? [...(raw as string[])] : undefined;
 }
 
@@ -192,13 +199,12 @@ function toNote(bytes: Uint8Array): StoredNote | undefined {
   };
 }
 
-/** What is stored under one agent's notes, readable or not. */
-async function storedNotes(
+/** What is stored under a prefix, readable or not. */
+export async function storedUnder(
   bus: HookBus,
   ctx: AgentContext,
-  agentId: string,
+  prefix: string,
 ): Promise<Array<{ key: string; value: Uint8Array }>> {
-  const prefix = notesPrefix(agentId);
   const out = await bus.call<{ prefix: string }, { entries?: unknown } | null>(STORAGE_LIST_PREFIX_HOOK, ctx, {
     prefix,
   });
@@ -210,7 +216,17 @@ async function storedNotes(
 /** The ids of the rows this agent keeps notes of. */
 export async function notedRows(bus: HookBus, ctx: AgentContext): Promise<string[]> {
   const prefix = notesPrefix(ctx.agentId);
-  return (await storedNotes(bus, ctx, ctx.agentId)).map(({ key }) => key.slice(prefix.length));
+  return (await storedUnder(bus, ctx, prefix)).map(({ key }) => key.slice(prefix.length));
+}
+
+/** The agent's key for something new. A new one only where nothing is left that was made with one that is gone. */
+export async function keyForNotes(bus: HookBus, ctx: AgentContext): Promise<Hide> {
+  const there = await hideFor(bus, ctx, { create: false });
+  if (there !== undefined) return there;
+  for (const prefix of [notesPrefix(ctx.agentId), heldPrefix(ctx.agentId)]) {
+    if ((await storedUnder(bus, ctx, prefix)).length > 0) throw unreadableKey(NO_KEY_MESSAGE);
+  }
+  return (await hideFor(bus, ctx, { create: true }))!;
 }
 
 /**
@@ -226,7 +242,7 @@ export async function readNotes(
   if (!canKeepNotes(bus)) return undefined;
   const notes: StoredNote[] = [];
   let unreadable = 0;
-  for (const { value } of await storedNotes(bus, ctx, ctx.agentId)) {
+  for (const { value } of await storedUnder(bus, ctx, notesPrefix(ctx.agentId))) {
     const note = toNote(value);
     if (note === undefined) unreadable += 1;
     else if (
@@ -239,18 +255,21 @@ export async function readNotes(
   if (unreadable > 0) ctx.logger.warn(UNREADABLE_NOTE_EVENT, { agentId: ctx.agentId, unreadable });
   if (notes.length === 0) return undefined;
   const hide = await hideFor(bus, ctx, { create: false });
-  if (hide === undefined) throw unreadableKey('there are notes of forgotten memories and no key for them');
+  if (hide === undefined) throw unreadableKey(NO_KEY_MESSAGE);
   return { hide, notes };
 }
 
 /**
- * Everything kept for an agent that is gone: its notes and its key. Each by its
- * exact key: a store that ignores case would take another agent's notes along
- * with a delete by prefix, and they can't be made again.
+ * Everything kept for an agent that is gone: its notes, what "Forget all of"
+ * left, and their key. Each by its exact key: a store that ignores case would
+ * take another agent's along with a delete by prefix, and they can't be made
+ * again.
  */
 export async function deleteNotes(bus: HookBus, ctx: AgentContext, agentId: string): Promise<void> {
-  for (const { key } of await storedNotes(bus, ctx, agentId)) {
-    await bus.call<{ key: string }, unknown>(STORAGE_DELETE_HOOK, ctx, { key });
+  for (const prefix of [notesPrefix(agentId), heldPrefix(agentId)]) {
+    for (const { key } of await storedUnder(bus, ctx, prefix)) {
+      await bus.call<{ key: string }, unknown>(STORAGE_DELETE_HOOK, ctx, { key });
+    }
   }
   await bus.call<{ key: string }, unknown>(STORAGE_DELETE_HOOK, ctx, { key: keyName(agentId) });
 }
