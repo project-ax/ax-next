@@ -128,6 +128,7 @@ import { filterDialogue, filterTranscriptTurns, type DialogueTurn, type Untruste
 import type { ExportFact } from './export-render.js';
 import { FACTS_SCAN_HOOK, readAllRows } from './facts-scan.js';
 import { NOTE_HOOKS, readNotes } from './forgotten-notes.js';
+import { liftForRows, readHolds } from './holds.js';
 import {
   createMemoryExporter,
   MEMORY_EXPORT_FLUSH_HOOK,
@@ -1343,6 +1344,10 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
               .filter((row) => input.ids.includes(row.id))
               .map((row) => [row.id, takenWith(row, rows).map((one) => one.id)]),
           );
+          const ids = [...new Set([...input.ids, ...[...taken.values()].flat()])];
+
+          // First: with the memories back and their name still held, nothing would say why nothing new is noted.
+          await liftForRows(bus, ctx, new Set(ids));
 
           // The SAME scope `memory:forget` sends, for the same reasons: owner
           // scope on a personal agent, tenant-only on a team agent. Whoever
@@ -1352,7 +1357,7 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
             FACTS_REINSTATE_HOOK,
             ctx,
             {
-              ids: [...new Set([...input.ids, ...[...taken.values()].flat()])],
+              ids,
               ...memoryReadScope(access),
             },
           );
@@ -1844,6 +1849,7 @@ async function observe(
     const { readable, savable } = heedForgets(
       async () => (conversationId ? forgottenHere(bus, ctx, conversationId) : []),
       () => readAllRows(bus, ctx, access),
+      () => readHolds(bus, ctx),
     );
 
     const result = await produce({

@@ -2,13 +2,14 @@ import { PluginError, type AgentContext, type HookBus } from '@ax/core';
 
 import { conversationOf } from './conversation.js';
 import type { ExportFact } from './export-render.js';
+import type { Holds } from './holds.js';
 import { STORAGE_GET_HOOK, STORAGE_SET_HOOK } from './incremental.js';
 import { PLUGIN_NAME } from './plugin-name.js';
 import { isForgotten, retractedRementionRows, sameValue } from './profile.js';
 import { hasStorage, inWriteOrder, isString, toUsedStatement, warn } from './recall-receipts.js';
 import type { DialogueTurn } from './transcript.js';
 import { eachSnapshot, isRecord, newSnapshotSweep, type Snapshot, type SnapshotSweep } from './snapshots.js';
-import { isCopyOf, oneWithinTheOther } from './twins.js';
+import { isCopyOf, oneWithinTheOther, type TwinCandidate } from './twins.js';
 import type { MemoryChange, MemoryUsedStatement } from './types.js';
 
 /**
@@ -415,33 +416,39 @@ export function stillForgotten(forgets: readonly MemoryChange[], rows: readonly 
 }
 
 /**
- * What one pass may read, and what it may save of it, in a chat where something
- * may have been forgotten. Both read the list of changes themselves, because a
- * Forget can come while the model is reading: then `savable` answers
- * `undefined`. Both throw when they can't, and then the pass waits: nothing is
- * saved, and the next one reads the same turns.
+ * What one pass may read, and what it may save of it. Two things count: what was
+ * forgotten in this chat, and the things that were forgotten as a whole, anywhere
+ * (`holds.ts`). Both functions read them afresh, because somebody can press Forget
+ * while the model is reading. If that was in this chat, `savable` answers
+ * `undefined`. Both throw when they can't tell, and then the pass waits: nothing
+ * is saved, and the next one reads the same turns.
  */
 export function heedForgets(
   forgets: () => Promise<readonly MemoryChange[]>,
   allRows: () => Promise<readonly ExportFact[]>,
+  holds: () => Promise<Holds | undefined>,
 ): {
   readable: <T extends DialogueTurn & { createdAt?: string }>(turns: readonly T[]) => Promise<T[]>;
-  savable: <S extends { value: string }>(statements: readonly S[]) => Promise<S[] | undefined>;
+  savable: <S extends TwinCandidate>(statements: readonly S[]) => Promise<S[] | undefined>;
 } {
   let known: ReadonlySet<string> = new Set();
   return {
     readable: async (turns) => {
+      // Only `savable` needs the answer. But when this throws, no pass can save, so none should pay for a model call.
+      await holds();
       const made = await forgets();
       known = new Set(made.map((change) => change.id));
       return sinceLastForget(turns, made);
     },
     savable: async (statements) => {
       const made = await forgets();
-      if (made.length === 0) return [...statements];
       // A new one: all the pass read came before it.
       if (made.some((change) => !known.has(change.id))) return undefined;
+      const held = await holds();
+      const free = statements.filter((s) => held === undefined || held.over(s).length === 0);
+      if (made.length === 0) return free;
       const values = stillForgotten(made, await allRows());
-      return statements.filter((s) => !values.some((value) => oneWithinTheOther(s.value, value)));
+      return free.filter((s) => !values.some((value) => oneWithinTheOther(s.value, value)));
     },
   };
 }

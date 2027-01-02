@@ -6,6 +6,8 @@ import { notInUse, rejectPrivilegeFields, requireNonEmptyString } from './checks
 import { KEEP_FORGOTTEN_DAYS } from './erase.js';
 import type { ExportFact } from './export-render.js';
 import { readAllRows } from './facts-scan.js';
+import { namesOf } from './held-names.js';
+import { hold } from './holds.js';
 import { STORAGE_GET_HOOK, STORAGE_SET_HOOK } from './incremental.js';
 import { subjectTexts } from './member-names.js';
 import {
@@ -245,11 +247,26 @@ export function registerMemoryPages(bus: HookBus, worker: PagesWorker, changes: 
     }
     const its = openIn([...allIn(thing), ...onlyAbout(thing, doc, rows)], rows);
     const waiting = new Set([...openIn(waitingWith(thing, doc, rows), rows)].filter((one) => !its.has(one)));
-    // First, and not in the entry of the thing: if it belongs to another one, its own line in Recently forgotten says that it went.
-    const others = waiting.size === 0 ? [] : await forgetRows(ctx, access, [...waiting], replacedBy(waiting, rows));
-    const ids = await forgetRows(ctx, access, [...its], replacedBy(its, rows));
-    if (ids.length > 0) await changes.forgotThing(ctx, id, ids);
-    return { ids: [...others, ...ids] };
+    const all = (ids: Iterable<string>): ExportFact[] => [...ids].map((one) => rows.all.get(one)!);
+    const names = namesOf({
+      name: thing.name,
+      gone: all(its),
+      stays: all([...rows.live].filter((one) => !its.has(one))),
+      headings: doc.things.flatMap((one) => (one === thing || one.name === '' ? [] : [one.name])),
+    });
+    // Before anything is forgotten: what can't be kept away must not look as if it was.
+    const takeBack = await hold(bus, ctx, [...its], names);
+    let ids: string[] = [];
+    try {
+      // First, and not in the entry of the thing: if it belongs to another one, its own line in Recently forgotten says that it went.
+      const others = waiting.size === 0 ? [] : await forgetRows(ctx, access, [...waiting], replacedBy(waiting, rows));
+      ids = await forgetRows(ctx, access, [...its], replacedBy(its, rows));
+      if (ids.length > 0) await changes.forgotThing(ctx, id, ids);
+      return { ids: [...others, ...ids] };
+    } finally {
+      // It failed, or somebody else had just forgotten all of it: then no Undo would take this back.
+      if (ids.length === 0) await takeBack();
+    }
   });
 }
 
