@@ -300,6 +300,15 @@ describe('a new memory about "you"', () => {
     expect(eventsNamed(h.logs, OBSERVER_RUN_EVENT).at(-1)?.bindings).toMatchObject({ recorded: 1, speakerFacts: SELF_WORDS.length });
   });
 
+  it('the agent can fix one from before in a private chat, and not in a channel', async () => {
+    const { h } = await agentWith(['you']);
+    answerSpeakerNames(h.bus, ['Alice Smith', 'U123']);
+    await expect(fixInChat(h, 'tea number 0', 'coffee', 'changed', h.ctx(shared))).rejects.toThrow(/"error":"forbidden"/);
+    expect((await h.recall({})).statements.map((one) => one.value)).toEqual(['tea number 0']);
+    await fixInChat(h, 'tea number 0', 'coffee', 'changed');
+    expect((await h.recall({})).statements.map((one) => one.value)).toEqual(['coffee']);
+  });
+
   it('in a private chat it is stored as before', async () => {
     const { h } = await agentWith([], { agent: { visibility: 'personal' } });
     await h.remember({ about: 'you', relation: 'likes', value: 'tea' });
