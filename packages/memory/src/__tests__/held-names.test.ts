@@ -45,8 +45,10 @@ describe('what a thing is called', () => {
     // Whoever speaks is no name for it, and neither is a word that stands beside many names.
     ['User research', { gone: ['user | leads | the interviews'] }, ['user research']],
     ['Lantern project', { gone: ['project | due | in May'] }, ['lantern project', 'lantern (capital)']],
+    // "Mar" is a month.
+    ['Mars Foods', {}, ['mar food', 'mars (capital)']],
     // Small words make a label longer than the name.
-    ['Leeds Bank', { gone: ['bank_of_leeds | opens | in May'] }, ['leed bank', 'bank of leed', 'leed (capital)']],
+    ['Leeds Bank', { gone: ['bank_of_leeds | opens | in May'] }, ['leed bank', 'bank of leed', 'leeds (capital)']],
     // Twice as many words and two more, and no longer.
     ['Ab Cd', { gone: [`${'ab_cd_'.repeat(3)} | is | late`] }, ['ab cd', 'ab cd ab cd ab cd', 'ab (capital)']],
     ['Ab Cd', { gone: [`${'ab_cd_'.repeat(3)}ab | is | late`] }, ['ab cd', 'ab (capital)']],
@@ -62,6 +64,7 @@ describe('what a thing is called', () => {
     ['a short month', {}, 'Jan Orbell'],
     ['a day', {}, 'Friday Orbell'],
     ['a short day', {}, 'Sun Valley Solar'],
+    ['a longer short day', {}, 'Thurs Club'],
     ['a word that begins many names', {}, 'New Leaf'],
     ['another opener', {}, 'South Harrow'],
     ['a small word', {}, 'The Harrow Trust'],
@@ -71,7 +74,7 @@ describe('what a thing is called', () => {
     ['an owner', {}, "Theo's sync script"],
     ['an owner, all in capitals', {}, "Theo's Sync Script"],
     ['a code', {}, 'ORB-1184'],
-    ['a code, and a word', {}, 'ORB-1184 Rollout'],
+    ['a word, and a code', {}, 'Harrow Q3'],
     ['one letter', { gone: ['x | is | late'] }, 'X team'],
     ['a letter and a digit', { gone: ['q3 | is | late'] }, 'Q3 plan'],
     ['its label has the next word too', { gone: ['kitchen_renovation | starts | in May'] }, 'Kitchen renovation'],
@@ -133,6 +136,16 @@ describe('whether a memory says it', () => {
     ['IT', 'user:me | asked | IT for a laptop', 'user:me | waits_for | the laptop from ＩＴ', true],
     ['iPhone', 'iphone | model | 15 Pro', 'user:me | sells | their iPhone', true],
     ['n8n', 'n8n | runs | the nightly sync', 'user:me | restarts | n8n on Mondays', true],
+    // Two people. The "s" of an owner is another one.
+    ['Andreas', 'user:me | knows | Andreas', 'user:me | met | Andrea in Leeds', false],
+    ['Andreas', 'user:me | knows | Andreas', 'user:me | likes | Andreas’s flat', true],
+    ['Luca Orbell', 'user:me | knows | Luca Orbell', 'user:me | met | Lucas in Leeds', false],
+    ['Luca Orbell', 'user:me | knows | Luca Orbell', "user:me | likes | Luca's flat", true],
+    ['Andreas', 'user:me | knows | Andreas', 'andreas | lives_in | Leeds', true],
+    ['Andreas', 'user:me | knows | Andreas', 'andrea | lives_in | Leeds', false],
+    // A label has no apostrophe, so there it can be either.
+    ['Noor', 'user:me | knows | Noor', 'noors_team | meets | on Fridays', true],
+    ['Luca Orbell', 'user:me | knows | Luca Orbell', 'lucas | lives_in | Leeds', true],
     ['山田商事', 'user:me | works_with | 山田商事', 'user:me | met | 山田商事', true],
     ['주식회사 한빛', 'user:me | works_with | 주식회사 한빛', 'user:me | met | 주식회사 한빛', true],
     ['주식회사 한빛', 'user:me | works_with | 주식회사 한빛', 'user:me | met | 주식회사 가온', false],

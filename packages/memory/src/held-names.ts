@@ -31,23 +31,25 @@ export interface HiddenNames {
   most: number;
 }
 
-/** In one name. Headings have 1 to 4. Each memory is cut into runs as long as the longest name, and that has to end somewhere. */
+/** In one name. The prompt asks for 1 to 4, and every memory is cut into runs as long as the longest name. */
 export const MOST_WORDS = 64;
 
 /** They stand beside a name, and aren't one. */
 const TITLES: ReadonlySet<string> = new Set('dr mr mrs ms prof project saint st'.split(' '));
-/** They have a capital anyway, or begin many names. */
+/** They have a capital anyway, or begin many names. In full: "Mars" isn't "Mar". */
 const SHARED: ReadonlySet<string> = new Set(
   (
     'monday tuesday wednesday thursday friday saturday sunday ' +
     'january february march april may june july august september october november december ' +
-    'mon tue wed thu thur fri sat sun jan feb mar apr jun jul aug sep sept oct nov dec ' +
+    'mon tue tues wed weds thu thur thurs fri sat sun jan feb mar apr jun jul aug sep sept oct nov dec ' +
     'east el la las le los new north san santa south west'
   ).split(' '),
 );
 
 interface Word {
   word: string;
+  /** With its final "s": "Lucas" isn't "Luca". */
+  full: string;
   /** Written as a name is. A script without capitals counts. */
   isBig: boolean;
   /** With a real capital. */
@@ -62,13 +64,14 @@ interface Word {
  */
 function wordsIn(text: string): Word[] {
   const plain = text.normalize('NFKC').replace(/\p{Cf}/gu, '');
-  const inOneForm = (word: string, written: string): string => {
-    if (SMALL_WORDS.has(word)) return written.length > 1 && written === written.toUpperCase() ? written : word;
-    return /\p{N}/u.test(word) ? word : word.replace(/(?<=\p{L}{2}[^s])s$/u, '');
-  };
+  const inFull = (word: string, written: string): string =>
+    SMALL_WORDS.has(word) && written.length > 1 && written === written.toUpperCase() ? written : word;
+  const inOneForm = (word: string): string =>
+    SMALL_WORDS.has(word) || /\p{N}/u.test(word) ? word : word.replace(/(?<=\p{L}{2}[^s])s$/u, '');
   return [...plain.matchAll(/([\p{L}\p{M}\p{N}]+)(['’]s(?![\p{L}\p{N}]))?/giu)].flatMap(([, written = '', owner]) =>
-    nameWords(written).map((word) => ({
-      word: inOneForm(word, written),
+    nameWords(written).map((word) => inFull(word, written)).map((full) => ({
+      word: inOneForm(full),
+      full,
       isBig: !/^(?!\p{Script=Georgian})\p{Ll}/u.test(written),
       hasCapital: /^[\p{Lu}\p{Lt}]/u.test(written),
       isOwner: owner !== undefined,
@@ -76,7 +79,8 @@ function wordsIn(text: string): Word[] {
   );
 }
 
-const plainWords = (text: string): string[] => wordsIn(text).map(({ word }) => word);
+const withoutS = (words: readonly Word[]): string[] => words.map(({ word }) => word);
+const plainWords = (text: string): string[] => withoutS(wordsIn(text));
 
 const isSomeone = (about: string): boolean => isPersonSubject(about) || isAgentSubject(about);
 
@@ -97,36 +101,37 @@ const writtenSmall = (memories: readonly TwinCandidate[]): Set<string> =>
 
 /** All that the thing is called: its name, the labels of its memories that say it, and its first word or so. */
 export function namesOf({ name, gone, stays, headings }: NamedThing): HeldName[] {
-  const whole = plainWords(name);
-  if (whole.length > MOST_WORDS || whole.every((word) => SMALL_WORDS.has(word))) return [];
+  const whole = wordsIn(name);
+  if (whole.length > MOST_WORDS || whole.every(({ word }) => SMALL_WORDS.has(word))) return [];
   const labels = gone.flatMap(({ about }) => (isSomeone(about) ? [] : [about]));
-  const others = headings.map(plainWords).filter((other) => !standsIn(whole, other));
+  const others = headings.map(plainWords).filter((other) => !standsIn(withoutS(whole), other));
   const small = writtenSmall([...gone, ...stays]);
-  const isAName = (word: string): boolean =>
-    /^\p{L}{2,}$/u.test(word) && ![SMALL_WORDS, TITLES, SHARED, small].some((words) => words.has(word));
+  const isAName = ({ word, full }: Word): boolean =>
+    /^\p{L}{2,}$/u.test(word) && !SHARED.has(full) && ![SMALL_WORDS, TITLES, small].some((words) => words.has(word));
   const short = shortName(name, labels.map(plainWords));
   // An emoji has no word in it. And a label that says the name again and again would make every check slow.
-  const hasFairLength = ({ length }: string[]): boolean => length > 0 && length <= Math.min(2 * whole.length + 2, MOST_WORDS);
-  const called = labels.filter((about) => isCalledBy(name, about)).map(plainWords).filter(hasFairLength);
+  const hasFairLength = ({ length }: Word[]): boolean => length > 0 && length <= Math.min(2 * whole.length + 2, MOST_WORDS);
+  const called = labels.filter((about) => isCalledBy(name, about)).map(wordsIn).filter(hasFairLength);
   // Not one that another heading has too, nor a single word that isn't a name.
   const more = [...called, ...(short === undefined ? [] : [short])]
-    .filter((words) => !others.some((other) => standsIn(words, other)))
+    .filter((words) => !others.some((other) => standsIn(withoutS(words), other)))
     .filter((words) => words.length > 1 || isAName(words[0]!));
   // "Cello" is a word like any other when its own memories write it small. "Bloom" isn't.
   const ordinary = writtenSmall(gone);
   // "iPhone" and "k8s" never have a capital. Any other word at the start of a heading gets one (`withCapital`).
-  if (whole.length === 1 && wordsIn(name)[0]?.isBig === false) ordinary.add(whole[0]!);
-  return [...new Map([whole, ...more].map((words) => [words.join(' '), words])).values()].map((words) => ({
-    words,
-    needsCapital: words.length === 1 && !ordinary.has(words[0]!),
-  }));
+  if (whole.length === 1 && !whole[0]!.isBig) ordinary.add(whole[0]!.word);
+  const names = [whole, ...more].map((words) => {
+    const needsCapital = words.length === 1 && !ordinary.has(words[0]!.word);
+    return { words: needsCapital ? [words[0]!.full] : withoutS(words), needsCapital };
+  });
+  return [...new Map(names.map((one) => [one.words.join(' '), one])).values()];
 }
 
 /**
  * "Harrowgate" for "Harrowgate Foods", "Lantern" for "Project Lantern": only when the whole name is written like one,
  * or when one of its memories is filed under the short form without the word after it.
  */
-function shortName(name: string, labels: readonly string[][]): string[] | undefined {
+function shortName(name: string, labels: readonly string[][]): Word[] | undefined {
   const written = name.split(/\s+/).map(wordsIn).filter((some) => some.length > 0);
   const words = written.flat();
   const at = TITLES.has(words[0]!.word) ? 1 : 0;
@@ -135,12 +140,11 @@ function shortName(name: string, labels: readonly string[][]): string[] | undefi
   if (first === undefined || words.some(({ word }) => /\p{N}/u.test(word))) return undefined;
   // "Theo's script" isn't Theo.
   if (at < written.length - 1 && first.some(({ isOwner }) => isOwner)) return undefined;
-  const short = first.map(({ word }) => word);
   const next = written[at + 1]?.[0]?.word;
   // In a script without capitals the first word is often "company" or "project", and nothing would tell.
   const isProper = words.every(({ word, hasCapital }) => hasCapital || SMALL_WORDS.has(word) || TITLES.has(word));
-  const isALabel = labels.some((label) => standsIn(short, label) && !(next !== undefined && label.includes(next)));
-  return isProper || isALabel ? short : undefined;
+  const isALabel = labels.some((label) => standsIn(withoutS(first), label) && !(next !== undefined && label.includes(next)));
+  return isProper || isALabel ? first : undefined;
 }
 
 export function hideNames(names: readonly HeldName[], hide: Hide): HiddenNames {
@@ -161,11 +165,10 @@ export interface Pieces {
 /** Of its subject, its relation and its value. Once for all names: `most` is that of the longest one. */
 export function piecesOf({ about, relation, value }: TwinCandidate, most: number, hide: Hide): Pieces {
   // Subjects and relations are written small, so a capital says nothing there. And nobody's own subject is a name.
-  const labels = [isSomeone(about) ? [] : plainWords(about), plainWords(relation)];
+  const labels = [isSomeone(about) ? [] : wordsIn(about), wordsIn(relation)];
   const said = wordsIn(value);
-  const big = said.flatMap(({ word, isBig }) => (isBig ? [word] : []));
   const fewest = new Map<string, number>();
-  for (const text of [...labels, said.map(({ word }) => word)]) {
+  for (const text of [...labels, said].map(withoutS)) {
     for (let i = 0; i < text.length; i += 1) {
       // One word more than the name has: "Harrow Gate Foods".
       for (let n = 1; n <= most + 1 && i + n <= text.length; n += 1) {
@@ -174,8 +177,13 @@ export function piecesOf({ about, relation, value }: TwinCandidate, most: number
       }
     }
   }
+  // A label has no apostrophe: "noors_team" is Noor's. So there a word counts with its "s" and without.
+  const single = [
+    ...labels.flat().flatMap(({ word, full }) => [word, full]),
+    ...said.flatMap(({ full, isBig }) => (isBig ? [full] : [])),
+  ];
   return {
-    words: new Set([...labels.flat(), ...big].map((word) => hide('name', word))),
+    words: new Set(single.map((word) => hide('name', word))),
     runs: new Map([...fewest].map(([run, n]) => [hide('name', run), n])),
   };
 }
