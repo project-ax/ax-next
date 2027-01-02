@@ -1,6 +1,6 @@
 # Decisions: "Forget all of X" stays forgotten (forget-all-stays-forgotten, 2027-01-01)
 
-The plan is `docs/superpowers/plans/2027-01-01-forget-all-stays-forgotten.md`. All made while planning, before any code in the repo. Measured on made-up companies with Claude Haiku 5.5 and Sonnet 5.6, not with the learning model that production uses. The project's owner said yes to the first two rows on 2027-01-01.
+The plan is `docs/superpowers/plans/2027-01-01-forget-all-stays-forgotten.md`. All made while planning, before any code in the repo, but for the last two rows, which came with the first review. Measured on made-up companies with Claude Haiku 5.5 and Sonnet 5.6, not with the learning model that production uses. The project's owner said yes to the first two rows on 2027-01-01.
 
 | Date | Decision | Why | Instead of |
 |---|---|---|---|
@@ -18,6 +18,8 @@ The plan is `docs/superpowers/plans/2027-01-01-forget-all-stays-forgotten.md`. A
 | 2027-01-01 | When the key can't be opened, the pass waits for agents that hold a name, and reads the same turns later. No second key is ever made while something from the first is left. | Nobody can say then what was held. Nothing is lost by waiting. | Learning all the same, as the check for erased memories does. |
 | 2027-01-01 | On a shared agent only who may change memory can press it or lift it, and it counts in everybody's chats. On an agent only its owner uses, where others read along, the tool says only that this can't be saved here. | It is one memory. And nobody else should hear that something was forgotten. | Per person. |
 | 2027-01-01 | The row on the page says the whole rule: "Forgotten. Juniper won’t remember anything new that mentions “X” unless you ask." No setting, no list, and "Forget this" does none of it. | It is exactly what happens, so nobody has to guess. | Nothing on the page: then an agent that stops learning looks broken. |
+| 2027-01-01 | A name has 64 words at most, and a label twice as many as the heading, plus two. A stored record above that counts as unreadable. | Each memory is cut into runs as long as the longest name. A label that repeated itself blocked the host for 5 s, and one damaged record used up its memory. | No limit, or cutting the memory short: what wasn't looked at must not be saved. |
+| 2027-01-01 | A single name is compared with its final "s", in a value. In a label it also counts without. | "Lucas" isn't "Luca". But `noors_team` is Noor's, and a label has no apostrophe. With the "s" everywhere, a customer's known memories fell from 118 to 116 of 136. | Leaving out the "s" everywhere: after "Andreas", everything about Andrea was held. |
 
 **Measured while planning:** 527 memories of a made-up company, sorted twice; 18 new chats, each read by two models (36 runs, 28 of them noted something about the forgotten thing); 58 model calls. Muse Ember 1.1, which learns in production, wasn't called. Of 27 rows it had saved about a customer in an earlier walk, the rule holds 23, the label 8.
 
@@ -26,7 +28,7 @@ The plan is `docs/superpowers/plans/2027-01-01-forget-all-stays-forgotten.md`. A
 1. What doesn't say the name is learned: a contact by first name ("Ines is opening a second warehouse"), initials ("HGF"), a misspelling, an agenda without a name. 12 of 34 new facts about the one customer with most chats, in 5 of its 10 runs.
 2. A heading that only describes ("Porto offsite", "Partnerships role") holds next to nothing in new chats: 0 of 19. The row still tells the truth: it speaks of what mentions that name.
 3. Facts about something else that name X are held too. Per customer 4 other memories (1.3% of an agent's), per colleague 32 (12%). Of 591 such memories under all kinds of headings, a reader model found 64 that only name X.
-4. Names of ordinary words: of 1,000 notes about other things, one such name holds 0.3 to 1.6 on average, and 15 in the worst case ("Support Direct" in a young memory).
+4. Names of ordinary words: of 1,000 notes about other things, one such name holds 0.3 to 1.5 on average, and 15 in the worst case ("Support Direct" in a young memory).
 5. People who share a first name share the short form, unless both have a heading. A customer named after a town ("Leeds Teaching Hospitals") holds the town as well.
 6. What X left under other headings stays there and can go out of date (finding C of the walk). It isn't learned back.
 7. The host sees that the person wrote back, not that they said yes (limit 1 of ask-before-remembering). After a wrong one, learning about X is open again. Undoing the saved note doesn't close it; pressing "Forget all of" again does.
@@ -35,5 +37,9 @@ The plan is `docs/superpowers/plans/2027-01-01-forget-all-stays-forgotten.md`. A
 10. If the store fails between the lift and the memories coming back, the name isn't held any more. Undo again brings the memories back.
 11. Two hosts at once could each make a key, as with the daily erase. `ax-next.validateHostReplicas` lists it.
 12. The release before this one ignores the names, and leaves them behind when it deletes an agent. The runbook says what to delete.
-13. A heading of small words only ("The") holds nothing, though the row says it does.
-14. The lists of months, days and first words that begin many names are English, with some Spanish and French beginnings. Scripts without spaces between words are found only where the name stands alone.
+13. A heading of small words only ("The") holds nothing, though the row says it does. Nor does one of more than 64 words. In 60 characters only a few rare letters that stand for several words get there.
+14. The lists of months, days (long and short) and first words that begin many names are English, with some Spanish and French beginnings. Scripts without spaces between words are found only where the name stands alone.
+15. Vowel signs in Hindi and Tamil and the sound marks in Japanese are dropped as if they were accents, as in the page's own name check. So after "राम" (Ram) what says "रोम" (Rome) is held too, and after "パリ" (Paris) also "ハリ" (needle). Only English was measured.
+16. A heading that is only a month or a day, like a colleague called August, holds every memory with that month in it. "August" is in 30 of the 527 memories (5.7%), "March" in 11, "June" in 2.
+17. After "Luca", what is filed under `lucas` is held too, because a label can't say whose "s" it is. "Lucas" in the text of a memory isn't.
+18. Only the whole name is found after two titles ("Prof. Dr. Harle": not "Harle" alone), and when a name of several words starts small ("eBay shop": not "eBay" alone).
