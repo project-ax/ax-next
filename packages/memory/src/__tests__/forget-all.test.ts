@@ -65,7 +65,8 @@ interface Env {
   model: { say?: Parameters<typeof pagesModel>[1] };
 }
 
-async function setup(things: Record<string, Fact[]> = { 'Harrowgate Foods': HARROWGATE, Orbell: ORBELL }, options: MemoryHarnessOptions = {}): Promise<Env> {
+async function setup(things: Record<string, Fact[]> = { 'Harrowgate Foods': HARROWGATE, Orbell: ORBELL }, options: MemoryHarnessOptions = {}, topic?: string): Promise<Env> {
+  const pageOf = (thing: string): string => topic ?? (/^(?:Theo|Alice)\b/.test(thing) ? 'People' : 'Customers and partners');
   const table: Record<string, Placed> = {};
   const model: Env['model'] = {};
   const speaker = { id: ALICE };
@@ -90,13 +91,13 @@ async function setup(things: Record<string, Fact[]> = { 'Harrowgate Foods': HARR
     }
   };
   let minutes = 0;
-  for (const [thing, facts] of Object.entries(things)) for (const [, , value] of facts) table[value] = { page: 'Customers and partners', thing };
+  for (const [thing, facts] of Object.entries(things)) for (const [, , value] of facts) table[value] = { page: pageOf(thing), thing };
   await engineRecord(h.bus, ctx(), Object.values(things).flat().map(([about, relation, value]) => ({ about: about === 'user' ? `user:${ALICE}` : about, relation, value, when: new Date(Date.now() - DAY + (minutes += 1) * 60_000).toISOString(), ownerUserId: ALICE })));
   await page();
   let chats = 0;
   return {
     h, store, ctx, model, speaker,
-    place: (value, thing, page = 'Customers and partners') => void (table[value] = { page, thing }),
+    place: (value, thing, page = pageOf(thing)) => void (table[value] = { page, thing }),
     forgetThing: async (name, c = ctx()) => {
       const { id: thing } = (await page()).topics.flatMap((topic) => topic.things).find((one) => one.name === name)!;
       return (await h.bus.call<unknown, MemoryForgetThingOutput>('memory:forget-thing', c, { thing })).ids;
@@ -311,16 +312,30 @@ describe('"Forget all of" and the chats after it', () => {
     });
 
     it.each([
-      ["Theo's sync script", 'Theo', true],
-      ['Theo Marsh onboarding', 'Theo Marsh', true],
-      ['Theo and Priya', 'Theo', true],
-      ['Theo', 'Theo Marsh', false],
-    ])('limit 37, a heading that says more than their name, or less: "%s" for %s', async (heading, name, isHeld) => {
-      const env = await setup({ [heading]: [[`user:${BOB}`, 'wrote', 'the sync script'], ['sync_script', 'runs', 'every night']], Orbell: ORBELL }, { ...A_MEMBER, authUser: (id) => ({ id, displayName: id === BOB ? name : PEOPLE[id] }) });
+      ['Theo Marsh', 'Theo Marsh', 'People', true],
+      ['Theo', 'Theo Marsh', 'People', true],
+      // It says more than their name.
+      ["Theo's sync script", 'Theo', 'People', false],
+      ['Theo Marsh onboarding', 'Theo Marsh', 'People', false],
+      ['Theo and Priya', 'Theo', 'People', false],
+      // A bank.
+      ['Chase', 'Chase Wilson', 'Customers and partners', false],
+      // Limit 37: these are them.
+      ['Dr Theo Marsh', 'Theo Marsh', 'People', false],
+      ['Theo Marsh', 'Theo Marsh', 'Projects', false],
+    ])('"%s" for %s, under %s: theirs is held and goes along: %s', async (heading, name, page, isThem) => {
+      const env = await setup({ [heading]: [[`user:${BOB}`, 'wrote', 'the sync script'], ['sync_script', 'runs', 'every night']], Orbell: ORBELL }, { ...A_MEMBER, authUser: (id) => ({ id, displayName: id === BOB ? name : PEOPLE[id] }) }, page);
       env.place('a flat in Porto', 'Porto');
       await pressWith(env, heading, [[`user:${BOB}`, 'lives_in', 'a flat in Porto']]);
       await says(env, BOB, ['user', 'drives', 'a blue van']);
-      expect(await env.open()).toEqual(isHeld ? ['route planning'] : ['a blue van', 'a flat in Porto', 'route planning']);
+      expect(await env.open()).toEqual(isThem ? ['route planning'] : ['a blue van', 'a flat in Porto', 'route planning']);
+    });
+
+    it('two colleagues who can both be meant: what either says', async () => {
+      const env = await setup({ Theo: [...THEO, [`user:${PRIYA}`, 'role', 'plans the shifts']], Orbell: ORBELL }, { ...A_MEMBER, authUser: (id) => ({ id, displayName: id === PRIYA ? 'Theo Lindqvist' : PEOPLE[id] }) });
+      await env.forgetThing('Theo');
+      for (const id of [BOB, PRIYA]) await says(env, id, ['user', 'drives', 'a blue van']);
+      expect(await env.open()).toEqual(['route planning']);
     });
 
     it('nobody can read who it is: not in the store, in a log line or in an answer', async () => {

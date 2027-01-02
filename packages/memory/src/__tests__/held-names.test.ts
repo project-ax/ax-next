@@ -274,29 +274,26 @@ describe('whoever speaks is nobody\'s name, and neither is the agent', () => {
 
 describe('the people that a heading is', () => {
   const [THEO, PRIYA] = ['user:u-1', 'user:u-2'];
-  const labels = new Map([[THEO, 'Theo Marsh'], [PRIYA, 'Priya Nair']]);
-  const people = (name: string, gone: string[], headings: string[] = [], called = labels) =>
-    peopleOf({ name, gone: gone.map(memory), stays: [], headings }, called);
+  const names = new Map([[THEO, 'Theo Marsh'], [PRIYA, 'Priya Nair']]);
+  const people = (heading: string, gone: string[], labels = names) => peopleOf(heading, gone.map(memory), labels);
+  const his = [`${THEO} | prefers | short emails`];
 
-  it('whoever of its memories has its name, once', () => {
-    expect(people('Theo Marsh', [`${THEO} | prefers | short emails`, `${THEO} | role | runs the warehouse`, `${PRIYA} | works_with | Theo Marsh`, 'theo_marsh | plays | chess'])).toEqual([THEO]);
+  it('whoever of its memories has it in their name, once', () => {
+    expect(people('Theo Marsh', [...his, `${THEO} | role | runs the warehouse`, `${PRIYA} | works_with | Theo Marsh`, 'theo_marsh | plays | chess'])).toEqual([THEO]);
+    for (const heading of ['Theo', 'Marsh', 'theo marsh', 'Marsh, Theo', 'The\u200bo Marsh']) expect(people(heading, his)).toEqual([THEO]);
     expect(people('Theo Marsh', [`${PRIYA} | works_with | Theo Marsh`])).toEqual([]);
-    expect(people('Warehouse', [`${THEO} | role | runs the warehouse`])).toEqual([]);
   });
 
-  it('not when another heading is called so too, as for any label', () => {
-    const his = [`${THEO} | prefers | short emails`];
-    expect(people('Theo Marsh onboarding', his, ['Orbell', 'Theo Marsh'])).toEqual([]);
-    expect(people('Theo Marsh', his, ['Orbell', 'Theo Marsh onboarding'])).toEqual([THEO]);
-  });
+  it.each(['Warehouse', "Theo Marsh's emails", 'Theo Marsh onboarding', 'Theo and Priya', 'Theodora', 'The', '—', ''])('not for "%s"', (heading) => expect(people(heading, his)).toEqual([]));
 
   it('nobody whose name is not known, whatever the heading says', () => {
-    const unknown = new Map([[THEO, 'a teammate']]);
-    for (const name of ['Teammate', 'A teammate', 'Teammate of the month', 'Theo Marsh']) expect(people(name, [`${THEO} | prefers | short emails`], [], unknown)).toEqual([]);
-    expect(people('Theo Marsh', [`${THEO} | prefers | short emails`], [], new Map())).toEqual([]);
+    for (const heading of ['Teammate', 'A teammate', 'Theo Marsh']) {
+      expect(people(heading, his, new Map([[THEO, 'a teammate']]))).toEqual([]);
+      expect(people(heading, his, new Map())).toEqual([]);
+    }
   });
 
   it('nor whoever speaks, nor the agent', () => {
-    for (const [name, about] of [['User', 'user'], ['The user', 'the_user'], ['You', 'you'], ['Assistant', 'assistant']]) expect(people(name!, [`${about} | likes | tea`])).toEqual([]);
+    for (const [heading, about] of [['User', 'user'], ['The user', 'the_user'], ['You', 'you'], ['Assistant', 'assistant']]) expect(people(heading!, [`${about} | likes | tea`])).toEqual([]);
   });
 });

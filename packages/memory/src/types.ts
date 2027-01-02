@@ -432,7 +432,7 @@ export interface MemoryPagesOutput {
 /**
  * Everything about one thing on the page, by its id there. `not-in-use` when it
  * isn't there any more. From then on nothing new that names it is noted either. When it is a colleague on a shared
- * agent, nothing that they say about themselves is, whoever of them asks.
+ * agent, neither is what they say about themselves.
  * `memory:unforget` with the id of a memory of that thing ends that, and so does a yes to the agent.
  */
 export interface MemoryForgetThingInput {
