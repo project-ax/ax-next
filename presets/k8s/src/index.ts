@@ -1292,10 +1292,11 @@ export function createK8sPlugins(config: K8sPresetConfig): Plugin[] {
   // (TASK-1135).
   //
   // `decisions:sweep` runs on a timer inside the plugin and does three things:
-  // it expires decisions nobody answered; it runs the deferred replay of an
-  // `irreversible` rule once the 10-second undo window has closed — which is
-  // what makes that undo a real grace period before the outward action rather
-  // than a button that cannot undo anything; and (TASK-253) it gives up on a
+  // it expires decisions nobody answered; it runs the deferred replay of a
+  // connector call or an `irreversible` rule once the 10-second undo window has
+  // closed — which is what makes that undo a real grace period before the
+  // outward action rather than a button that cannot undo anything; and
+  // (TASK-253) it gives up on a
   // replay this host took ownership of and never came back from, releasing the
   // standing authorisation a crash left it holding. That last one never RUNS
   // anything: which side of the tool's side effect the crash landed on is

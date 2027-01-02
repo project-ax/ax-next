@@ -34,9 +34,10 @@
  * the clock. The countdown alone is not a safety property — it just measures
  * time, and time is not the thing that closes the window. So this file's job
  * is not to invent an outcome, it is to keep HEARING the server's: while a row
- * is inside its own undo window we poll that one row and apply whatever it
- * says, so the affordance can go away the moment it is no longer true rather
- * than sitting there until the ten seconds run out on the clock alone.
+ * is inside its own undo window, or the host still owes it an outcome, we poll
+ * that one row and apply whatever it says, so the affordance can go away the
+ * moment it is no longer true rather than sitting there until the ten seconds
+ * run out on the clock alone.
  *
  * AND A ROW KEEPS ITS TASK LABEL THROUGH ITS ANSWERS AND ITS UNDO WINDOW
  * (TASK-933). The host names the task an approval came from (`checkIn`) on an
@@ -165,8 +166,8 @@ function toDecisionReadError(e: unknown): DecisionReadError {
  * applies normally, so an open row answered elsewhere is still dropped by the
  * next read, never kept indefinitely.
  */
-function needsRoutineRead(d: Decision): boolean {
-  return (d.approvalScope === 'agent-routines' && d.consentDeliveryState === 'pending') || ((isRoutineDecision(d) || d.approvalScope === 'agent-routines') && d.routineOutcome == null && (d.status === 'executed' || d.status === 'approved-pending-agent'));
+function awaitsOutcome(d: Decision): boolean {
+  return d.outcomePending === true || (d.approvalScope === 'agent-routines' && d.consentDeliveryState === 'pending') || ((isRoutineDecision(d) || d.approvalScope === 'agent-routines') && d.routineOutcome == null && (d.status === 'executed' || d.status === 'approved-pending-agent'));
 }
 
 function mergeReadWithReceipts(
@@ -179,7 +180,7 @@ function mergeReadWithReceipts(
   const listed = new Set(fresh.map((d) => d.id));
   const merged = fresh.map((d) => ours.get(d.id) ?? d);
   const kept = prev.filter(
-    (d) => !listed.has(d.id) && (ours.has(d.id) || isJustResolved(d, now) || needsRoutineRead(d)),
+    (d) => !listed.has(d.id) && (ours.has(d.id) || isJustResolved(d, now) || awaitsOutcome(d)),
   );
   return [...merged, ...kept];
 }
@@ -489,15 +490,16 @@ export function useDecisionQueue(hooks?: DecisionQueueHooks): DecisionQueue {
    * Undo can land AFTER the undo's own response, and without this check it
    * would put the just-approved row back on screen: the click would visibly
    * un-happen. So a polled row is only ever applied while it is STILL being
-   * watched — still in the list, and still inside its own undo window at the
-   * moment we are about to apply it. Once a row stops being watchable (undone,
-   * or the window simply closed), no poll response may touch it again.
+   * watched — still in the list, and still inside its own undo window or
+   * waiting for its outcome at the moment we are about to apply it. Once a row
+   * stops being watchable (undone, or nothing left to hear), no poll response
+   * may touch it again.
    */
   const applyPolledRow = useCallback((row: Decision) => {
     setDecisions((prev) => {
       const at = prev.findIndex((d) => d.id === row.id);
       if (at === -1) return prev;
-      if (undoSecondsLeft(prev[at]!) <= 0 && !needsRoutineRead(prev[at]!)) return prev;
+      if (undoSecondsLeft(prev[at]!) <= 0 && !awaitsOutcome(prev[at]!)) return prev;
       const next = [...prev];
       next[at] = keepCheckIn(prev[at]!, row);
       return next;
@@ -693,7 +695,7 @@ export function useDecisionQueue(hooks?: DecisionQueueHooks): DecisionQueue {
   const pollFailures = useRef(new Map<string, number>());
 
   /**
-   * The set of rows currently inside their own undo window, as a STABLE
+   * The set of rows still worth re-reading, as a STABLE
    * string key — sorted ids, joined. Using the ids (not the `Decision`
    * objects, which are replaced wholesale on every apply) means the effect
    * below only re-runs when a row starts or stops being watchable, not on
@@ -701,7 +703,7 @@ export function useDecisionQueue(hooks?: DecisionQueueHooks): DecisionQueue {
    */
 
   const watchedKey = decisions
-    .filter((d) => undoSecondsLeft(d) > 0 || needsRoutineRead(d))
+    .filter((d) => undoSecondsLeft(d) > 0 || awaitsOutcome(d))
     .map((d) => d.id)
     .sort()
     .join(',');
@@ -709,7 +711,7 @@ export function useDecisionQueue(hooks?: DecisionQueueHooks): DecisionQueue {
   useEffect(() => {
     if (watchedKey === '') return;
     const id = setInterval(() => {
-      const watched = decisionsRef.current.filter((d) => undoSecondsLeft(d) > 0 || needsRoutineRead(d));
+      const watched = decisionsRef.current.filter((d) => undoSecondsLeft(d) > 0 || awaitsOutcome(d));
       if (watched.length === 0) {
         clearInterval(id);
         pollFailures.current.clear();

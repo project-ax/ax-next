@@ -199,8 +199,8 @@ export interface ApproveResult {
   /**
    * Whether the HOST actually ran the call as part of this approval. `false`
    * whenever something else will run it, or nothing will: an attended agent
-   * re-issuing its own call, a sandbox-only tool the host cannot reach, an
-   * irreversible call deferred behind the undo window, or a click on a row that
+   * re-issuing its own call, a sandbox-only tool the host cannot reach, a
+   * call deferred behind the undo window, or a click on a row that
    * was already resolved. Never `true` unless a host executor returned.
    */
   executed: boolean;

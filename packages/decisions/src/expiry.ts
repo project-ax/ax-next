@@ -7,10 +7,11 @@
  *      intention stays live — a question nobody answered should stop being a
  *      question, not sit in the queue forever looking answerable.
  *
- *   2. Deferred replays come due. An irreversible call waits out the undo
- *      window before it actually runs, so that "undo" is a real grace period
- *      before the outward action rather than a button that cannot undo
- *      anything (design H1). Something has to run it when the window closes.
+ *   2. Deferred replays come due. A connector call, or an irreversible one,
+ *      waits out the undo window before it actually runs, so that "undo" is a
+ *      real grace period before the outward action rather than a button that
+ *      cannot undo anything (design H1). Something has to run it when the
+ *      window closes.
  *
  *   3. Flights nobody is flying get given up on (TASK-253). A host that died
  *      mid-replay left a row holding a standing authorisation that nothing will
@@ -21,7 +22,7 @@
  * refuses an expired row on read and `decisions:list` sweeps before it returns,
  * so a sweep that never runs degrades to a stale-looking queue — never to a
  * wrong execution. The replay half is not a backstop: if it does not run, an
- * approved irreversible action does not happen. It leaves the row `executed`
+ * approved action that waited does not happen. It leaves the row `executed`
  * with no receipt, which reads as "approved, nothing happened" — visible, and
  * wrong in the safe direction. The reclaim is a backstop again, and the mildest
  * of the three: if it never runs, the stranded row stays stranded and the

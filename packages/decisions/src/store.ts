@@ -376,7 +376,7 @@ export interface DecisionStore {
    * duplicate outright. It cannot be that, because `restore` (undo) moves a
    * row INTO `pending`, and it does so on rows whose identical call may
    * already have been held again: dismiss → the agent tries the same call →
-   * undo the dismissal, or an irreversible approval waiting out its undo
+   * undo the dismissal, or an approval waiting out its undo
    * window → the agent tries again → undo. Both are ordinary sequences, and
    * under such an index both would make `decisions:undo` throw. A hold that
    * fails to raise, or an undo that 500s, is worse than the duplicate either
@@ -487,8 +487,8 @@ export interface DecisionStore {
    * fault and must reach the caller as one, because the caller reports the two
    * differently and the wrong label is what stops a person retrying.
    *
-   * `replayDueAt` defers the host replay until the undo window closes, for an
-   * irreversible call. `replayClaimedAt` is its opposite number: the host is
+   * `replayDueAt` defers the host replay until the undo window closes, for a
+   * call that waits. `replayClaimedAt` is its opposite number: the host is
    * taking the replay NOW, so the row is closed to the agent's gate and to undo
    * from this instant. Exactly one of the two is set on a host-replay claim,
    * and neither is set on the attended or parked paths.
@@ -1055,7 +1055,7 @@ export function createDecisionsStore(db: Kysely<DecisionsDatabase>): DecisionSto
       const rows = await q
         // The one status that is not on its own enough: `executed` is written
         // the moment a human says yes, and on some paths the call has not gone
-        // out yet. The HOST's two — an irreversible call waiting out its undo
+        // out yet. The HOST's two — a call waiting out its undo
         // window (`replay_due_at`), a replay in flight (`replay_claimed_at`) —
         // have nothing to report yet. An attended approval waiting for its
         // warm agent has neither marker, and DOES: its yes is banked at the
@@ -1296,8 +1296,8 @@ export function createDecisionsStore(db: Kysely<DecisionsDatabase>): DecisionSto
           status: 'pending',
           resolved_at: null,
           stale_reason: null,
-          // Cancels a deferred replay outright. This is the whole reason an
-          // irreversible call waits out the undo window before it runs: an
+          // Cancels a deferred replay outright. This is the whole reason a
+          // call waits out the undo window before it runs: an
           // undo inside the window has to stop the outward action, not
           // apologise for it afterwards.
           replay_due_at: null,
@@ -1366,6 +1366,8 @@ export function createDecisionsStore(db: Kysely<DecisionsDatabase>): DecisionSto
       // The claim. Clearing `replay_due_at` and stamping `replay_claimed_at` in
       // one statement, with both as predicates, is what makes it one-shot: a
       // second sweep — in this process or another replica — matches nothing.
+      // Due is asked again because an Undo and a new yes may have landed since
+      // the read: that yes has its own window, and this pass is early for it.
       // And the stamp is what closes the row to the agent's gate for the whole
       // time the call is in flight.
       const rows = await db
@@ -1378,7 +1380,7 @@ export function createDecisionsStore(db: Kysely<DecisionsDatabase>): DecisionSto
         )
         .where('status', '=', 'executed')
         .where('consent_delivery_state', 'not in', ['pending', 'failed'])
-        .where('replay_due_at', 'is not', null)
+        .where('replay_due_at', '<=', new Date(nowIso))
         .where('replay_claimed_at', 'is', null)
         .returningAll()
         .execute();

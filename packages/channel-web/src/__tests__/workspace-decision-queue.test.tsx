@@ -30,8 +30,8 @@ import {
   DECISION_ACTION_FAILED,
   DECISION_GOING_OUT,
   DECISION_GOING_OUT_NOTE,
-  DECISION_ROUTINE_UNDERWAY,
-  DECISION_ROUTINE_UNDERWAY_NOTE,
+  DECISION_UNDERWAY,
+  DECISION_UNDERWAY_NOTE,
   DECISION_UNDO_TOO_LATE,
   decisionOutcome,
   undoSecondsLeft,
@@ -856,8 +856,8 @@ describe('routine scope after the grace window', () => {
   it.each(['succeeded', 'failed'] as const)('retains and polls an Allow once unknown outcome after grace until %s', async (routineOutcome) => {
     const pending = resolvedFixture('executed', { routineOperation: 'routine_update', approvalScope: 'once', routineOutcome: null, undoable: false, pendingUntil: new Date(Date.now() - 1000).toISOString(), resolvedAt: new Date(Date.now() - 60000).toISOString(), approvedText: 'The approved routine operation completed.' });
     expect(decisionOutcome(pending)?.tone).toBe('quiet');
-    expect(decisionOutcome(pending)?.line).toBe(DECISION_ROUTINE_UNDERWAY);
-    expect(decisionOutcome(pending)?.note).toBe(DECISION_ROUTINE_UNDERWAY_NOTE);
+    expect(decisionOutcome(pending)?.line).toBe(DECISION_UNDERWAY);
+    expect(decisionOutcome(pending)?.note).toBe(DECISION_UNDERWAY_NOTE);
     readDecision.mockResolvedValue({ decision: pending });
     const { result } = await mountWith([pending]);
     listDecisions.mockResolvedValue({ decisions: [] });
@@ -880,7 +880,7 @@ describe('routine scope after the grace window', () => {
     expect(decisionOutcome(waiting)).toEqual({ line: DECISION_GOING_OUT, note: DECISION_GOING_OUT_NOTE, tone: 'quiet' });
     expect(decisionOutcome({ ...waiting, routineOutcome: 'succeeded' })).toEqual({ line: 'The routine run was accepted.', note: null, tone: 'done' });
     expect(decisionOutcome({ ...waiting, pendingUntil: new Date(Date.now() - 1_000).toISOString() })).toEqual({
-      line: DECISION_ROUTINE_UNDERWAY, note: DECISION_ROUTINE_UNDERWAY_NOTE, tone: 'quiet',
+      line: DECISION_UNDERWAY, note: DECISION_UNDERWAY_NOTE, tone: 'quiet',
     });
   });
   it('uses durable outcomes for every routine tool, keeps run acceptance honest, and separates permission delivery', () => {
@@ -907,6 +907,54 @@ describe('routine scope after the grace window', () => {
     expect(changed).toHaveBeenCalledTimes(1);
     expect((changed.mock.calls[0]![0] as CustomEvent).detail).toEqual({agentId:pending.agentId});
     window.removeEventListener('ax:routine-permissions-changed',changed);
+  });
+});
+
+describe('an app’s action the host makes after the undo window', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-08-22T12:00:00.000Z'));
+    listDecisions.mockReset();
+    readDecision.mockReset();
+    approveDecision.mockReset();
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it.each([
+    ['it went through', { status: 'executed' }, 'done'],
+    ['it did not work', { status: 'failed' }, 'bad'],
+    ['nobody can tell', { status: 'failed', outcomeUnknown: true }, 'bad'],
+  ] as const)('is re-read past the window until the outcome lands: %s', async (_what, over, tone) => {
+    const open = decisionFixture({ id: 'd-app' });
+    const due = new Date(Date.now() + UNDO_WINDOW_MS).toISOString();
+    const waiting = resolvedFixture('executed', { id: 'd-app', pendingUntil: due, outcomePending: true });
+    const { result } = await mountWith([open]);
+    approveDecision.mockResolvedValue({
+      decision: waiting,
+      executed: false,
+      path: 'host-replays',
+      error: null,
+      pendingUntil: due,
+      streamReqId: null,
+    });
+    readDecision.mockResolvedValue({ decision: waiting });
+    act(() => result.current.approve('d-app'));
+    await settle();
+
+    // The host is a moment late, so the window closes with nothing to report.
+    await tick(UNDO_WINDOW_MS + POLL_MS * 2);
+    expect(decisionOutcome(result.current.decisions[0]!)?.line).toBe(DECISION_UNDERWAY);
+
+    readDecision.mockResolvedValue({
+      decision: { ...waiting, ...over, pendingUntil: null, outcomePending: false, undoable: false },
+    });
+    await tick(POLL_MS);
+    expect(decisionOutcome(result.current.decisions[0]!)?.tone).toBe(tone);
+
+    // Settled, so nobody asks again.
+    const reads = readDecision.mock.calls.length;
+    await tick(POLL_MS * 3);
+    expect(readDecision).toHaveBeenCalledTimes(reads);
   });
 });
 

@@ -194,8 +194,9 @@ export const BUILTIN_RULES: readonly PolicyRule[] = [
   // admin. A future rule whose approval cannot be taken back must set
   // `irreversible: true`. That is what makes AW-5 defer an unattended replay by
   // the undo window, so the Undo button still has something to stop (design H1).
-  // Without it, the host replays at once. (This line used to say the flag stops
-  // AW-5 offering undo, which is backwards. See TASK-384 and TASK-409.)
+  // Without it, the host replays its own tool at once. (This line used to say
+  // the flag stops AW-5 offering undo, which is backwards. See TASK-384 and
+  // TASK-409.)
   {
     // ATTENDED CALLS RUN (TASK-1135). The call grants nothing itself: it reads
     // the connector list and raises the connector card, and the person's Add on

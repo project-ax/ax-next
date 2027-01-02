@@ -141,10 +141,10 @@ export interface DecisionsPluginOptions {
    */
   sweepIntervalMs?: number;
   /**
-   * TASK-574 — how long after an attended approval the one-shot nudge sweep
-   * runs. Production leaves it unset (`UNDO_WINDOW_MS + NUDGE_MARGIN_MS`).
-   * Tests shorten it rather than wait ten real seconds. Only armed when the
-   * interval sweep is (`sweepIntervalMs > 0`).
+   * TASK-574 — how long after an approval that waits out the undo window the
+   * one-shot nudge sweep runs. Production leaves it unset
+   * (`UNDO_WINDOW_MS + NUDGE_MARGIN_MS`). Tests shorten it rather than wait ten
+   * real seconds. Only armed when the interval sweep is (`sweepIntervalMs > 0`).
    */
   deliveryNudgeMs?: number;
 }
@@ -207,12 +207,12 @@ export function createDecisionsPlugin(opts?: DecisionsPluginOptions): Plugin {
   let busRef: { unsubscribe(hook: string, plugin: string): number } | null = null;
   let sweepTimer: ReturnType<typeof setInterval> | null = null;
   /**
-   * TASK-574 — one-shot wake-ups at the close of an attended approval's undo
-   * window, so the warm agent is told ~10 s after the click rather than up to
-   * one sweep interval later. A LATENCY aid only: the durable due-time and the
-   * interval sweep are the guarantee (patterns: a grace period is a due-time
-   * plus a sweep, never a `setTimeout`), and a nudge lost to a restart or
-   * landing on another replica costs at most one interval.
+   * TASK-574 — one-shot wake-ups at the close of an approval's undo window, so
+   * the warm agent is told, or the host makes the call, ~10 s after the click
+   * rather than up to one sweep interval later. A LATENCY aid only: the durable
+   * due-time and the interval sweep are the guarantee (patterns: a grace period
+   * is a due-time plus a sweep, never a `setTimeout`), and a nudge lost to a
+   * restart or landing on another replica costs at most one interval.
    */
   const nudges = new Set<ReturnType<typeof setTimeout>>();
   let nudge: (() => void) | null = null;
@@ -454,7 +454,7 @@ export function createDecisionsPlugin(opts?: DecisionsPluginOptions): Plugin {
           }),
           // AFTER the replays: a delivery that finds nobody there falls back
           // to a host replay of its own, and nothing about that should wait on
-          // or reorder the irreversible calls already due in this pass.
+          // or reorder the calls already due in this pass.
           delivered: await runDueDeliveries({
             store: store!,
             bus,
@@ -710,9 +710,12 @@ export function createDecisionsPlugin(opts?: DecisionsPluginOptions): Plugin {
           //                                agent's next turn re-issues it and
           //                                the gate lets it through once,
           //                                instead of holding it a second time.
-          //   unattended, irreversible  -> claim now, replay when the undo
-          //                                window closes.
-          //   unattended, reversible    -> claim now, replay now.
+          //   unattended, connector     -> claim now, replay when the undo
+          //   call or irreversible         window closes. A connector call is a
+          //                                send as often as not, and nothing
+          //                                here can tell a read from a write,
+          //                                so every one waits.
+          //   unattended, any other     -> claim now, replay now.
           //
           // ATTENDED IS TWO QUESTIONS AND THE ROW ANSWERS ONLY ONE (TASK-277).
           // `decision.attendance` is captured at hold time and says which
@@ -760,16 +763,16 @@ export function createDecisionsPlugin(opts?: DecisionsPluginOptions): Plugin {
           // whose surface showed the person the whole request
           // (`hostExecutorForApproval`). Otherwise it parks, right here in the
           // claim, and no later sweep replays a parked row.
-          const hasExecutor = hostExecutorForApproval(bus, current, input) !== null;
+          const executor = hostExecutorForApproval(bus, current, input);
+          const hasExecutor = executor !== null;
           const parked = !attended && !hasExecutor;
+          const waitsForUndo = current.irreversible || executor?.kind === 'connector';
           const deferred =
-            !attended &&
-            hasExecutor &&
-            (current.irreversible || approvalScope === 'agent-routines');
+            !attended && hasExecutor && (waitsForUndo || approvalScope === 'agent-routines');
           const immediate = !attended && hasExecutor && !deferred;
           const replayDueAt = deferred
             ? new Date(
-                Date.parse(nowIso) + (current.irreversible ? UNDO_WINDOW_MS : 0),
+                Date.parse(nowIso) + (waitsForUndo ? UNDO_WINDOW_MS : 0),
               ).toISOString()
             : null;
           // TASK-574. The attended twin: when the warm agent gets told. The
@@ -972,7 +975,8 @@ export function createDecisionsPlugin(opts?: DecisionsPluginOptions): Plugin {
             // Approved, and it WILL run — just not yet. `executed: false` is
             // the literal truth for the next ten seconds, and the undo window
             // is the only reason this branch exists. The replay is a host
-            // tool call behind the undo window, not a turn: no stream.
+            // call behind the undo window, not a turn: no stream.
+            nudge?.();
             return {
               decision: claimed,
               executed: false,

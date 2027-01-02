@@ -217,9 +217,8 @@ export interface Decision {
   status: DecisionStatus;
   /**
    * Whether the rule that held this call said approving it cannot be taken
-   * back. Captured at hold time. An irreversible call is DEFERRED by the undo
-   * window rather than run immediately, so the grace period sits before the
-   * outward action instead of pretending to reverse one.
+   * back. Captured at hold time. Whether the call waits out the undo window is
+   * a different question, because others wait too: read `pendingUntil`.
    */
   irreversible: boolean;
   /** null when the action has nothing meaningful to re-check. */
@@ -300,8 +299,7 @@ export interface Decision {
   staleReason: string | null;
   /**
    * ISO instant an approved action will ACTUALLY happen, when it has not
-   * happened yet. Non-null only for an `irreversible` call whose execution the
-   * host deferred until the undo window closes.
+   * happened yet. Non-null only while it waits for the undo window to close.
    *
    * This is what stops the row claiming an outcome it has not observed (design
    * H1): for those ten seconds the status reads `executed` because the
@@ -312,6 +310,14 @@ export interface Decision {
    * queue is not a thing a browser knows about (invariant 1).
    */
   pendingUntil: string | null;
+  /**
+   * SERVER-DERIVED: true while the yes stands, the host is the one making the
+   * call, and nobody has seen how it went. `pendingUntil` is only a forecast, so
+   * it can end "about to go ahead" but never start "done"; this can. The queue
+   * re-reads the row until it turns false. Optional, like `outcomeUnknown`: an
+   * older server leaves it out, so read it as `d.outcomePending === true`.
+   */
+  outcomePending?: boolean;
   /**
    * Can this still be taken back? SERVER-DERIVED, and the only reason the raw
    * bookkeeping fields above are not on the wire.
