@@ -39,6 +39,15 @@ describe('what "Forget all of" leaves', () => {
     expect(JSON.stringify(kept)).not.toMatch(/harrowgate|food/i);
   });
 
+  it('a name of 64 words, the longest there is', async () => {
+    const env = setup();
+    // One of these letters is three or four words.
+    const name = '\uFDFA'.repeat(21);
+    await env.forget(name, ['m1']);
+    expect(JSON.parse(Buffer.from(env.store.values.get(env.keys()[0]!)!).toString('utf8')).most).toBe(64);
+    expect(await env.isHeld(name)).toBe(true);
+  });
+
   it('a name that says nothing leaves nothing, and neither does a host without storage', async () => {
     const env = setup();
     await env.forget('The', ['m1']);
@@ -182,6 +191,18 @@ describe('what "Forget all of" leaves', () => {
     await deleteNotes(env.bus, env.ctx, 'agent-1');
     expect([...env.store.values.keys()].map((key) => key.split(':').slice(0, 3).join(':')).sort()).toEqual(
       ['memory:forgotten-key:Agent-1', 'memory:forgotten-key:agent-10', 'memory:held:Agent-1', 'memory:held:agent-10']);
+  });
+
+  it('the key goes last: what is still there can be read', async () => {
+    const env = setup();
+    await env.forget('Orbell', ['m1']);
+    const real = env.bus.call.bind(env.bus);
+    vi.spyOn(env.bus, 'call').mockImplementation(async (name, c, input) => {
+      if (name === 'storage:delete' && (input as { key: string }).key.startsWith('memory:held:')) throw new Error('storage unavailable');
+      return real(name, c, input);
+    });
+    await expect(deleteNotes(env.bus, env.ctx, 'agent-1')).rejects.toThrow('storage unavailable');
+    expect(await env.isHeld('Orbell')).toBe(true);
   });
 
   it('a long text and many long names: it is cut and hidden once, not once for each name', async () => {

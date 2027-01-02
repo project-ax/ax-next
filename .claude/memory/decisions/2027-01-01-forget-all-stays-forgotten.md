@@ -39,7 +39,9 @@ The plan is `docs/superpowers/plans/2027-01-01-forget-all-stays-forgotten.md`. A
 12. The release before this one ignores the names, and leaves them behind when it deletes an agent. The runbook says what to delete.
 13. A heading of small words only ("The") holds nothing, though the row says it does. Nor does one of more than 64 words. In 60 characters only a few rare letters that stand for several words get there.
 14. The lists of months, days (long and short) and first words that begin many names are English, with some Spanish and French beginnings. Scripts without spaces between words are found only where the name stands alone.
-15. Vowel signs in Hindi and Tamil and the sound marks in Japanese are dropped as if they were accents, as in the page's own name check. So after "राम" (Ram) what says "रोम" (Rome) is held too, and after "パリ" (Paris) also "ハリ" (needle). Only English was measured.
+15. Only English was measured. In a script without capitals nothing tells a name from any other word, so a heading of one such word holds every memory with that word in it.
 16. A heading that is only a month or a day, like a colleague called August, holds every memory with that month in it. "August" is in 30 of the 527 memories (5.7%), "March" in 11, "June" in 2.
-17. After "Luca", what is filed under `lucas` is held too, because a label can't say whose "s" it is. "Lucas" in the text of a memory isn't.
+17. Nobody can tell whose final "s" it is where the apostrophe is missing. After "Luca", what is filed under `lucas` is held too, but not "Lucas" in the text of a memory. After "Orbell's", "Orbells" is held, so after "Andrea's" also a person called Andreas. But after "Orbell Foods", "the Orbells" isn't held, and after "Orbells", "Orbell's" isn't.
 18. Only the whole name is found after two titles ("Prof. Dr. Harle": not "Harle" alone), and when a name of several words starts small ("eBay shop": not "eBay" alone).
+19. Somebody called Jan, May, June, April or August is held by the whole name only: after "Jan Orbell", "met Jan on Thursday" is learned, and so is what is filed under `jan`.
+20. The page gives a name that everybody writes small a capital: "Dbt", "Npm". After that, "restarts dbt" is learned, unless one of its own memories has it small in its text. What is filed under `dbt` is held.

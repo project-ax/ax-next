@@ -1,4 +1,4 @@
-import { isPersonSubject, nameWords } from './audience.js';
+import { isPersonSubject } from './audience.js';
 import { isCalledBy, SMALL_WORDS } from './pages-names.js';
 import { isAgentSubject } from './self-report.js';
 import type { Hide, TwinCandidate } from './twins.js';
@@ -40,6 +40,7 @@ const TITLES: ReadonlySet<string> = new Set('dr mr mrs ms prof project saint st'
 const SHARED: ReadonlySet<string> = new Set(
   (
     'monday tuesday wednesday thursday friday saturday sunday ' +
+    'mondays tuesdays wednesdays thursdays fridays saturdays sundays ' +
     'january february march april may june july august september october november december ' +
     'mon tue tues wed weds thu thur thurs fri sat sun jan feb mar apr jun jul aug sep sept oct nov dec ' +
     'east el la las le los new north san santa south west'
@@ -48,7 +49,7 @@ const SHARED: ReadonlySet<string> = new Set(
 
 interface Word {
   word: string;
-  /** With its final "s": "Lucas" isn't "Luca". */
+  /** With its final "s": "Lucas" isn't "Luca". Never that of an owner. */
   full: string;
   /** Written as a name is. A script without capitals counts. */
   isBig: boolean;
@@ -57,6 +58,14 @@ interface Word {
   /** "Theo's". */
   isOwner: boolean;
 }
+
+/** Less its accents, and less what only says how to draw it. Vowel signs stay: without them "राम" is "रोम". */
+const folded = (written: string): string =>
+  written
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f\u0591-\u05c7\u064b-\u065f\u0670\p{Variation_Selector}\p{Me}]/gu, '')
+    .normalize('NFC');
 
 /**
  * The words of a text in order, the small ones too: less a final "s", and accents don't matter. Numbers stay as they
@@ -68,19 +77,24 @@ function wordsIn(text: string): Word[] {
     SMALL_WORDS.has(word) && written.length > 1 && written === written.toUpperCase() ? written : word;
   const inOneForm = (word: string): string =>
     SMALL_WORDS.has(word) || /\p{N}/u.test(word) ? word : word.replace(/(?<=\p{L}{2}[^s])s$/u, '');
-  return [...plain.matchAll(/([\p{L}\p{M}\p{N}]+)(['’]s(?![\p{L}\p{N}]))?/giu)].flatMap(([, written = '', owner]) =>
-    nameWords(written).map((word) => inFull(word, written)).map((full) => ({
+  return [...plain.matchAll(/([\p{L}\p{M}\p{N}]+)(['’]s(?![\p{L}\p{N}]))?/giu)].flatMap(([, written = '', owner]) => {
+    const full = inFull(folded(written), written);
+    // A mark alone is no word.
+    if (!/[\p{L}\p{N}]/u.test(full)) return [];
+    return {
       word: inOneForm(full),
       full,
       isBig: !/^(?!\p{Script=Georgian})\p{Ll}/u.test(written),
       hasCapital: /^[\p{Lu}\p{Lt}]/u.test(written),
       isOwner: owner !== undefined,
-    })),
-  );
+    };
+  });
 }
 
 const withoutS = (words: readonly Word[]): string[] => words.map(({ word }) => word);
 const plainWords = (text: string): string[] => withoutS(wordsIn(text));
+/** "Orbells" for "Orbell's": many write it so, and an address has to. */
+const withoutApostrophe = ({ full, isOwner }: Word): string => (isOwner ? `${full}s` : full);
 
 const isSomeone = (about: string): boolean => isPersonSubject(about) || isAgentSubject(about);
 
@@ -107,7 +121,7 @@ export function namesOf({ name, gone, stays, headings }: NamedThing): HeldName[]
   const others = headings.map(plainWords).filter((other) => !standsIn(withoutS(whole), other));
   const small = writtenSmall([...gone, ...stays]);
   const isAName = ({ word, full }: Word): boolean =>
-    /^\p{L}{2,}$/u.test(word) && !SHARED.has(full) && ![SMALL_WORDS, TITLES, small].some((words) => words.has(word));
+    /^(?:\p{L}\p{M}*){2,}$/u.test(word) && !SHARED.has(full) && ![SMALL_WORDS, TITLES, small].some((words) => words.has(word));
   const short = shortName(name, labels.map(plainWords));
   // An emoji has no word in it. And a label that says the name again and again would make every check slow.
   const hasFairLength = ({ length }: Word[]): boolean => length > 0 && length <= Math.min(2 * whole.length + 2, MOST_WORDS);
@@ -120,9 +134,14 @@ export function namesOf({ name, gone, stays, headings }: NamedThing): HeldName[]
   const ordinary = writtenSmall(gone);
   // "iPhone" and "k8s" never have a capital. Any other word at the start of a heading gets one (`withCapital`).
   if (whole.length === 1 && !whole[0]!.isBig) ordinary.add(whole[0]!.word);
-  const names = [whole, ...more].map((words) => {
-    const needsCapital = words.length === 1 && !ordinary.has(words[0]!.word);
-    return { words: needsCapital ? [words[0]!.full] : withoutS(words), needsCapital };
+  const names = [whole, ...more].flatMap((words) => {
+    const last = words[words.length - 1]!;
+    const needsCapital = words.length === 1 && !ordinary.has(last.word);
+    // The second of several words is for a text that runs them together: there only the last one can lose its "s".
+    const forms = needsCapital
+      ? [[last.full], [withoutApostrophe(last)]]
+      : [withoutS(words), [...words.slice(0, -1).map(withoutApostrophe), last.word]];
+    return forms.map((form) => ({ words: form, needsCapital }));
   });
   return [...new Map(names.map((one) => [one.words.join(' '), one])).values()];
 }
@@ -134,7 +153,7 @@ export function namesOf({ name, gone, stays, headings }: NamedThing): HeldName[]
 function shortName(name: string, labels: readonly string[][]): Word[] | undefined {
   const written = name.split(/\s+/).map(wordsIn).filter((some) => some.length > 0);
   const words = written.flat();
-  const at = TITLES.has(words[0]!.word) ? 1 : 0;
+  const at = TITLES.has(words[0]!.full) ? 1 : 0;
   const first = written[at];
   // "ORB-1184" and "Q3 plan" are codes.
   if (first === undefined || words.some(({ word }) => /\p{N}/u.test(word))) return undefined;

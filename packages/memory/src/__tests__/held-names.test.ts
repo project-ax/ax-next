@@ -23,7 +23,7 @@ describe('what a thing is called', () => {
   it.each<[string, Known, string[]]>([
     ['Harrowgate Foods', { gone: HARROWGATE }, ['harrowgate food', 'harrowgate (capital)']],
     ['Lantern project', { gone: ['lantern_project | due | in May'] }, ['lantern project', 'lantern (capital)']],
-    ["St Orrin's", { gone: ['st_orrins_hospice | uses | rotating PINs'] }, ['st orrin', 'orrin (capital)']],
+    ["St Orrin's", { gone: ['st_orrins_hospice | uses | rotating PINs'] }, ['st orrin', 'orrin (capital)', 'orrins (capital)']],
     // One of its memories is filed under the short form.
     ['Harrow deal', { gone: ['harrow | plan | a takeover'] }, ['harrow deal', 'harrow (capital)']],
     ['Porto offsite', { gone: ['porto_travel | booked | flights on Monday'] }, ['porto offsite', 'porto (capital)']],
@@ -40,15 +40,16 @@ describe('what a thing is called', () => {
     ['IT', {}, ['IT (capital)']],
     // Georgian letters count as small ones, and have no capitals.
     ['ოქრო', {}, ['ოქრო (capital)']],
+    ['राम परियोजना', { gone: ['राम | is | late'] }, ['राम परियोजना', 'राम (capital)']],
     // A code keeps its "s".
     ['AB1s rollout', {}, ['ab1s rollout']],
     // Whoever speaks is no name for it, and neither is a word that stands beside many names.
     ['User research', { gone: ['user | leads | the interviews'] }, ['user research']],
     ['Lantern project', { gone: ['project | due | in May'] }, ['lantern project', 'lantern (capital)']],
-    // "Mar" is a month.
-    ['Mars Foods', {}, ['mar food', 'mars (capital)']],
+    // "Mar" is a month. And run together, a word keeps its "s".
+    ['Mars Foods', {}, ['mar food', 'mars food', 'mars (capital)']],
     // Small words make a label longer than the name.
-    ['Leeds Bank', { gone: ['bank_of_leeds | opens | in May'] }, ['leed bank', 'bank of leed', 'leeds (capital)']],
+    ['Leeds Bank', { gone: ['bank_of_leeds | opens | in May'] }, ['leed bank', 'leeds bank', 'bank of leed', 'leeds (capital)']],
     // Twice as many words and two more, and no longer.
     ['Ab Cd', { gone: [`${'ab_cd_'.repeat(3)} | is | late`] }, ['ab cd', 'ab cd ab cd ab cd', 'ab (capital)']],
     ['Ab Cd', { gone: [`${'ab_cd_'.repeat(3)}ab | is | late`] }, ['ab cd', 'ab (capital)']],
@@ -65,6 +66,8 @@ describe('what a thing is called', () => {
     ['a day', {}, 'Friday Orbell'],
     ['a short day', {}, 'Sun Valley Solar'],
     ['a longer short day', {}, 'Thurs Club'],
+    ['days', {}, 'Mondays Book Club'],
+    ['a title in the plural', {}, 'Saints Rugby'],
     ['a word that begins many names', {}, 'New Leaf'],
     ['another opener', {}, 'South Harrow'],
     ['a small word', {}, 'The Harrow Trust'],
@@ -76,6 +79,7 @@ describe('what a thing is called', () => {
     ['a code', {}, 'ORB-1184'],
     ['a word, and a code', {}, 'Harrow Q3'],
     ['one letter', { gone: ['x | is | late'] }, 'X team'],
+    ['one letter and its vowel sign', { gone: ['की | is | late'] }, 'की दुकान'],
     ['a letter and a digit', { gone: ['q3 | is | late'] }, 'Q3 plan'],
     ['its label has the next word too', { gone: ['kitchen_renovation | starts | in May'] }, 'Kitchen renovation'],
     ['its own memories write it small', { gone: ['user:me | plans | a birthday party'] }, 'Birthday Party'],
@@ -83,7 +87,10 @@ describe('what a thing is called', () => {
     // 61 words, and a label of 91: one of these letters is several words.
     ['a label of more than 64 words', { gone: [`${'\uFDFA'.repeat(30)} | is | late`] }, '\uFDFA'.repeat(20)],
     ['a description', { gone: ['user:me | wrote | the three-year plan'] }, 'Three-year plan'],
-  ])('no short form: %s', (_why, known, name) => expect(named(name, known)).toHaveLength(1));
+  ])('no short form: %s', (_why, known, name) => {
+    const [whole, ...more] = named(name, known).map(({ words }) => words.length);
+    expect(more.filter((length) => length !== whole)).toEqual([]);
+  });
 
   // The last one has 181 words.
   it.each(['The', '—', '', '\uFDFA'.repeat(60)])('"%s" is no name', (name) => expect(named(name)).toEqual([]));
@@ -136,6 +143,17 @@ describe('whether a memory says it', () => {
     ['IT', 'user:me | asked | IT for a laptop', 'user:me | waits_for | the laptop from ＩＴ', true],
     ['iPhone', 'iphone | model | 15 Pro', 'user:me | sells | their iPhone', true],
     ['n8n', 'n8n | runs | the nightly sync', 'user:me | restarts | n8n on Mondays', true],
+    ['Lentils', 'user:me | cooks | lentils on Fridays', 'user:me | burned | the lentils', true],
+    // Many leave out the apostrophe, and an address has to.
+    ["Orbell's", "user:me | eats_at | Orbell's", 'user:me | ate | at Orbells', true],
+    ["Orbell's Bakery", "user:me | eats_at | Orbell's Bakery", 'user:me | reads | orbellsbakery.example', true],
+    ['Andreas Orbell', 'user:me | knows | Andreas Orbell', 'user:me | writes_to | andreasorbell@vexley.example', true],
+    // Accents don't matter, and neither does a mark that only says how to draw it. A vowel sign does.
+    ['José', 'user:me | knows | José', 'user:me | met | Jose', true],
+    ['Lot 1', 'user:me | bid_on | Lot 1', 'user:me | sold | Lot 1\uFE0F\u20E3', true],
+    ['राम', 'user:me | knows | राम', 'user:me | met | राम', true],
+    ['राम', 'user:me | knows | राम', 'user:me | visited | रोम', false],
+    ['パリ', 'user:me | visited | パリ', 'user:me | bought | ハリ', false],
     // Two people. The "s" of an owner is another one.
     ['Andreas', 'user:me | knows | Andreas', 'user:me | met | Andrea in Leeds', false],
     ['Andreas', 'user:me | knows | Andreas', 'user:me | likes | Andreas’s flat', true],
