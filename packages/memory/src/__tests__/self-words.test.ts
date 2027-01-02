@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { MEMORY_EXPORT_FLUSH_HOOK } from '../exporter.js';
 import { scanFacts } from '../facts-scan.js';
 import { OBSERVER_RUN_EVENT } from '../failure.js';
+import { withSubjectOfToday } from '../member-names.js';
 import { MEMORY_NOTE_TOOL_HOOK, PERSON_IN_SHARED_MESSAGE, TEAM_PERSON_KEY_MESSAGE } from '../note-tool.js';
 import { checkPrompt, type Reader } from '../pages-prompts.js';
 import { MEMORY_RECALL_RECEIPTS_HOOK } from '../recall-receipts.js';
@@ -56,7 +57,12 @@ const SELF_WORDS = [
   // Printed without what nobody sees in them, these two are the key `user:abc`.
   'user\u3164:abc',
   'user\ufe0f:abc',
+  // And these two where an underscore is shown as a space.
+  '_user:abc',
+  'user_:abc',
 ];
+/** Nothing a person can see: without a word for it, a page takes the memory for the reader's own. */
+const BLANK = ['\u200b', '\u3164\ufe0f', '_\u200b_'];
 /** Also a company, a country, a mine and a thing with "you" in its name. */
 const NAMES_OF_THINGS = ['we', 'us', 'mine', 'my', 'you_media', 'user_research', 'users'];
 
@@ -140,6 +146,28 @@ describe('a memory about "you", read by somebody else', () => {
     expect(name).toMatch(/^h-[0-9a-f]+\.md$/);
   });
 
+  it.each(BLANK)('a subject nobody can see (%j) reads "someone" as well', async (about) => {
+    const { h, files } = await agentWith([about]);
+    const alice = h.ctx({ userId: ALICE });
+    expect(await aboutTexts(h, alice)).toEqual(['someone']);
+    expect(await evidence(h, alice)).toEqual(['someone']);
+    expect(await block(h, alice)).toContain('- 2026-01-01 — someone likes: tea number 0 ');
+    const [name] = [...(await files())].find(([, text]) => text.startsWith('# someone\n'))!;
+    expect(name).toMatch(/^h-[0-9a-f]+\.md$/);
+    expect(withSubjectOfToday({ about, aboutText: about }, true)).toEqual({ about, aboutText: 'someone' });
+  });
+
+  it('a key with no id in it reads the same wherever it is shown', async () => {
+    const shared = await agentWith(['user:']);
+    const alice = shared.h.ctx({ userId: ALICE });
+    expect([await aboutTexts(shared.h, alice), await evidence(shared.h, alice)]).toEqual([['someone'], ['someone']]);
+    expect(await block(shared.h, alice)).toContain('— someone likes: tea number 0 ');
+
+    const { h } = await agentWith(['user:'], { agent: { visibility: 'personal' } }, ALICE);
+    expect([await aboutTexts(h, h.ctx()), await evidence(h, h.ctx())]).toEqual([['user:'], ['user:']]);
+    expect(await block(h, h.ctx())).toContain('— user: likes: tea number 0 ');
+  });
+
   it('and on a personal agent shared with other people', async () => {
     const { h } = await agentWith(['you'], { agent: { shared: true, members: new Set([BOB]) } });
     for (const userId of [ALICE, BOB]) {
@@ -209,6 +237,10 @@ describe('a memory about "you", read by somebody else', () => {
     const line = (reader: Reader): string => checkPrompt([row('a', 0, 'the_user | likes | tea')], reader).user;
     expect(line({ ...who, audience: 'shared' })).toContain('] 2026-12-01 someone: likes: tea');
     expect(line({ ...who, audience: 'own' })).toContain('] 2026-12-01 the user: likes: tea');
+    for (const about of BLANK) {
+      const { user } = checkPrompt([row('a', 0, `${about} | likes | tea`)], { ...who, audience: 'shared' });
+      expect(user).toContain('] 2026-12-01 someone: likes: tea');
+    }
   });
 
   it('a correction that leaves the shown words in has them taken off', async () => {

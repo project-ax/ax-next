@@ -1029,9 +1029,20 @@ const SELF_SUBJECTS = [
   // Somebody's key, once what nobody sees in it is gone.
   'user\u3164:abc',
   'user\ufe0f:abc',
+  // And once an underscore in it is shown as a space.
+  '_user:abc',
+  'user_:abc',
+  'me\ufe0f', // a mark that nobody sees is no accent
 ];
 /** Subjects that only look like one. A false match costs a fact, so these stay. */
 const NOT_PERSON_SUBJECTS = [
+  'user_id: 5',
+  'user_agent',
+  // An accent makes it another word: "mother" and "sesame" in Vietnamese, "in" in Icelandic.
+  'mẹ',
+  'mè',
+  'me\u0323',
+  'í',
   'users',
   'username',
   'user_research',

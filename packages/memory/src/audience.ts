@@ -280,14 +280,24 @@ export const SELF_WORDS: ReadonlySet<string> = new Set(['you', 'yourself', 'user
  * (`member-names.ts`). Not `we`, `us`, `my` or `mine`: a subject can be a
  * company, a country or a mine.
  *
- * Nor can anybody say whose key it is that only looks like one: `User:abc`, or
- * `user:abc` with a character in it that nobody sees. {@link isPersonSubject}
- * reads a subject as written, and what is shown is {@link asSeenOnOneLine}'s. A
- * key as memory writes them (`user:<id>`) isn't one of these: it has its label.
+ * Nor can anybody say whose key it is that only looks like one: `User:abc`,
+ * `_user:abc`, or `user:abc` with a character in it that nobody sees.
+ * {@link isPersonSubject} reads a subject as written, and what is shown is
+ * {@link subjectAsSeen}'s. A key as memory writes them (`user:<id>`) isn't one of
+ * these: it has its label.
  */
 export function readsAsSpeaker(about: string): boolean {
-  if (SELF_WORDS.has(nameWords(about).join(' '))) return true;
-  return !about.startsWith(`${SPEAKER_SUBJECT}:`) && isPersonSubject(asSeenOnOneLine(about));
+  const seen = subjectAsSeen(about);
+  const words = nameWords(about).join(' ');
+  // An accent on a word this short makes it another one: `mẹ` is a mother, in Vietnamese.
+  const otherWord = /^(i|me)$/.test(words) && /\p{M}/u.test(seen.normalize('NFD'));
+  if (SELF_WORDS.has(words) && !otherWord) return true;
+  return !about.startsWith(`${SPEAKER_SUBJECT}:`) && isPersonSubject(seen);
+}
+
+/** A subject as a person sees it: an underscore in one is shown as a space. */
+export function subjectAsSeen(about: string): string {
+  return asSeenOnOneLine(about.replace(/_/g, ' '));
 }
 
 /**

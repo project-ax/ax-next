@@ -94,22 +94,19 @@ function withoutHidden(text: string): string {
 
 /** As a person sees it, on one line. Not escaped, and not cut. */
 export function asSeenOnOneLine(raw: string): string {
-  // ⚠ The three flattening passes OVERLAP, on purpose, and a mutation run
-  // measured it: deleting the `LINE_BREAKS` pass ALONE reddens no test.
-  // JavaScript's `\s` already contains `\n`, `\r`, `\t`, `\v`, `\f`, U+2028 and
-  // U+2029, and `OTHER_CONTROLS` already contains NEL (U+0085) and the rest of
-  // C0/C1 — so every character that can start a line is covered twice.
+  // The order matters. Line breaks become a space first: U+2028 and U+2029 are
+  // also hidden characters, so they would be deleted after that, and the words
+  // on both sides would become one. The hidden ones go before the collapse: one
+  // between two spaces leaves two.
   //
-  // That redundancy is the point, and the surviving mutant is evidence for it
-  // rather than against it. `LINE_BREAKS` states the intent in a named constant
-  // a reviewer can check; the `\s+` collapse reads as a tidiness step someone
-  // could reasonably delete without thinking about security at all, and the
-  // block's most important structural guarantee should not rest on nobody ever
-  // doing that. What IS pinned is the composite BEHAVIOUR, by the
-  // "escapes <character>, which could otherwise start a line" table — removing
-  // any two of the three reddens seven cases.
-  //
-  // The hidden ones go before the collapse: one between two spaces leaves two.
+  // ⚠ For the other line breaks the three flattening passes OVERLAP, on
+  // purpose: `\s` has `\n`, `\r`, `\v` and `\f`, and `OTHER_CONTROLS` has NEL
+  // (U+0085). `LINE_BREAKS` states the intent in a named constant a reviewer can
+  // check; the `\s+` collapse reads as a tidiness step someone could reasonably
+  // delete without thinking about security at all, and the block's most
+  // important structural guarantee should not rest on nobody ever doing that.
+  // What IS pinned is the composite BEHAVIOUR, by the "escapes <character>,
+  // which could otherwise start a line" table.
   return withoutHidden(raw.replace(LINE_BREAKS, ' ').replace(OTHER_CONTROLS, ' '))
     .replace(/\s+/g, ' ')
     .trim();

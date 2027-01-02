@@ -85,6 +85,14 @@ describe('member names (TASK-1209)', () => {
       expect(memberName('Bob Smith')).toBe('Bob Smith');
     });
 
+    // Each is drawn as a space, so a name with one looks like the name with a space.
+    it.each(['\u2800', '\u3164', '\uffa0'])('a blank that is not a space (%j) is one in a name', (blank) => {
+      expect(memberName(`Bob${blank}Smith${blank}`)).toBe('Bob Smith');
+      expect(memberName(`the${blank}user`)).toBeUndefined();
+      expect(memberName(`a${blank}teammate`)).toBeUndefined();
+      expect(memberName(`Fern${blank}Li`, 'Fern Li')).toBeUndefined();
+    });
+
     it(`clamps a name to ${MEMBER_NAME_MAX} code units without splitting a surrogate pair`, () => {
       // 79 + 2 units: the cut at 80 would land inside the emoji, so it all goes.
       expect(memberName('a'.repeat(79) + '\u{1F600}')).toBe('a'.repeat(79));

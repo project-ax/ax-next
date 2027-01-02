@@ -138,7 +138,15 @@ import {
 import { replaceSurfaceRewriters } from '@ax/core/surface-text';
 
 import { AGENTS_RESOLVE_HOOK, type MemoryAccess } from './access.js';
-import { isPersonSubject, nameWords, readsAsSpeaker, recallAudienceScope, recallFacts, SELF_WORDS } from './audience.js';
+import {
+  isPersonSubject,
+  nameWords,
+  readsAsSpeaker,
+  recallAudienceScope,
+  recallFacts,
+  SELF_WORDS,
+  subjectAsSeen,
+} from './audience.js';
 import { PLUGIN_NAME } from './plugin-name.js';
 import { asSeenOnOneLine } from './render.js';
 import { isAgentSubject } from './self-report.js';
@@ -178,9 +186,13 @@ export function readsOthersMemory(
   return access.visibility === 'team' || isOutsiderTurn(ctx);
 }
 
-/** A subject as it is stored, unless it would read as the person talking, or as a key: then {@link SOMEONE_TEXT}. */
+/**
+ * A subject as it is stored, unless it would read as the person talking, or as
+ * a key: then {@link SOMEONE_TEXT}. So does one that nobody can see: a memory
+ * without a subject reads as the reader's own.
+ */
 export function storedSubject(about: string, ofOthers: boolean): string {
-  return ofOthers && readsAsSpeaker(about) ? SOMEONE_TEXT : about;
+  return ofOthers && (readsAsSpeaker(about) || subjectAsSeen(about) === '') ? SOMEONE_TEXT : about;
 }
 
 /**
@@ -189,13 +201,13 @@ export function storedSubject(about: string, ofOthers: boolean): string {
  */
 export function subjectText(about: string, ownSubject: string | undefined, ofOthers: boolean): string {
   if (ownSubject !== undefined && about === ownSubject) return 'you';
-  if (about.startsWith(`${SPEAKER_SUBJECT}:`)) return TEAMMATE_TEXT;
+  if (memberKeyId(about) !== undefined) return TEAMMATE_TEXT;
   return storedSubject(about, ofOthers).replace(/_/g, ' ');
 }
 
 /** What a chat keeps of a memory has the subject's words from that day, when `you` was still one of them. */
 export function withSubjectOfToday<T extends { about: string; aboutText?: string }>(kept: T, ofOthers: boolean): T {
-  return ofOthers && readsAsSpeaker(kept.about) ? { ...kept, aboutText: SOMEONE_TEXT } : kept;
+  return storedSubject(kept.about, ofOthers) === kept.about ? kept : { ...kept, aboutText: SOMEONE_TEXT };
 }
 
 /**
@@ -296,9 +308,16 @@ export function memberName(raw: unknown, agentName?: string): string | undefined
   return name;
 }
 
-/** A display name as memory shows it: cleaned onto one line, then clamped (see the file header). */
+/** Braille's space and the Hangul fillers. None is a space to `\s`, and all are drawn as one. */
+const BLANKS = /[\u2800\u3164\uFFA0]/g;
+
+/**
+ * A display name as memory shows it: cleaned onto one line, then clamped (see
+ * the file header). What looks like a space becomes one, so that the name
+ * compared is the name shown.
+ */
 function asShown(raw: string): string {
-  const flat = toWellFormedText(replaceSurfaceRewriters(raw)).replace(/\s+/g, ' ').trim();
+  const flat = toWellFormedText(replaceSurfaceRewriters(raw)).replace(BLANKS, ' ').replace(/\s+/g, ' ').trim();
   return clampCodeUnits(flat, MEMBER_NAME_MAX).trimEnd();
 }
 
@@ -361,8 +380,8 @@ function readsAsAgentName(key: string, agentName: string): boolean {
  *   (Slack included). A check across every member needs a list of them:
  *   `teams:list-members` gives one only to admins, and no hook lists the
  *   people a personal agent is shared with. Follow-up.
- * - Homoglyph and invisible variants of a name (a Cyrillic `а` for a Latin
- *   `a`) pass {@link nameWords}, so they don't collide.
+ * - Homoglyph variants of a name (a Cyrillic `а` for a Latin `a`) pass
+ *   {@link nameWords}, so they don't collide. Invisible ones do collide.
  * - A lookup that fails, the caller's own included, leaves that one name out
  *   of the check for this answer (each id is its own question).
  * - Someone an `everyone` agent admits who has never spoken to it reads
