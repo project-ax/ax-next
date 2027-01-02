@@ -4,7 +4,7 @@
 
 **Goal:** After "Forget all of X" on the Memory page, the agent notes nothing new that names X, until it asked and the person said yes, or until an Undo.
 
-**Architecture:** Each press leaves one stored record: the ids it forgot, and the thing's names as keyed hashes, made with the key that the notes of erased memories already have. The pass after a chat, `memory_note` and `memory_fix` ask these records before they write. An Undo, "Remember again" and a yes to the agent's question delete them. All of it is inside `@ax/memory`; the page only gets another sentence.
+**Architecture:** Each press leaves one stored record: the ids it forgot, and the thing's names as keyed hashes, made with the key that the notes of erased memories already have. The pass after a chat, `memory_note` and `memory_fix` ask these records before they write. An Undo, right away or later under "Recently forgotten", and a yes to the agent's question delete them. All of it is inside `@ax/memory`; the page only gets another sentence.
 
 **Tech Stack:** TypeScript, the hook bus, HMAC from `node:crypto`, vitest, React with `@project-ax/ui`.
 
@@ -155,8 +155,8 @@ This is the fix for finding D. Its first test is the one that would have caught 
 - Produces: `heedForgets(forgets, allRows, holds: () => Promise<Holds | undefined>)`. Its `savable` takes `S extends TwinCandidate`.
 
 **Decided:**
-- **The button.** Work out the names from the rows and headings the handler has already read. `hold(...)` with the thing's own ids, before the first row is forgotten. If nothing of the thing was left to forget, take it back: no Undo could. If a later step throws, read the memories again and take it back only when none of the thing's own is closed. When they can't be read, keep it: "Remember again" on any of the lines lets go of it.
-- **Undo and "Remember again".** In `memory:unforget`, `liftForRows` with the same ids that are reinstated, and **before** they are. The other way round, a failure would leave the memories back and their name still held, and nothing would say why nothing new is noted.
+- **The button.** Work out the names from the rows and headings the handler has already read. `hold(...)` with the thing's own ids, before the first row is forgotten. If nothing of the thing was left to forget, take it back: no Undo could. If a later step throws, read the memories again and take it back only when none of the thing's own is closed. When they can't be read, keep it: Undo on any of its lines under "Recently forgotten" lets go of it.
+- **Undo, right away and under "Recently forgotten".** In `memory:unforget`, `liftForRows` with the same ids that are reinstated, and **before** they are. The other way round, a failure would leave the memories back and their name still held, and nothing would say why nothing new is noted.
 - **The pass.** `savable` is the last check before the write and fails closed. It drops what is over a held name, then does what it did. A Forget in the same chat still gives `undefined` first. Dropped facts count in the existing `retracted` of `memory_observer_run`.
 - `readable` asks for the held names too, and ignores the answer. When the key can't be opened no pass can save, so none should pay for a model call.
 - Sorting the pages needs nothing. `memory:remember` and `memory:correct` carry a person's own words: they aren't checked and lift nothing.
@@ -262,7 +262,7 @@ export function memoryThingForgotten(agentName: string, name: string): string;
 - In `leaves nothing of a deleted agent, and everything of another` (3288; `kinds` is at 3315): store one `memory:held:<agent id>:x` for each of the two agents and add `'memory:held:'` to `kinds`.
 
 **The runbook:**
-- After "An Undo during a sweep wins…", a new section "After "Forget all of"": "When someone presses "Forget all of" on the Memory page, the agent also stops noting anything new that mentions that thing. We look for its name and its short form ("Harrowgate" for "Harrowgate Foods") in the whole memory. What doesn't say the name is still learned, for instance a note about a contact there. What a person types on the page is always saved. It ends with Undo, with "Remember again", or when the agent asks and the person says yes. The 30 days don't end it."
+- After "An Undo during a sweep wins…", a new section "After "Forget all of"": "When someone presses "Forget all of" on the Memory page, the agent also stops noting anything new that mentions that thing. We look for its name and its short form ("Harrowgate" for "Harrowgate Foods") in the whole memory. What doesn't say the name is still learned, for instance a note about a contact there. What a person types on the page is always saved. It ends with Undo, right after the press or later under "Recently forgotten" on the Memory page, or when the agent asks and the person says yes. The 30 days don't end it."
 - "Deleting an agent removes its notes" also names the names it holds back. Row `deleted-notes` also lists `memory:held:<agent id>:`.
 - "What stays" gets "**Names that are held back.** Keyed hashes of them, and the ids of the memories that went. Not the names themselves." "Could still guess common words" becomes "common words and names".
 - "If `AX_CREDENTIALS_KEY` is lost or changed": an agent that holds names back stops learning after a chat until the key is there again, and then goes on where it stopped; "Forget all of" fails and forgets nothing. "Forgetting" in "What a person asks for still works" becomes "“Forget this”". If the old key is gone for good, delete the values under `memory:held:` as well.
