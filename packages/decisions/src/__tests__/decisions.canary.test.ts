@@ -34,6 +34,7 @@ import {
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
 import pg from 'pg';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { STRANDED_REPLAY_TIMEOUT_MS } from '../expiry.js';
 import { UNDO_WINDOW_MS } from '../machine.js';
 import {
   ABANDONED_RECEIPT,
@@ -84,8 +85,9 @@ async function boot(
    * it needs a way to be reproduced.
    */
   queue: { throws?: string } = {},
-): Promise<TestHarness & { delivered: DeliveredEntry[] }> {
+): Promise<TestHarness & { delivered: DeliveredEntry[]; stopAdmission: () => void }> {
   const delivered: DeliveredEntry[] = [];
+  const plugin = createDecisionsPlugin({ sweepIntervalMs: 0, ...decisions });
   const h = await createTestHarness({
     // AW-6. Two stand-ins for plugins @ax/decisions reaches through
     // `optionalCalls`. Nothing about attendance is injected any more — the
@@ -137,11 +139,12 @@ async function boot(
       // decisions must be able to see tool-policy's hook, and its subscriber
       // must run after anything that can deny outright.
       createToolPolicyPlugin(policy),
-      createDecisionsPlugin({ sweepIntervalMs: 0, ...decisions }),
+      plugin,
     ],
   });
   harnesses.push(h);
-  return Object.assign(h, { delivered });
+  // What the kernel calls on every plugin before it shuts any of them down.
+  return Object.assign(h, { delivered, stopAdmission: () => void plugin.stopAdmission?.() });
 }
 
 /** What the stub conversations store holds for one conversation. */
@@ -4213,13 +4216,162 @@ describe('decisions canary — approved connector calls run on the host (TASK-10
     });
   });
 
+  describe('several calls come due together', () => {
+    /** A `connectors:call-tool` whose FIRST call stays out until `answer()`. */
+    function firstCallHangs(h: TestHarness): { calls: ConnectorCallSeen[]; answer: () => void } {
+      const calls: ConnectorCallSeen[] = [];
+      let answer: () => void = () => {};
+      const answered = new Promise<void>((resolve) => {
+        answer = resolve;
+      });
+      h.bus.registerService<unknown, unknown>(
+        'connectors:call-tool',
+        '@ax/decisions/test/first-hangs',
+        async (ctx, input) => {
+          calls.push({ ctx, input });
+          if (calls.length === 1) await answered;
+          return { outcome: 'succeeded' };
+        },
+      );
+      return { calls, answer: () => answer() };
+    }
+
+    /** Two approved calls, the first due a second before the second. */
+    async function approveTwo(
+      h: TestHarness,
+      clock: ReturnType<typeof movableClock>,
+    ): Promise<[string, string]> {
+      const first = await holdAndId(h, routineCtx(h), CONNECTOR_CALL);
+      await approve(h, userCtx(h), first, SHOWN);
+      clock.advance(1_000);
+      const second = await holdAndId(h, routineCtx(h), {
+        ...CONNECTOR_CALL,
+        id: 'c-conn-second',
+        input: { body: 'the second one' },
+      });
+      await approve(h, userCtx(h), second, SHOWN);
+      return [first, second];
+    }
+
+    /** Anything still on its way out when a case ends would hold the close. */
+    const abandon: Array<() => void> = [];
+    afterEach(() => {
+      while (abandon.length > 0) abandon.pop()!();
+    });
+
+    it('one behind a hung call is not claimed, never reads "cannot tell", and is sent once', async () => {
+      const { h, clock } = await bootWithClock();
+      const connector = firstCallHangs(h);
+      abandon.push(connector.answer);
+      const [hung, waiting] = await approveTwo(h, clock);
+      clock.pastWindow();
+
+      const pass = sweepNow(h);
+      await vi.waitFor(() => expect(connector.calls).toHaveLength(1));
+      expect(await readDecision(h, userCtx(h), waiting)).toMatchObject({
+        replayClaimedAt: null,
+        status: 'executed',
+      });
+
+      // Past the mark. The next pass gives up the hung one only, and sends the
+      // other for the first time.
+      clock.advance(STRANDED_REPLAY_TIMEOUT_MS + 60_000);
+      expect(await sweepNow(h)).toMatchObject({ reclaimed: 1, replayed: 1 });
+      expect((await readDecision(h, userCtx(h), hung)).status).toBe('failed');
+
+      connector.answer();
+      await pass;
+      expect(connector.calls).toHaveLength(2);
+      const row = await readDecision(h, userCtx(h), waiting);
+      expect(row).toMatchObject({ status: 'executed', replayAbandonedAt: null });
+      expect(row.replayedAt).toBe(clock.now().toISOString());
+    });
+
+    it('a host that shuts down waits for the call under way, starts no other, and leaves that one to the next host', async () => {
+      const { h, clock } = await bootWithClock();
+      const connector = firstCallHangs(h);
+      abandon.push(connector.answer);
+      const [out, waiting] = await approveTwo(h, clock);
+      clock.pastWindow();
+      const pass = sweepNow(h);
+      await vi.waitFor(() => expect(connector.calls).toHaveLength(1));
+
+      let closed = false;
+      const closing = harnesses
+        .pop()!
+        .close()
+        .then(() => {
+          closed = true;
+        });
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(closed).toBe(false);
+
+      connector.answer();
+      await closing;
+      await pass;
+      expect(connector.calls).toHaveLength(1);
+
+      const next = await boot({ now: clock.now });
+      const later = recordConnectorCalls(next);
+      // The outcome was written before the database went away…
+      const first = await readDecision(next, userCtx(next), out);
+      expect(first).toMatchObject({ status: 'executed', replayAbandonedAt: null });
+      expect(first.replayedAt).not.toBeNull();
+      // …and the other is simply still due.
+      expect((await sweepNow(next)).replayed).toBe(1);
+      expect(later.calls).toHaveLength(1);
+      expect(later.calls[0]!.input).toMatchObject({ input: { body: 'the second one' } });
+      expect((await readDecision(next, userCtx(next), waiting)).replayedAt).not.toBeNull();
+    });
+
+    it('shutdown waits only so long for a call that does not answer', async () => {
+      const clock = movableClock();
+      const h = await boot({ now: clock.now, shutdownWaitMs: 50 });
+      const connector = firstCallHangs(h);
+      abandon.push(connector.answer);
+      const id = await holdAndId(h, routineCtx(h), CONNECTOR_CALL);
+      await approve(h, userCtx(h), id, SHOWN);
+      clock.pastWindow();
+      const pass = sweepNow(h).catch(() => {});
+      await vi.waitFor(() => expect(connector.calls).toHaveLength(1));
+
+      const errors: unknown[] = [];
+      await harnesses.pop()!.close({ timeoutMs: 5_000, onError: (_name, err) => errors.push(err) });
+      // It came back by itself, not because the kernel gave up on it.
+      expect(errors).toEqual([]);
+
+      connector.answer();
+      await pass;
+    });
+
+    it('once the host begins to stop, before any plugin shuts down, nothing new goes out', async () => {
+      const clock = movableClock();
+      const h = await boot({ now: clock.now, sweepIntervalMs: 20, deliveryNudgeMs: 20 });
+      const connector = recordConnectorCalls(h);
+      const id = await holdAndId(h, routineCtx(h), CONNECTOR_CALL);
+      await approve(h, userCtx(h), id, SHOWN);
+
+      h.stopAdmission();
+      clock.pastWindow();
+      expect((await sweepNow(h)).replayed).toBe(0);
+      await new Promise((resolve) => setTimeout(resolve, 200));
+
+      expect(connector.calls).toEqual([]);
+      expect(await readDecision(h, userCtx(h), id)).toMatchObject({
+        status: 'executed',
+        replayClaimedAt: null,
+      });
+    });
+  });
+
   describe('a connector flight stranded by a crash', () => {
     const T_CRASH = new Date('2026-08-21T09:00:00.000Z');
     const T_RECOVERED = new Date(T_CRASH.getTime() + 60 * 60_000);
 
     it('is given up, never re-sent', async () => {
       let at = T_CRASH;
-      const dead = await boot({ now: () => at });
+      // A crash waits for nothing.
+      const dead = await boot({ now: () => at, shutdownWaitMs: 0 });
       const sent: unknown[] = [];
       // Takes the call and NEVER answers: what a crashed process leaves behind.
       dead.bus.registerService<unknown, unknown>(

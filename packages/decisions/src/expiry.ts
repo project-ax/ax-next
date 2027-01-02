@@ -58,7 +58,9 @@ export const DEFAULT_RECLAIM_BATCH = 25;
  * so this bound does not hold for it. The reclaim stays safe all the same,
  * for the reason in the next paragraph.) A connector replay (TASK-1046) is two
  * calls in a row, `tool-policy:evaluate` and then `connectors:call-tool`, and
- * the second bounds itself at 45 s, well inside the same ceiling. So a live flight cannot
+ * the second bounds itself at 45 s, well inside the same ceiling. And a flight
+ * starts right before its own call, never while the row still waits behind
+ * another one (`runDueReplays` claims one row at a time). So a live flight cannot
  * outlast about 240 s (two calls at the ceiling) plus the store writes around
  * it, in this process or in any other replica: they all run the same bus with
  * the same ceiling. Fifteen minutes is that bound with several times its
@@ -135,27 +137,43 @@ export async function reclaimStrandedReplays(args: {
   return reclaimed.length;
 }
 
-/**
- * Claim and run every deferred replay whose undo window has closed.
- *
- * The claim clears `replay_due_at` in the same statement that returns the row,
- * so a second replica sweeping concurrently gets an empty list rather than a
- * duplicate send. Each replay is settled independently: one failing tool must
- * not strand the rest of the batch.
- */
-export async function runDueReplays(args: {
+/** What both passes below take. */
+interface DuePass {
   store: DecisionStore;
   bus: HookBus;
-  now: Date;
+  /** Read again for every row: a pass can last minutes, and each row's times are its own. */
+  now: () => Date;
   limit?: number | undefined;
-  /** Logging context. The REPLAY itself always runs under the decision's own. */
+  /** True once the host is shutting down: the pass takes on no further row. */
+  stopping?: (() => boolean) | undefined;
+  /** Logging context. Every call for a row runs under the decision's own. */
   logCtx: AgentContext;
-}): Promise<number> {
+}
+
+/**
+ * Run every deferred replay whose undo window has closed, oldest first, up to
+ * `limit`. Returns how many ran.
+ *
+ * ONE ROW AT A TIME, each claimed right before its own call. Claiming them
+ * together started the stranded-flight clock of rows still waiting their turn,
+ * so a slow call ahead could get one marked "we can't tell whether it went
+ * through" and then sent. A row nobody has claimed is simply still due: another
+ * pass, or the next host, sends it.
+ *
+ * The claim clears `replay_due_at` in the same statement that returns the row,
+ * so a second replica sweeping concurrently gets nothing rather than a
+ * duplicate send. Losing that race ends this pass early; what is left is picked
+ * up by the winner or by the next one. Each replay is settled independently:
+ * one failing tool must not strand the rest.
+ */
+export async function runDueReplays(args: DuePass): Promise<number> {
   const { store, bus, now, logCtx } = args;
-  const due = await store.claimDueReplays(now.toISOString(), args.limit ?? DEFAULT_REPLAY_BATCH);
+  const limit = args.limit ?? DEFAULT_REPLAY_BATCH;
 
   let ran = 0;
-  for (const decision of due) {
+  for (let taken = 0; taken < limit && args.stopping?.() !== true; taken += 1) {
+    const [decision] = await store.claimDueReplays(now().toISOString(), 1);
+    if (decision === undefined) break;
     try {
       // A ctx built for the DECISION's owner and agent, never the sweep's.
       await settleReplay({
@@ -163,7 +181,7 @@ export async function runDueReplays(args: {
         bus,
         ctx: replayContext(decision),
         decision,
-        now: () => now,
+        now,
       });
       ran += 1;
     } catch (err) {
@@ -209,24 +227,20 @@ export async function runDueReplays(args: {
  * rows held during a task run, and the agent's next turn in the thread
  * re-issues this one and cashes the yes once.
  *
- * Each row is settled independently: one failing delivery must not strand the
- * rest of the batch.
+ * One row at a time and settled independently, as in `runDueReplays`: a claimed
+ * hand-over is never retried, so a host that stops must not be holding any it
+ * has not made, and the flight above must carry the time it was taken.
  */
-export async function runDueDeliveries(args: {
-  store: DecisionStore;
-  bus: HookBus;
-  now: Date;
-  limit?: number | undefined;
-  /** Logging context. Every bus call runs under the decision's own. */
-  logCtx: AgentContext;
-}): Promise<number> {
+export async function runDueDeliveries(args: DuePass): Promise<number> {
   const { store, bus, now, logCtx } = args;
-  const due = await store.claimDueDeliveries(
-    now.toISOString(),
-    args.limit ?? DEFAULT_DELIVERY_BATCH,
-  );
+  const limit = args.limit ?? DEFAULT_DELIVERY_BATCH;
 
-  for (const { decision, continuationReqId } of due) {
+  let claimed = 0;
+  while (claimed < limit && args.stopping?.() !== true) {
+    const [due] = await store.claimDueDeliveries(now().toISOString(), 1);
+    if (due === undefined) break;
+    claimed += 1;
+    const { decision, continuationReqId } = due;
     try {
       const delivery = await deliverResolution({
         bus,
@@ -253,7 +267,7 @@ export async function runDueDeliveries(args: {
       });
       let flight: Decision = decision;
       if (hostExecutorFor(bus, decision) !== null) {
-        const taken = await store.claimReplayFlight(decision.id, now.toISOString());
+        const taken = await store.claimReplayFlight(decision.id, now().toISOString());
         if (taken === null) {
           logCtx.logger.warn('decision_replay_flight_lost', {
             plugin: PLUGIN_NAME,
@@ -268,7 +282,7 @@ export async function runDueDeliveries(args: {
         bus,
         ctx: replayContext(flight),
         decision: flight,
-        now: () => now,
+        now,
       });
     } catch (err) {
       // `deliverResolution` and `settleReplay` are both total, so reaching here
@@ -282,5 +296,5 @@ export async function runDueDeliveries(args: {
       });
     }
   }
-  return due.length;
+  return claimed;
 }

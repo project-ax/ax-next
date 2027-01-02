@@ -134,7 +134,7 @@ describe('runDueReplays', () => {
     });
     store.rows.set(due.id, due);
 
-    const ran = await runDueReplays({ store, bus, now: NOW, logCtx });
+    const ran = await runDueReplays({ store, bus, now: () => NOW, logCtx });
 
     expect(ran).toBe(1);
     expect(received).toHaveLength(1);
@@ -158,7 +158,7 @@ describe('runDueReplays', () => {
     });
     store.rows.set(notYet.id, notYet);
 
-    const ran = await runDueReplays({ store, bus, now: NOW, logCtx });
+    const ran = await runDueReplays({ store, bus, now: () => NOW, logCtx });
 
     expect(ran).toBe(0);
     expect(calls).toBe(0);
@@ -180,8 +180,8 @@ describe('runDueReplays', () => {
     });
     store.rows.set(due.id, due);
 
-    const first = await runDueReplays({ store, bus, now: NOW, logCtx });
-    const second = await runDueReplays({ store, bus, now: NOW, logCtx });
+    const first = await runDueReplays({ store, bus, now: () => NOW, logCtx });
+    const second = await runDueReplays({ store, bus, now: () => NOW, logCtx });
 
     expect(first).toBe(1);
     expect(second).toBe(0);
@@ -207,7 +207,7 @@ describe('runDueReplays', () => {
       );
     }
 
-    const ran = await runDueReplays({ store, bus, now: NOW, limit: 2, logCtx });
+    const ran = await runDueReplays({ store, bus, now: () => NOW, limit: 2, logCtx });
 
     expect(ran).toBe(2);
     expect(calls).toBe(2);
@@ -222,7 +222,7 @@ describe('runDueReplays', () => {
     });
     const store = createFakeStore();
 
-    const ran = await runDueReplays({ store, bus, now: NOW, logCtx });
+    const ran = await runDueReplays({ store, bus, now: () => NOW, logCtx });
 
     expect(ran).toBe(0);
     expect(calls).toBe(0);
@@ -283,6 +283,129 @@ describe('reclaimStrandedReplays', () => {
     await reclaimStrandedReplays({ store, now: NOW, logCtx });
     expect(store.rows.get('dec_stranded')!.replayedAt).toBeNull();
     expect(store.rows.get('dec_stranded')!.consumedAt).toBeNull();
+  });
+});
+
+/**
+ * A pass takes one due row, settles it, and only then takes the next. Taking
+ * the whole batch first started every row's clock at once: a row waiting behind
+ * a slow call could be given up on, receipt and all, and then be sent.
+ */
+describe('a pass takes its rows one at a time', () => {
+  const MIN = 60 * ONE_SEC;
+  const at = (ms: number): string => new Date(NOW.getTime() + ms).toISOString();
+
+  it('a due call waiting behind a hung one is not claimed, is never given up on, and is sent once', async () => {
+    const store = createFakeStore();
+    for (const [id, dueAgo] of [['dec_hung', 2], ['dec_next', 1]] as const) {
+      store.rows.set(
+        id,
+        base({ id, status: 'executed', replayDueAt: at(-dueAgo * ONE_SEC), call: { ...CALL, id } }),
+      );
+    }
+    const bus = new HookBus();
+    let clock = NOW;
+    let waiting: Decision | undefined;
+    let givenUp: number | undefined;
+    const sent: string[] = [];
+    bus.registerService('tool:execute:request_connector', 'test', async (_ctx, input) => {
+      const id = (input as ToolCall).id;
+      sent.push(id);
+      if (id !== 'dec_hung') return { ok: true };
+      // The mark passes while this one is out, and the sweep gives it up.
+      clock = new Date(NOW.getTime() + STRANDED_REPLAY_TIMEOUT_MS + MIN);
+      waiting = store.rows.get('dec_next');
+      givenUp = await reclaimStrandedReplays({ store, now: clock, logCtx });
+      return { ok: true };
+    });
+
+    expect(await runDueReplays({ store, bus, now: () => clock, logCtx })).toBe(2);
+
+    expect(waiting).toMatchObject({ status: 'executed', replayClaimedAt: null });
+    expect(givenUp).toBe(1);
+    expect(sent).toEqual(['dec_hung', 'dec_next']);
+    // Its flight and its receipt carry the time it was really sent.
+    expect(store.rows.get('dec_next')).toMatchObject({
+      status: 'executed',
+      replayClaimedAt: clock.toISOString(),
+      replayedAt: clock.toISOString(),
+      replayAbandonedAt: null,
+    });
+  });
+
+  it('a hand-over that falls back to the host takes its flight when it is made, not when the pass began', async () => {
+    const store = createFakeStore();
+    for (const [id, dueAgo] of [['dec_hung', 2], ['dec_next', 1]] as const) {
+      store.rows.set(
+        id,
+        base({
+          id,
+          status: 'executed',
+          attendance: 'attended',
+          deliveryDueAt: at(-dueAgo * ONE_SEC),
+          call: { ...CALL, id },
+        }),
+      );
+    }
+    const bus = new HookBus();
+    let clock = NOW;
+    let waiting: Decision | undefined;
+    let givenUp: number | undefined;
+    const sent: string[] = [];
+    // No `session:queue-work` on this bus: both hand-overs reach nobody.
+    bus.registerService('tool:execute:request_connector', 'test', async (_ctx, input) => {
+      const id = (input as ToolCall).id;
+      sent.push(id);
+      if (id === 'dec_hung') {
+        waiting = store.rows.get('dec_next');
+        clock = new Date(NOW.getTime() + STRANDED_REPLAY_TIMEOUT_MS + MIN);
+      } else {
+        givenUp = await reclaimStrandedReplays({ store, now: clock, logCtx });
+      }
+      return { ok: true };
+    });
+
+    expect(await runDueDeliveries({ store, bus, now: () => clock, logCtx })).toBe(2);
+
+    expect(waiting).toMatchObject({ deliveryDueAt: at(-ONE_SEC), deliveredAt: null });
+    // A flight taken a moment ago is nobody's to give up on.
+    expect(givenUp).toBe(0);
+    expect(sent).toEqual(['dec_hung', 'dec_next']);
+    expect(store.rows.get('dec_next')).toMatchObject({
+      status: 'executed',
+      replayedAt: clock.toISOString(),
+      replayAbandonedAt: null,
+    });
+  });
+
+  it.each(['replays', 'deliveries'] as const)('a stopping host takes on no further %s, and leaves them due', async (kind) => {
+    const store = createFakeStore();
+    for (const id of ['dec_1', 'dec_2']) {
+      store.rows.set(
+        id,
+        base({
+          id,
+          status: 'executed',
+          ...(kind === 'replays' ? { replayDueAt: at(-ONE_SEC) } : { deliveryDueAt: at(-ONE_SEC) }),
+          call: { ...CALL, id },
+        }),
+      );
+    }
+    const before = store.rows.get('dec_2');
+    const bus = new HookBus();
+    const sent: string[] = [];
+    bus.registerService('tool:execute:request_connector', 'test', async (_ctx, input) => {
+      sent.push((input as ToolCall).id);
+      return { ok: true };
+    });
+    const run = kind === 'replays' ? runDueReplays : runDueDeliveries;
+
+    expect(
+      await run({ store, bus, now: () => NOW, logCtx, stopping: () => sent.length > 0 }),
+    ).toBe(1);
+
+    expect(sent).toEqual(['dec_1']);
+    expect(store.rows.get('dec_2')).toEqual(before);
   });
 });
 
@@ -369,7 +492,7 @@ describe('the sweep and approved connector calls (TASK-1046)', () => {
     const { bus, calls, policyCtx } = connectorHost(store);
 
     // No `session:queue-work` on this bus: the hand-over reaches nobody.
-    expect(await runDueDeliveries({ store, bus, now: NOW, logCtx })).toBe(1);
+    expect(await runDueDeliveries({ store, bus, now: () => NOW, logCtx })).toBe(1);
 
     expect(calls).toEqual([]);
     expect(policyCtx).toEqual([]);
@@ -403,7 +526,7 @@ describe('the sweep and approved connector calls (TASK-1046)', () => {
     );
     const { bus, calls, policyCtx } = connectorHost(store);
 
-    expect(await runDueReplays({ store, bus, now: NOW, logCtx })).toBe(1);
+    expect(await runDueReplays({ store, bus, now: () => NOW, logCtx })).toBe(1);
 
     expect(calls).toEqual([{ ctx: DECISION_CTX, payload: SENT, flight: NOW.toISOString() }]);
     expect(policyCtx).toEqual([DECISION_CTX]);
@@ -430,8 +553,8 @@ describe('the sweep and approved connector calls (TASK-1046)', () => {
     store.rows.set(parked.id, parked);
     const { bus, calls } = connectorHost(store);
 
-    await runDueReplays({ store, bus, now: NOW, logCtx });
-    await runDueDeliveries({ store, bus, now: NOW, logCtx });
+    await runDueReplays({ store, bus, now: () => NOW, logCtx });
+    await runDueDeliveries({ store, bus, now: () => NOW, logCtx });
     await reclaimStrandedReplays({ store, now: NOW, logCtx });
 
     expect(calls).toEqual([]);

@@ -108,6 +108,16 @@ export const DEFAULT_SWEEP_INTERVAL_MS = 5_000;
 export const NUDGE_MARGIN_MS = 250;
 
 /**
+ * How long a shutdown waits for a call that is already on its way out, so its
+ * outcome is written down rather than found stranded by the next host. Just
+ * under the 10 s the kernel gives each plugin before it moves on and closes the
+ * database; the pod's own grace period (30 s) covers all of them together. A
+ * call may take longer than this. That one reads "we can't tell", as after a
+ * crash.
+ */
+export const DEFAULT_SHUTDOWN_WAIT_MS = 9_000;
+
+/**
  * The receipt page size, and its ceiling.
  *
  * The caller asks and we decide — a page size that arrives from a query string
@@ -147,6 +157,8 @@ export interface DecisionsPluginOptions {
    * real seconds. Only armed when the interval sweep is (`sweepIntervalMs > 0`).
    */
   deliveryNudgeMs?: number;
+  /** How long `shutdown` waits for passes under way. Tests only. */
+  shutdownWaitMs?: number;
 }
 
 /**
@@ -203,6 +215,7 @@ export function createDecisionsPlugin(opts?: DecisionsPluginOptions): Plugin {
   const ttlMs = opts?.ttlMs ?? DEFAULT_DECISION_TTL_MS;
   const sweepIntervalMs = opts?.sweepIntervalMs ?? DEFAULT_SWEEP_INTERVAL_MS;
   const deliveryNudgeMs = opts?.deliveryNudgeMs ?? UNDO_WINDOW_MS + NUDGE_MARGIN_MS;
+  const shutdownWaitMs = opts?.shutdownWaitMs ?? DEFAULT_SHUTDOWN_WAIT_MS;
   let store: DecisionStore | undefined;
   let busRef: { unsubscribe(hook: string, plugin: string): number } | null = null;
   let sweepTimer: ReturnType<typeof setInterval> | null = null;
@@ -216,6 +229,26 @@ export function createDecisionsPlugin(opts?: DecisionsPluginOptions): Plugin {
    */
   const nudges = new Set<ReturnType<typeof setTimeout>>();
   let nudge: (() => void) | null = null;
+
+  /** Passes under way: `shutdown` waits for them. */
+  const passes = new Set<Promise<unknown>>();
+  /** The host has begun to stop: a pass takes on no further row. */
+  let stopping = false;
+  const track = <T>(pass: Promise<T>): Promise<T> => {
+    passes.add(pass);
+    const done = (): void => void passes.delete(pass);
+    void pass.then(done, done);
+    return pass;
+  };
+  /** Start no further call. A due row nobody has claimed is sent by the next host. Idempotent. */
+  const stop = (): void => {
+    stopping = true;
+    if (sweepTimer !== null) clearInterval(sweepTimer);
+    sweepTimer = null;
+    for (const t of nudges) clearTimeout(t);
+    nudges.clear();
+    nudge = null;
+  };
 
   /**
    * Nothing ran and nothing is pending — the shape every "we did not act"
@@ -426,7 +459,7 @@ export function createDecisionsPlugin(opts?: DecisionsPluginOptions): Plugin {
       });
 
       /** One maintenance pass: expire what nobody answered, run what is due. */
-      const runSweep = async (ctx: AgentContext, limit?: number): Promise<DecisionsSweepOutput> => {
+      const sweepPass = async (ctx: AgentContext, limit?: number): Promise<DecisionsSweepOutput> => {
         await deliverRoutineConsents(store!, bus, now());
         await store!.recoverRoutineReplays(
           now().toISOString(),
@@ -448,8 +481,9 @@ export function createDecisionsPlugin(opts?: DecisionsPluginOptions): Plugin {
           replayed: await runDueReplays({
             store: store!,
             bus,
-            now: now(),
+            now,
             limit,
+            stopping: () => stopping,
             logCtx: ctx,
           }),
           // AFTER the replays: a delivery that finds nobody there falls back
@@ -458,12 +492,15 @@ export function createDecisionsPlugin(opts?: DecisionsPluginOptions): Plugin {
           delivered: await runDueDeliveries({
             store: store!,
             bus,
-            now: now(),
+            now,
             limit,
+            stopping: () => stopping,
             logCtx: ctx,
           }),
         };
       };
+      const runSweep = (ctx: AgentContext, limit?: number): Promise<DecisionsSweepOutput> =>
+        track(sweepPass(ctx, limit));
 
       // ---------------------------------------------------------------------
       // Reads
@@ -961,7 +998,9 @@ export function createDecisionsPlugin(opts?: DecisionsPluginOptions): Plugin {
             if (stored.consentDeliveryState === 'failed')
               return { ...inert(stored), error: ROUTINE_GRANT_FAILED };
             if (stored.consentDeliveryState === 'delivered') {
-              await runDueReplays({ store: store!, bus, now: now(), logCtx: ctx });
+              await track(
+                runDueReplays({ store: store!, bus, now, stopping: () => stopping, logCtx: ctx }),
+              );
               const saved = (await store!.get(decisionId, ownerUserId))!;
               return {
                 ...inert(saved),
@@ -1162,14 +1201,35 @@ export function createDecisionsPlugin(opts?: DecisionsPluginOptions): Plugin {
       }
     },
 
-    shutdown() {
-      if (sweepTimer !== null) {
-        clearInterval(sweepTimer);
-        sweepTimer = null;
+    // Before any plugin shuts down: a call begun now could outlive the host.
+    stopAdmission() {
+      stop();
+    },
+
+    async shutdown() {
+      // Also runs without stopAdmission() first (a failed boot, the test harness).
+      stop();
+      if (passes.size > 0) {
+        let limit: ReturnType<typeof setTimeout> | undefined;
+        const finished = await Promise.race([
+          Promise.allSettled([...passes]).then(() => true),
+          new Promise<boolean>((resolve) => {
+            limit = setTimeout(() => resolve(false), shutdownWaitMs);
+          }),
+        ]);
+        clearTimeout(limit);
+        if (!finished) {
+          makeAgentContext({
+            sessionId: 'decisions-shutdown',
+            agentId: PLUGIN_NAME,
+            userId: 'system',
+          }).logger.warn('decisions_shutdown_left_a_pass_running', {
+            plugin: PLUGIN_NAME,
+            waitedMs: shutdownWaitMs,
+          });
+        }
       }
-      for (const t of nudges) clearTimeout(t);
-      nudges.clear();
-      nudge = null;
+      // Last, so the gate still holds calls while we wait.
       if (busRef !== null) {
         busRef.unsubscribe('tool:pre-call', PLUGIN_NAME);
         busRef = null;
