@@ -158,12 +158,21 @@ describe('repeat admission lifecycle and metadata ceilings',()=>{
     const interrupted={status:'error' as const,error:'Interrupted',conversationId:null,renderedPrompt:null,warning:null};
     await f.db.updateTable('routines_v1_dispatches').set({lease_expires_at:new Date(0)}).where('dispatch_id','=',claim.accepted.dispatchId).execute();
     expect(await queue().expired()).toHaveLength(1);
-    await queue().renew();
+    await queue().renew([claim.accepted.dispatchId]);
     expect(await f.store.finishDispatch({dispatchId:claim.accepted.dispatchId,onlyIfExpired:{conversationId:null},outcome:interrupted})).toBe(false);
     await f.db.updateTable('routines_v1_dispatches').set({lease_expires_at:new Date(0)}).where('dispatch_id','=',claim.accepted.dispatchId).execute();
     await f.store.bindDispatchConversation({dispatchId:claim.accepted.dispatchId,conversationId:'bound-after-observation'});
     expect(await f.store.finishDispatch({dispatchId:claim.accepted.dispatchId,onlyIfExpired:{conversationId:null},outcome:interrupted})).toBe(false);
     expect(await f.store.finishDispatch({dispatchId:claim.accepted.dispatchId,onlyIfExpired:{conversationId:'bound-after-observation'},outcome:interrupted})).toBe(true);
+  });
+  it('renews only the runs it is given, and only its own',async()=>{
+    const r=await row();for(const id of ['one','two'])await queue().admit({row:r,payload:{},deliveryId:id,now},persist);
+    const [one,two]=[(await queue().claim(now))!,(await queue().claim(now))!];
+    const foreign=(await createRoutinesStore(f.db,'foreign-host').acceptDispatch({...r,expectedRevision:r.revision,actorUserId:'owner',source:'manual',requestId:'foreign',now}))!;
+    await f.db.updateTable('routines_v1_dispatches').set({lease_expires_at:new Date(0)}).execute();
+    await queue().renew([]);expect(await queue().expired()).toHaveLength(3);
+    await queue().renew([one.accepted.dispatchId,foreign.accepted.dispatchId]);
+    expect((await queue().expired()).map(x=>x.dispatch_id).sort()).toEqual([two.accepted.dispatchId,foreign.accepted.dispatchId].sort());
   });
   it('releases only the shutting-down executor reservations',async()=>{
     const r=await row();await queue().admit({row:r,payload:{},deliveryId:'one',now},persist);const own=(await queue().claim(now))!;

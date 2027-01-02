@@ -1,4 +1,3 @@
-import { inspect } from 'node:util';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { makeAgentContext, type AgentContext, type ToolCall } from '@ax/core';
 import { RoutineDefinitionSchema, type RoutineFireView, type RoutineListToolOutput, type RoutineView } from '@ax/routines-contract';
@@ -219,17 +218,18 @@ describe('the brief, its veto and the belt (TASK-908)', () => {
   it("the belt: a run that can't be recorded logs its codes, not its message (TASK-1058)", async () => {
     h = await createCheckInHarness();
     const task = await create(TASK_DEFINITION, 'task');
-    let warn: ReturnType<typeof vi.spyOn> | undefined;
+    const lines: string[] = [];
+    const stdout = vi.spyOn(process.stdout, 'write').mockImplementation((chunk: unknown) => { lines.push(String(chunk)); return true; });
     let restore = () => {};
     try {
-      await h.checkIn(task, 'run', async ctx => {
-        warn = vi.spyOn(ctx.logger, 'warn'); // the same ctx goes to chat:turn-end
+      await h.checkIn(task, 'run', async () => {
         restore = failQueries(/insert into "routines_v1_fires"/, Object.assign(new Error('PRIVATE pg text at 10.0.0.7'), { code: '57P01' }));
       }, { landed: null }); // never landed, so the belt branch
-    } finally { restore(); }
-    expect(warn).toHaveBeenCalledWith('routines_turn_end_handler_failed', { reqId: expect.any(String), code: '57P01', name: 'Error' });
-    // toHaveBeenCalledWith matches any one call: no call may carry the message beside it.
-    expect(inspect(warn!.mock.calls, { depth: null, getters: true })).not.toMatch(/PRIVATE|10\.0\.0\.7/);
+    } finally { restore(); stdout.mockRestore(); }
+    const logged = lines.join('').split('\n').filter(line => line.startsWith('{')).map(line => JSON.parse(line) as Record<string, unknown>);
+    expect(logged.filter(entry => entry.msg === 'routines_run_end_not_saved'))
+      .toEqual([{ level: 'warn', ts: expect.any(String), reqId: expect.any(String), msg: 'routines_run_end_not_saved', dispatchId: expect.any(String), code: '57P01', name: 'Error' }]);
+    expect(lines.join('')).not.toMatch(/PRIVATE|10\.0\.0\.7/);
   });
 
   it('the belt without a report counts as brief-unconfirmed', async () => {

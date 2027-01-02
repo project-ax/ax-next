@@ -30,3 +30,23 @@ export function failQueries(match: RegExp, error: unknown, times = 1): () => voi
   };
   return () => { proto.query = original; };
 }
+
+/**
+ * The commit that follows a statement matching `match` on the same connection goes through, and its answer is lost: the
+ * caller gets `error`, as it does when a connection drops at that moment. Once. Returns the function that puts `query`
+ * back.
+ */
+export function loseCommitAnswer(match: RegExp, error: unknown): () => void {
+  const proto = pg.Client.prototype as unknown as { query: (...args: unknown[]) => unknown };
+  const original = proto.query;
+  const matched = new WeakSet<object>();
+  let lost = false;
+  proto.query = function forgetfulQuery(this: object, ...args: unknown[]): unknown {
+    const text = typeof args[0] === 'string' ? args[0] : '';
+    if (match.test(text)) matched.add(this);
+    if (lost || text !== 'commit' || !matched.has(this)) return original.apply(this, args);
+    lost = true;
+    return (original.apply(this, args) as Promise<unknown>).then(() => { throw error; });
+  };
+  return () => { proto.query = original; };
+}

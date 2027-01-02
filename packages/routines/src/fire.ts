@@ -3,6 +3,7 @@ import type { StoredRoutine, AcceptedDispatch, FireSource, DispatchMiss, RepeatD
 import type { FireResult } from './tick.js';
 import { renderLastCompletedRun, renderTemplate, usesLastCompletedRun, usesPayload } from './template.js';
 import { createRoutineLifetime, type RoutineLifetime } from './lifetime.js';
+import type { RunEnds } from './run-ends.js';
 import { RUN_CLOSED, type RoutinesStore } from './store.js';
 import { briefRunError, briefRunMiss, isTaskRun } from './brief.js';
 import { isLookBack, LOOK_BACK_LABEL, runSessionId } from './look-back.js';
@@ -137,14 +138,18 @@ export interface FireDeps {
    * (TASK-679). The rule that keeps it to ONE row: whoever removes the
    * `pending` entry for a reqId writes that fire's row — the chat:turn-end
    * subscriber (`ok` / `silenced`) or the invoke-failure path here (`error`).
-   * `Map#delete` returns true to exactly one of them. It also binds each
-   * fire's conversation onto its dispatch row before the invoke (TASK-907),
-   * reads a task's latest reports (TASK-908), when its newest run that
-   * reported started (TASK-921) and its owner's own latest replies on it
+   * `Map#delete` returns true to exactly one of them. It doesn't reject when
+   * the database can't take the row: that is written later (run-ends.ts).
+   */
+  endRun: RunEnds['end'];
+  /**
+   * Binds each fire's conversation onto its dispatch row before the invoke
+   * (TASK-907), reads a task's latest reports (TASK-908), when its newest run
+   * that reported started (TASK-921) and its owner's own latest replies on it
    * (TASK-931) for its check-in message, and reads a repeat routine's last
    * completed run when its prompt asks for it (TASK-991).
    */
-  store: Pick<RoutinesStore, 'finishDispatch' | 'bindDispatchConversation' | 'recentReports' | 'lastReportedRun' | 'recentReplies' | 'taskEventsForDispatch' | 'lastCompletedRun'>;
+  store: Pick<RoutinesStore, 'bindDispatchConversation' | 'recentReports' | 'lastReportedRun' | 'recentReplies' | 'taskEventsForDispatch' | 'lastCompletedRun'>;
   purgeAgent: (agentId: string) => Promise<void>;
   /**
    * How long after an invoke settles `complete` to wait for its turn end
@@ -259,12 +264,8 @@ export function createFireRoutine(deps: FireDeps) {
       const error = source === 'webhook' ? 'This app update could not run.' : closed ? RUN_CLOSED : runFailedText(err);
       if (agentGone) await deps.purgeAgent(row.agentId);
       else {
-        // `finally`: if recording fails too, the original failure is still logged.
-        try {
-          await deps.store.finishDispatch({ dispatchId, outcome: { status: 'error', error, conversationId: null, renderedPrompt: null, warning: row.lastWarning } });
-        } finally {
-          logFault('routines_fire_failed', err, closed ? 'warn' : 'error');
-        }
+        await deps.endRun({ dispatchId, outcome: { status: 'error', error, conversationId: null, renderedPrompt: null, warning: row.lastWarning } });
+        logFault('routines_fire_failed', err, closed ? 'warn' : 'error');
       }
       return { status: 'error', error, conversationId: null, renderedPrompt: null, ...(agentGone ? { agentGone: true as const } : {}) };
     };
@@ -480,17 +481,11 @@ export function createFireRoutine(deps: FireDeps) {
       process.stderr.write(
         `[ax/routines] agent:invoke failed for ${row.agentId}/${row.routineId}: ${error}\n`,
       );
-      try {
-        await deps.store.finishDispatch({ dispatchId, outcome: {
-          conversationId, status: 'error', error, renderedPrompt: entry.renderedPrompt,
-          warning: reachedAssembly || entry.skips.length > 0 ? warningFor(entry) : row.lastWarning,
-          ...(miss === null ? {} : { miss }),
-        } });
-      } catch (err) {
-        process.stderr.write(
-          `[ax/routines] recording failed fire for ${row.agentId}/${row.routineId} failed: ${source === 'webhook' ? 'app update accounting unavailable' : JSON.stringify(faultLogFields(err))}\n`,
-        );
-      }
+      await deps.endRun({ dispatchId, outcome: {
+        conversationId, status: 'error', error, renderedPrompt: entry.renderedPrompt,
+        warning: reachedAssembly || entry.skips.length > 0 ? warningFor(entry) : row.lastWarning,
+        ...(miss === null ? {} : { miss }),
+      } });
     };
 
     void lifetime.track(() => deps.bus.callJoined<unknown, { kind?: string; reason?: unknown } | undefined>(
@@ -514,7 +509,7 @@ export function createFireRoutine(deps: FireDeps) {
         await settleWithoutTurn(runFailedText(err), false);
         logFault('routines_fire_invoke_failed', err);
       },
-    ));
+    ), dispatchId);
 
     // TASK-679: the row for this fire is written when the turn settles, not
     // here — see FireResult.recordedAtTurnEnd.
@@ -524,7 +519,7 @@ export function createFireRoutine(deps: FireDeps) {
     };
   };
   // Setup and early failure writes belong to the same lifetime as the detached turn.
-  return Object.assign((accepted: AcceptedDispatch, delivery?: RepeatDelivery) => lifetime.track(() => fire(accepted, delivery)), {
+  return Object.assign((accepted: AcceptedDispatch, delivery?: RepeatDelivery) => lifetime.track(() => fire(accepted, delivery), accepted.dispatchId), {
     shutdown: () => lifetime.drain(),
   });
 }

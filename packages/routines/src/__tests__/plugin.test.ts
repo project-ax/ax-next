@@ -152,19 +152,19 @@ describe('failure lines carry codes only (TASK-1058)', () => {
 
   it("a turn-end whose run can't be recorded", async () => {
     const lines: string[] = [];
+    // The host's own logger writes this line, not the turn's.
+    vi.spyOn(process.stdout, 'write').mockImplementation((chunk: unknown) => { lines.push(...String(chunk).split('\n').filter(line => line.startsWith('{'))); return true; });
     let ended!: () => void;
     const done = new Promise<void>(r => { ended = r; });
     h = await createRoutineHarness({ invoke: async (ctx, bus) => {
-      const l = logged(ctx);
       const restore = failQueries(/insert into "routines_v1_fires"/, PRIVATE());
-      try { await bus.fire('chat:turn-end', l.ctx, { reqId: ctx.reqId, contentBlocks: [{ type: 'text', text: 'done' }] }); } finally { restore(); }
-      lines.push(...l.lines);
+      try { await bus.fire('chat:turn-end', ctx, { reqId: ctx.reqId, contentBlocks: [{ type: 'text', text: 'done' }] }); } finally { restore(); }
       ended();
       return { kind: 'complete' };
     } });
     const row = await create();
     await h.bus.call('routines:fire-now', h.owner, fireInput(row));
     await done;
-    expectOneCodeOnly(lines, 'routines_turn_end_handler_failed', {});
+    expectOneCodeOnly(lines, 'routines_run_end_not_saved', { dispatchId: expect.any(String) });
   });
 });
