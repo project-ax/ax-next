@@ -27,6 +27,13 @@ describe('what a thing is called', () => {
     // One of its memories is filed under the short form.
     ['Harrow deal', { gone: ['harrow | plan | a takeover'] }, ['harrow deal', 'harrow (capital)']],
     ['Porto offsite', { gone: ['porto_travel | booked | flights on Monday'] }, ['porto offsite', 'porto (capital)']],
+    // "Met Harrow Group on Monday", and `theharrowgroup.com`.
+    ['The Harrow Group', {}, ['the harrow group', 'harrow group']],
+    ['An Orbell Shop', {}, ['an orbell shop', 'orbell shop']],
+    // With one word after it that would be a word like any other.
+    ['The Harrow', {}, ['the harrow']],
+    ['A team', {}, ['a team']],
+    ['Theo Marsh', {}, ['theo marsh', 'theo (capital)']],
     // Its own memories write it small.
     ['Cello', { gone: ['user:me | plays | cello in the evenings'] }, ['cello']],
     // Only its own: what the others say doesn't make it an ordinary word.
@@ -86,7 +93,7 @@ describe('what a thing is called', () => {
     ['a title in the plural', {}, 'Saints Rugby'],
     ['a word that begins many names', {}, 'New Leaf'],
     ['another opener', {}, 'South Harrow'],
-    ['a small word', {}, 'The Harrow Trust'],
+    ['a small word', {}, 'Our Harrow Trust'],
     ['a small word that ends in "s"', {}, 'This Week'],
     ['a second title', {}, 'Prof. Dr. Harle'],
     ['half a name', {}, 'Mid-Harle'],

@@ -253,10 +253,12 @@ export function registerMemoryPages(bus: HookBus, worker: PagesWorker, changes: 
       name: thing.name,
       gone: all(its),
       stays: all([...rows.live].filter((one) => !its.has(one))),
-      headings: doc.things.flatMap((one) => (one === thing || one.name === '' ? [] : [one.name])),
+      // Not one with nothing in use: what was forgotten as a whole stays in the document for a while.
+      headings: doc.things.flatMap((one) => (one === thing || one.name === '' || !ownIn(one).some((own) => rows.live.has(own)) ? [] : [one.name])),
     };
     // Before anything is forgotten: what can't be kept away must not look as if it was.
-    const takeBack = await hold(bus, ctx, [...its], namesOf(named), peopleOf(named, labels));
+    // What they replaced can go along, and be what somebody brings back.
+    const takeBack = await hold(bus, ctx, [...its, ...replacedBy(its, rows)], namesOf(named), peopleOf(named, labels));
     try {
       // First, and not in the entry of the thing: if it belongs to another one, its own line in Recently forgotten says that it went.
       const others = waiting.size === 0 ? [] : await forgetRows(ctx, access, [...waiting], replacedBy(waiting, rows));

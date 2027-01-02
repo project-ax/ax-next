@@ -59,6 +59,9 @@ const FAMILY: ReadonlySet<string> = new Set(
   ).split(' '),
 );
 
+/** Nobody says them with a name in every sentence: "the Harrow Group" is "Harrow Group" too. */
+const ARTICLES: ReadonlySet<string> = new Set(['the', 'a', 'an']);
+
 interface Word {
   word: string;
   /** With its final "s": "Lucas" isn't "Luca". Never that of an owner. */
@@ -87,6 +90,10 @@ const folded = (written: string): string =>
 /**
  * The words of a text in order, the small ones too: less a final "s", and accents don't matter. Numbers stay as they
  * are written, other than in `tellingWords`. "IT" and "US" keep their capitals: they aren't "it" and "us".
+ *
+ * Use this one where the order of the words or a capital counts: is this name in that text? `tellingWords` is for which
+ * words a text has at all, `nameWords` for whether two whole names are the same, and the ones in `twins.ts` for whether
+ * two memories say the same.
  */
 function wordsIn(text: string): Word[] {
   const plain = asRead(text).normalize('NFKC').replace(/\p{Cf}/gu, '');
@@ -190,7 +197,8 @@ export function namesOf({ name: written, gone, stays, headings }: NamedThing): H
   // one (`withCapital`).
   const only = whole[0]!;
   if (whole.length === 1 && (!only.isBig || FAMILY.has(only.word) || isTheirOwn(only.word, labels, [...gone, ...stays]))) ordinary.add(only.word);
-  const names = [whole, ...more].flatMap((words) => {
+  const withoutArticle = whole.length > 2 && ARTICLES.has(only.full) ? [whole.slice(1)] : [];
+  const names = [whole, ...withoutArticle, ...more].flatMap((words) => {
     const last = words[words.length - 1]!;
     const needsCapital = words.length === 1 && !ordinary.has(last.word);
     // The second of several words is for a text that runs them together: there only the last one can lose its "s".

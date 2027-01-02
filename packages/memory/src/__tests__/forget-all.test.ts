@@ -362,6 +362,32 @@ describe('"Forget all of" and the chats after it', () => {
     });
   });
 
+  describe('two headings of one customer, both forgotten', () => {
+    const TWO = { 'Harrowgate Foods': HARROWGATE, 'Harrowgate renewal': [['renewal', 'due', 'in June'], ['harrowgate_renewal', 'owner', 'Priya']] as Fact[], Orbell: ORBELL };
+    const SHORT: Fact[] = [['user', 'has_call_with', 'Harrowgate on Thursday'], ['harrowgate', 'renews', 'in May']];
+
+    it('the customer last: a heading that is gone keeps the short name for nobody', async () => {
+      const env = await setup(TWO);
+      const first = await env.forgetThing('Harrowgate renewal');
+      await env.forgetThing('Harrowgate Foods');
+      await env.chat(...SHORT);
+      expect(await env.open()).toEqual(['route planning']);
+      // Limit 31: with the first one back on the page, the second press still holds it.
+      await env.undo(first);
+      expect(await env.headings()).toContain('Harrowgate renewal');
+      await env.chat(...SHORT);
+      expect(await env.open()).toEqual(['Priya', 'in June', 'route planning']);
+    });
+
+    it('limit 31, the customer first: nobody holds the short name', async () => {
+      const env = await setup(TWO);
+      await env.forgetThing('Harrowgate Foods');
+      await env.forgetThing('Harrowgate renewal');
+      await env.chat(...SHORT);
+      expect(await env.open()).toEqual(['Harrowgate on Thursday', 'in May', 'route planning']);
+    });
+  });
+
   it('a second press has an Undo of its own, and what the person types is saved all the same', async () => {
     const env = await setup();
     const first = await env.forgetThing('Harrowgate Foods');
@@ -565,6 +591,20 @@ describe('"Forget all of" and the chats after it', () => {
       const { forgotten } = await env.h.bus.call<Record<string, never>, MemoryPagesOutput>('memory:pages', env.ctx(), {});
       expect(forgotten.length).toBeGreaterThan(1);
       await env.undo([...forgotten[0]!.ids]);
+      expect(env.held()).toEqual([]);
+    });
+
+    it('and so does Undo on the line of an older value that went along', async () => {
+      const env = await setup();
+      for (const city of ['Leeds', 'York']) await env.chat(['harrowgate_foods', 'lives_in', city]);
+      // York goes first, and that opens Leeds again. Then Leeds goes too, and that answer is lost.
+      fromWrite(env, 2, async (forget) => { await forget(); return fail(); });
+      await expect(env.forgetThing('Harrowgate Foods')).rejects.toThrow('store unavailable');
+      vi.restoreAllMocks();
+      expect([env.held().length, await env.open()]).toEqual([1, ['route planning']]);
+      const { id } = (await scanFacts(env.h.bus, env.ctx(), {})).find(({ value }) => value === 'Leeds')!;
+      await env.undo([id]);
+      expect(await env.open()).toContain('Leeds');
       expect(env.held()).toEqual([]);
     });
 
