@@ -98,8 +98,11 @@ export function namesOf({ name, gone, stays, headings }: NamedThing): HeldName[]
   const isAName = (word: string): boolean =>
     /^\p{L}{2,}$/u.test(word) && !SMALL_WORDS.has(word) && !SHARED.has(word) && !small.has(word);
   const short = shortName(name, labels.map(plainWords));
+  // An emoji has no word in it. And a label that says the name again and again would make every check slow.
+  const hasFairLength = (words: string[]): boolean => words.length > 0 && words.length <= 2 * whole.length + 2;
+  const called = labels.filter((about) => isCalledBy(name, about)).map(plainWords).filter(hasFairLength);
   // Not one that another heading has too, nor a single word that isn't a name.
-  const more = [...labels.filter((about) => isCalledBy(name, about)).map(plainWords), ...(short === undefined ? [] : [short])]
+  const more = [...called, ...(short === undefined ? [] : [short])]
     .filter((words) => !others.some((other) => standsIn(words, other)))
     .filter((words) => words.length > 1 || isAName(words[0]!));
   // "Cello" is a word like any other when its own memories write it small. "Bloom" isn't.

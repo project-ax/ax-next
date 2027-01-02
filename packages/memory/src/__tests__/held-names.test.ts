@@ -31,6 +31,13 @@ describe('what a thing is called', () => {
     // A file name says nothing about how the name is written.
     ['Fellside Trust', { gone: ['fellside | ran | fellside_sync_v2.sql on fellside.example'] }, ['fellside trust', 'fellside (capital)']],
     ['IT', {}, ['IT (capital)']],
+    // Small words make a label longer than the name.
+    ['Leeds Bank', { gone: ['bank_of_leeds | opens | in May'] }, ['leed bank', 'bank of leed', 'leed (capital)']],
+    // Twice as many words and two more, and no longer.
+    ['Ab Cd', { gone: [`${'ab_cd_'.repeat(3)} | is | late`] }, ['ab cd', 'ab cd ab cd ab cd', 'ab (capital)']],
+    ['Ab Cd', { gone: [`${'ab_cd_'.repeat(3)}ab | is | late`] }, ['ab cd', 'ab (capital)']],
+    // Labels without a word in them. The heart ends in a mark that `isCalledBy` takes for one.
+    ['\u2764\uFE0F Home', { gone: ['\u2764\uFE0F | is | late', '— | is | late', '_ | is | late', '\u{1F3BB} | is | late'] }, ['home (capital)']],
   ])('%s', (name, known, names) => expect(called(name, known)).toEqual(names));
 
   it.each<[string, Known, string]>([
@@ -48,6 +55,15 @@ describe('what a thing is called', () => {
 });
 
 describe('whether a memory says it', () => {
+  it('takes no longer for a label that says the name again and again', () => {
+    const names = hideNames(named('Q Z', { gone: [`${'q_z_'.repeat(256)} | is | late`] }), hide);
+    const value = Array.from({ length: 2730 }, (_, i) => (i % 900).toString(36).padStart(2, '0')).join(' ');
+    const began = process.cpuUsage();
+    expect(saysOneOf({ about: 'user:me', relation: 'said', value }, names, hide)).toBe(false);
+    const { user, system } = process.cpuUsage(began);
+    expect((user + system) / 1000).toBeLessThan(2_500);
+  });
+
   it.each([
     'harrowgate_foods | contract_renews_on | March 14',
     'Harrowgate Foods | pays | £48,000',
