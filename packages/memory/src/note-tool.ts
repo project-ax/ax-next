@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 
 import {
   audienceOf,
+  faultLogFields,
   isOutsiderTurn,
   makeAgentContext,
   PluginError,
@@ -37,7 +38,7 @@ import {
   toolFailure,
   type MemoryNoteErrorCode,
 } from './failure.js';
-import { subjectText } from './member-names.js';
+import { readsOthersMemory, subjectText } from './member-names.js';
 import { PLUGIN_NAME } from './plugin-name.js';
 import {
   isRetractedValue,
@@ -150,9 +151,10 @@ export const PERSON_IN_SHARED_MESSAGE =
 /**
  * The refusal of a note under a person key in a team agent's member turn
  * (TASK-1204): a note about the person talking is saved under their own key,
- * so this only answers a subject that names some other person's key, or one
- * cased or padded so it can't be read as `user`. It says how to file the note
- * instead.
+ * so this only answers a subject that names some other person's key, one
+ * cased or padded so it can't be read as `user`, or another word for the person
+ * talking (`you`, `me`), which may have meant anybody. It says how to file the
+ * note instead.
  */
 export const TEAM_PERSON_KEY_MESSAGE =
   "Save it again with `user` as `about` if it's about the person you're talking with, " +
@@ -280,7 +282,7 @@ async function restatesExtractedRow(
       agentId: ctx.agentId,
       path: 'note',
       reason: 'twin-check-failed',
-      err: err instanceof Error ? err : new Error(String(err)),
+      ...faultLogFields(err),
     });
     return false;
   }
@@ -569,7 +571,8 @@ export async function registerMemoryNote(
           return { ok: true, message: HISTORY_MESSAGE };
         }
         if (change !== undefined) {
-          const aboutText = subjectText(about, rewriteSpeaker(SPEAKER_SUBJECT, access.userId));
+          const own = rewriteSpeaker(SPEAKER_SUBJECT, access.userId);
+          const aboutText = subjectText(about, own, readsOthersMemory(ctx, access));
           const savedBy = comesBack ? 'person' : 'agent';
           const after = { id: written.id, ...statement, savedBy, aboutText } as const;
           await quietly(ctx, updateMemoryChange(bus, ctx, change.id, after));

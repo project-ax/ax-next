@@ -1,4 +1,6 @@
-import type { AgentContext, HookBus } from '@ax/core';
+import { PluginError, type AgentContext, type HookBus } from '@ax/core';
+
+import { PLUGIN_NAME } from './plugin-name.js';
 
 /**
  * When to extract DURING a conversation — TASK-625.
@@ -99,7 +101,12 @@ export async function readCursor(
   }
   const next = (parsed as { next?: unknown } | undefined)?.next;
   if (typeof next !== 'number' || !Number.isInteger(next) || next < 0) {
-    throw new Error('memory observer cursor is unreadable; refusing to re-extract the conversation');
+    throw new PluginError({
+      code: 'cursor-unreadable',
+      plugin: PLUGIN_NAME,
+      hookName: STORAGE_GET_HOOK,
+      message: 'memory observer cursor is unreadable; refusing to re-extract the conversation',
+    });
   }
   return next;
 }

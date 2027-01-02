@@ -1,11 +1,15 @@
 import { createHash } from 'node:crypto';
 
+import { PluginError } from '@ax/core';
+
 import { attributeFacts, attributeSpeakers } from './attribution.js';
 import { speakerSubject, type SpeakerScope } from './audience.js';
 import { extractFacts, type ExtractedFact, type LlmCallFn } from './extract.js';
 import { dropNegatedFacts, statesNegation, whatIsOver } from './negation.js';
 import { isClaim } from './outside-text.js';
 import { isAgentContextSelfReport, isTurnNarration } from './self-report.js';
+import { PLUGIN_NAME } from './plugin-name.js';
+import { FACTS_RECORD_HOOK } from './record.js';
 import { deriveSlot, type Slot } from './slots.js';
 import {
   claimsWhatIsGone,
@@ -106,7 +110,7 @@ export type ObserverResult =
    * Every fact had a subject the turn's speaker scope files nowhere
    * (`toStatements`, `speakerSubject`): in a turn that keeps the speaker rule
    * (a personal agent's shared turn, any outsider's turn), a person subject
-   * (`user`, `user:<id>`, or a speaker's name from `memory:pre-capture`),
+   * (`user`, `user:<id>`, `you`, or a speaker's name from `memory:pre-capture`),
    * since the speaker could be anyone in the room (TASK-1091, TASK-1146); in a
    * team agent's member turn, another person's key (TASK-1204). Counted and
    * named apart, like the self-reports, so a shared conversation that keeps
@@ -184,7 +188,7 @@ export type ObserverResult =
       /**
        * Facts dropped because their subject is one the turn's speaker scope
        * files nowhere (`toStatements`): a person subject (`user`, `user:<id>`,
-       * or a speaker's name) in a turn that keeps the speaker rule (TASK-1091,
+       * `you`, or a speaker's name) in a turn that keeps the speaker rule (TASK-1091,
        * TASK-1146), another person's key in a team agent's member turn
        * (TASK-1204), and a subject too long to read. Always 0 in a private
        * turn. Not `unusable`: this is the rule working, not the extractor
@@ -528,9 +532,13 @@ async function extractAndRecord(
   // none — so an engine resolving to `null` arrives intact and `=== undefined`
   // is FALSE for it.
   if (result == null || !Array.isArray(result.records)) {
-    throw new Error(
-      'memory:facts:record returned no records array; a batch we cannot confirm was written is not a batch we may report as remembered',
-    );
+    throw new PluginError({
+      code: 'record-unconfirmed',
+      plugin: PLUGIN_NAME,
+      hookName: FACTS_RECORD_HOOK,
+      message:
+        'memory:facts:record returned no records array; a batch we cannot confirm was written is not a batch we may report as remembered',
+    });
   }
   return {
     kind: 'recorded',
